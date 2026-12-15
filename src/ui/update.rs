@@ -22,7 +22,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(theme::RADIUS + 4))
         .inner_margin(Margin::same(22))
         .shadow(palette.modal_shadow());
-    egui::Window::new(crate::i18n::gettext(locale, "Update ZapFast"))
+    egui::Window::new(crate::i18n::gettext(locale, "Update We-App"))
         .id(egui::Id::unique("zapfast-update"))
         .title_bar(false)
         .resizable(false)
@@ -35,7 +35,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 theme::text(
                     ui,
-                    crate::i18n::gettext(locale, "Update ZapFast"),
+                    crate::i18n::gettext(locale, "Update We-App"),
                     theme::bold(20.0),
                     palette.text,
                 );
@@ -58,6 +58,60 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 theme::regular(14.0),
                 palette.secondary,
             );
+            ui.add_space(12.0);
+            // What this release brings, in the popup itself: Wynne asked
+            // every update to say what is new and what was fixed here, not
+            // only behind the release-notes link. Update these lists with
+            // each release.
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "What's new"),
+                theme::semibold(14.0),
+                palette.text,
+            );
+            for line in [
+                "Anti-delete: messages the sender retracts stay readable, marked as retracted",
+                "View-once photos, videos and voice messages can be opened again",
+                "Bold, italic and strikethrough buttons in the composer",
+                "Long-press a profile in the chat list to preview the chat",
+                "Choose the app logo in Settings, under Appearance",
+                "The QR login screen and empty-chat screen now match We-App web",
+            ] {
+                ui.horizontal(|ui| {
+                    theme::text(ui, "•", theme::regular(13.0), palette.accent);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(crate::i18n::gettext(locale, line))
+                                .font(theme::regular(13.0))
+                                .color(palette.secondary),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
+            ui.add_space(8.0);
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "Fixed"),
+                theme::semibold(14.0),
+                palette.text,
+            );
+            for line in [
+                "The taskbar and app icon are the green We-App logo, full-bleed",
+                "Remaining ZapFast names in the interface now say We-App",
+            ] {
+                ui.horizontal(|ui| {
+                    theme::text(ui, "•", theme::regular(13.0), palette.accent);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(crate::i18n::gettext(locale, line))
+                                .font(theme::regular(13.0))
+                                .color(palette.secondary),
+                        )
+                        .wrap(),
+                    );
+                });
+            }
             ui.add_space(20.0);
             let mut action = None;
             let mut release_link = crate::i18n::gettext(locale, "Release notes");
@@ -110,7 +164,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         egui::Label::new(
                             RichText::new(crate::i18n::gettext(
                                 locale,
-                                "Finish any unsent messages or recordings before restarting. ZapFast will briefly disconnect, then reconnect automatically.",
+                                "Finish any unsent messages or recordings before restarting. We-App will briefly disconnect, then reconnect automatically.",
                             ))
                             .font(theme::regular(14.0))
                             .color(palette.secondary),

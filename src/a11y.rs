@@ -265,6 +265,10 @@ pub fn content_description(locale: Locale, content: &Content, text: &str) -> Str
                 .unwrap_or_else(|| gettext(locale, "Disappearing messages").into_owned())
         }
         Content::Revoked => gettext(locale, "This message was deleted").into_owned(),
+        Content::RevokedKept { original } => join(vec![
+            content_description(locale, original, text),
+            gettext(locale, "Retracted by sender").into_owned(),
+        ]),
         Content::Unsupported { what } => fill(
             &gettext(locale, "Unsupported message ({what})"),
             &[("what", &crate::model::unsupported_kind(locale, what))],

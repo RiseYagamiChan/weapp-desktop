@@ -2163,7 +2163,7 @@ impl Backend {
         };
         while !thread.is_finished() {
             if Instant::now() >= deadline {
-                log::warn!("the backend was still busy when ZapFast quit");
+                log::warn!("the backend was still busy when We-App quit");
                 return false;
             }
             std::thread::sleep(Duration::from_millis(10));

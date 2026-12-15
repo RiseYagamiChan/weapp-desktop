@@ -1,14 +1,14 @@
-# Simplified Chinese translation of ZapFast.
-# Distributed under the same MIT license as ZapFast.
+# Simplified Chinese translation of We-App.
+# Distributed under the same MIT license as We-App.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: ZapFast\n"
+"Project-Id-Version: We-App\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/zapfast/issues/new?"
 "template=translation.yml\n"
 "POT-Creation-Date: 2026-11-01 20:11+0100\n"
 "PO-Revision-Date: 2026-09-25 23:00-0300\n"
-"Last-Translator: ZapFast contributors\n"
+"Last-Translator: We-App contributors\n"
 "Language-Team: Chinese (Simplified)\n"
 "Language: zh-Hans\n"
 "MIME-Version: 1.0\n"
@@ -619,8 +619,8 @@ msgid "You left this channel"
 msgstr "你已退出此频道"
 
 #: src/ui/conversation.rs:1530
-msgid "Channels are read-only in ZapFast"
-msgstr "ZapFast 中的频道为只读"
+msgid "Channels are read-only in We-App"
+msgstr "We-App 中的频道为只读"
 
 #: src/ui/conversation.rs:1553
 msgid "You left this group"
@@ -1086,12 +1086,12 @@ msgstr "已锁定的聊天"
 #: src/ui/dialogs.rs:358
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in We-App, it does not add another encryption layer."
 msgstr ""
 
 #: src/ui/dialogs.rs:363
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local We-App code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
 
@@ -1137,7 +1137,7 @@ msgstr "对方"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local We-App code to read it."
 msgstr ""
 
 #: src/ui/dialogs.rs:489
@@ -1348,14 +1348,14 @@ msgstr "要重新开始吗？"
 
 #: src/ui/dialogs.rs:1446
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"We-App keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old We-App entry under Linked devices on "
 "your phone."
 msgstr ""
-"ZapFast 会把无法读取的存档另存为单独的文件，新建一个存档，并请你重新关联。重"
+"We-App 会把无法读取的存档另存为单独的文件，新建一个存档，并请你重新关联。重"
 "新关联后，最近的历史记录会从手机恢复。之后，请在手机的“已关联的设备”中移除旧"
-"的 ZapFast 条目。"
+"的 We-App 条目。"
 
 #: src/ui/dialogs.rs:1450
 msgid ""
@@ -1662,8 +1662,8 @@ msgstr "自定义标题栏"
 
 #: src/ui/settings.rs:422
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
-msgstr "使用 ZapFast 自己的标题栏和窗口按钮，而不是桌面环境提供的。"
+"Draw We-App's own title bar and window buttons instead of the desktop's."
+msgstr "使用 We-App 自己的标题栏和窗口按钮，而不是桌面环境提供的。"
 
 #: src/ui/settings.rs:428 src/ui/rail.rs:293
 msgid "Chats"
@@ -1797,8 +1797,8 @@ msgstr "管理标签"
 
 #: src/ui/settings.rs:615
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
-msgstr "无法加载账号隐私设置。ZapFast 重新连接后会再试一次。"
+"Could not load your account privacy. Trying again when We-App reconnects."
+msgstr "无法加载账号隐私设置。We-App 重新连接后会再试一次。"
 
 #: src/ui/settings.rs:620
 msgid "Connect to WhatsApp to change your account privacy."
@@ -1837,8 +1837,8 @@ msgid "Check for updates"
 msgstr "检查更新"
 
 #: src/ui/settings.rs:703
-msgid "Asks GitHub once a day, sending only the ZapFast version."
-msgstr "每天向 GitHub 查询一次，只发送 ZapFast 版本号。"
+msgid "Asks GitHub once a day, sending only the We-App version."
+msgstr "每天向 GitHub 查询一次，只发送 We-App 版本号。"
 
 #: src/ui/settings.rs:708
 msgid "Download updates automatically"
@@ -1847,8 +1847,8 @@ msgstr "自动下载更新"
 #: src/ui/settings.rs:711
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
-msgstr "重启时机仍由你决定。包管理器和 Flatpak 会自行更新 ZapFast。"
+"We-App themselves."
+msgstr "重启时机仍由你决定。包管理器和 Flatpak 会自行更新 We-App。"
 
 #: src/ui/settings.rs:724
 #, rust-format
@@ -1995,10 +1995,10 @@ msgstr "锁定时间"
 
 #: src/ui/settings.rs:952
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using We-App, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"未使用 ZapFast 的时长，在托盘中时也会计时。按 Ctrl+Shift+L 可立即锁定。"
+"未使用 We-App 的时长，在托盘中时也会计时。按 Ctrl+Shift+L 可立即锁定。"
 
 #: src/ui/settings.rs:994
 msgid "Set an app lock password"
@@ -2411,18 +2411,18 @@ msgstr "来电"
 #: src/app/calls.rs:620
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. We-App can't join group calls yet: answer on "
 "your phone."
 msgstr ""
-"{caller} 正在呼叫 {group}。ZapFast 暂时无法加入群组通话：请在手机上接听。"
+"{caller} 正在呼叫 {group}。We-App 暂时无法加入群组通话：请在手机上接听。"
 
 #: src/app/calls.rs:628
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. We-App can't join group calls yet: "
 "answer on your phone."
 msgstr ""
-"{caller} 正在呼叫你和其他人。ZapFast 暂时无法加入群组通话：请在手机上接听。"
+"{caller} 正在呼叫你和其他人。We-App 暂时无法加入群组通话：请在手机上接听。"
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
 #: src/ui/widgets.rs:1178
@@ -2562,8 +2562,8 @@ msgstr ""
 "这里接听。"
 
 #: src/app.rs:4907 src/app.rs:8029
-msgid "ZapFast can't join group calls yet: open the link on your phone."
-msgstr "ZapFast 暂时无法加入群组通话：请在手机上打开此链接。"
+msgid "We-App can't join group calls yet: open the link on your phone."
+msgstr "We-App 暂时无法加入群组通话：请在手机上打开此链接。"
 
 #: src/app.rs:4913
 #, fuzzy
@@ -2606,7 +2606,7 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "无法创建群组，请重试。"
 
 #: src/app.rs:4980
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
+msgid "WhatsApp updated this chat, but We-App could not save the change"
 msgstr ""
 
 #: src/app.rs:5068
@@ -2618,8 +2618,8 @@ msgid "Unblock this contact to send messages."
 msgstr ""
 
 #: src/app.rs:5740
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "未发送：ZapFast 未连接到 WhatsApp。"
+msgid "Not sent: We-App is not connected to WhatsApp."
+msgstr "未发送：We-App 未连接到 WhatsApp。"
 
 #: src/app.rs:5744
 msgid ""
@@ -2646,8 +2646,8 @@ msgstr "正在发送贴图包…"
 
 #: src/app.rs:9279 src/ui/labels.rs:257
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "你已有 {limit} 个标签，这是 ZapFast 的上限。"
+msgid "You have {limit} labels, the most We-App keeps."
+msgstr "你已有 {limit} 个标签，这是 We-App 的上限。"
 
 #: src/app.rs:9446
 #, fuzzy
@@ -3123,8 +3123,8 @@ msgid "Play motion photo"
 msgstr "播放动态照片"
 
 #: src/ui/image_preview.rs:738
-msgid "This image could not be displayed in ZapFast."
-msgstr "ZapFast 无法显示此图片。"
+msgid "This image could not be displayed in We-App."
+msgstr "We-App 无法显示此图片。"
 
 #: src/ui/image_preview.rs:741
 msgid "Open externally"
@@ -3135,8 +3135,8 @@ msgid "Play or pause the video"
 msgstr "播放或暂停视频"
 
 #: src/ui/lock.rs:17
-msgid "ZapFast is locked"
-msgstr "ZapFast 已锁定"
+msgid "We-App is locked"
+msgstr "We-App 已锁定"
 
 #: src/ui/lock.rs:23
 msgid "Unlinking this computer…"
@@ -3532,7 +3532,7 @@ msgstr "正在加载聊天记录"
 
 #: src/ui/mod.rs:579
 #, rust-format
-msgid "ZapFast {version} is available"
+msgid "We-App {version} is available"
 msgstr ""
 
 #: src/ui/mod.rs:596
@@ -3825,7 +3825,7 @@ msgid "Participant details are not available yet"
 msgstr ""
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
+msgid "Update We-App"
 msgstr ""
 
 #: src/ui/update.rs:49
@@ -3857,7 +3857,7 @@ msgstr ""
 
 #: src/ui/update.rs:113
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. We-App will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
 

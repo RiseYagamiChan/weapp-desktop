@@ -87,6 +87,32 @@ impl FontChoice {
     }
 }
 
+/// The app logo shown in the interface, chosen in Settings. Persisted in
+/// `settings.json` as `logo_choice`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogoChoice {
+    /// The green W tile from We-App web.
+    #[default]
+    WeApp,
+    /// The same W in dark green on a light tile.
+    Light,
+    /// A plain dark tile with a green W.
+    Dark,
+}
+
+impl LogoChoice {
+    pub const ALL: [LogoChoice; 3] = [Self::WeApp, Self::Light, Self::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WeApp => "We-App green",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
 /// Background colours offered by WhatsApp's wallpaper picker, after the
 /// active theme's own chat colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -429,6 +455,9 @@ pub struct Settings {
     pub(crate) messages_theme: bool,
     /// The interface's typeface.
     pub font: FontChoice,
+    /// The logo shown in the interface, chosen in Settings.
+    #[serde(default)]
+    pub logo_choice: LogoChoice,
     /// Windows and Linux: draw ZapFast's own title bar and window buttons
     /// instead of the desktop's. Off by default: on some Intel graphics
     /// drivers a frameless window shows a black band at the top and its
@@ -685,6 +714,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             messages_theme: false,
             font: FontChoice::System,
+            logo_choice: LogoChoice::WeApp,
             custom_titlebar: false,
             interface_language: None,
             custom_theme: None,

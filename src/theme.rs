@@ -1076,20 +1076,66 @@ pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
     ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
 }
 
-/// Draws the logo's shape in two flat colours, for the empty conversation's
-/// faint watermark.
+/// Draws the logo the user picked in Settings.
+pub fn mark_choice(
+    ui: &egui::Ui,
+    center: egui::Pos2,
+    diameter: f32,
+    choice: crate::settings::LogoChoice,
+) {
+    use crate::settings::LogoChoice;
+    let (tile, ink) = match choice {
+        LogoChoice::WeApp => (Color32::from_rgb(1, 248, 93), Color32::from_rgb(10, 10, 10)),
+        LogoChoice::Light => (
+            Color32::from_rgb(232, 252, 238),
+            Color32::from_rgb(4, 120, 60),
+        ),
+        LogoChoice::Dark => (Color32::from_rgb(16, 24, 20), Color32::from_rgb(1, 248, 93)),
+    };
+    logo(ui, center, diameter, tile, ink);
+}
+
+/// Draws the We-App logo: the green tile with the black W ribbon, as on
+/// We-App web. `disc`/`glyph` are kept for callers that tint it; the tile
+/// itself is always the brand green unless the caller asks for a faint
+/// watermark by passing a translucent disc.
 pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, glyph: Color32) {
-    ui.painter().circle_filled(center, diameter / 2.0, disc);
-    // Match `packaging/icons/zapfast-small.svg`: the bubble sits a little
-    // right of and above the centre, where its tail balances it.
-    let icon_size = diameter * 0.674;
-    let icon_rect = egui::Rect::from_center_size(
-        center + Vec2::new(diameter * 0.009, -diameter * 0.009),
-        Vec2::splat(icon_size),
-    );
-    Icon::MessageCircle
-        .image(glyph, icon_size)
-        .paint_at(ui, icon_rect);
+    let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
+    let green = disc;
+    let ink = glyph;
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same((diameter * 0.24) as u8), green);
+    let p = |x: f32, y: f32| {
+        egui::pos2(
+            rect.left() + diameter * x,
+            rect.top() + diameter * y,
+        )
+    };
+    let w = [
+        p(0.16, 0.38),
+        p(0.32, 0.68),
+        p(0.50, 0.42),
+        p(0.68, 0.68),
+        p(0.84, 0.38),
+    ];
+    for pair in w.windows(2) {
+        ui.painter()
+            .line_segment([pair[0], pair[1]], Stroke::new(diameter * 0.15, ink));
+    }
+    for point in w {
+        ui.painter().circle_filled(point, diameter * 0.075, ink);
+    }
+    let stripe = [
+        p(0.22, 0.47),
+        p(0.34, 0.70),
+        p(0.52, 0.45),
+        p(0.67, 0.66),
+        p(0.80, 0.47),
+    ];
+    for pair in stripe.windows(2) {
+        ui.painter()
+            .line_segment([pair[0], pair[1]], Stroke::new(diameter * 0.055, green));
+    }
 }
 
 /// A pill-shaped text button: filled for the primary action, outlined
