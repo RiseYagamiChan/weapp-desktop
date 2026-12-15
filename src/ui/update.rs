@@ -70,12 +70,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 palette.text,
             );
             for line in [
-                "Anti-delete: messages the sender retracts stay readable, marked as retracted",
-                "View-once photos, videos and voice messages can be opened again",
-                "Bold, italic and strikethrough buttons in the composer",
-                "Long-press a profile in the chat list to preview the chat",
-                "Choose the app logo in Settings, under Appearance",
-                "The QR login screen and empty-chat screen now match We-App web",
+                "Long-press a profile to preview the whole room without marking it read",
+                "All WhatsApp formats in the composer: bold, italic, strikethrough, monospace, inline code, quote and lists, shown while text is selected",
+                "The empty-chat screen now matches We-App web with a dark green gradient",
+                "Pin more than three chats, extra pins stay in We-App",
+                "Channels (Saluran) in the navigation",
+                "Choose Web or Classic design in Settings",
+                "Drag the filter chips to reorder them, the order is saved",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);
@@ -97,8 +98,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 palette.text,
             );
             for line in [
-                "The taskbar and app icon are the green We-App logo, full-bleed",
-                "Remaining ZapFast names in the interface now say We-App",
+                "The taskbar icon is the green We-App logo for real",
+                "The logo is the black ribbon W, zoomed, everywhere",
+                "The QR box corners are rounded",
+                "The source-code button is gone",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);

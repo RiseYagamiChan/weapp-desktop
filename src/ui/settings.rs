@@ -397,6 +397,14 @@ fn sections(app: &App) -> Vec<Section> {
         logo_picker,
     );
     appearance.row(
+        translated(locale, "Design"),
+        translated(
+            locale,
+            "Web design is the bento glass look with pill chat rows. Classic keeps the original look.",
+        ),
+        design_picker,
+    );
+    appearance.row(
         translated(locale, "Font"),
         translated(
             locale,
@@ -961,11 +969,7 @@ fn sections(app: &App) -> Vec<Section> {
 
     let mut about_section = Section::new(translated(locale, "About"));
     about_section.block(
-        vec![
-            "We-App".into(),
-            translated(locale, "Keyboard shortcuts"),
-            translated(locale, "Source code"),
-        ],
+        vec!["We-App".into(), translated(locale, "Keyboard shortcuts")],
         |ui, app| about(app, ui),
     );
 
@@ -1275,6 +1279,29 @@ fn logo_picker(ui: &mut egui::Ui, app: &mut App) {
             });
         theme::reveal_focus(&response.response);
     });
+}
+
+fn design_picker(ui: &mut egui::Ui, app: &mut App) {
+    use crate::settings::UiDesign;
+    let palette = app.palette;
+    let selected = app.settings.ui_design;
+    let response = egui::ComboBox::from_id_salt("ui_design")
+        .selected_text(crate::i18n::gettext(app.locale, selected.label()))
+        .width(200.0_f32.min(ui.available_width()))
+        .show_ui(ui, |ui| {
+            for choice in UiDesign::ALL {
+                if theme_option(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(app.locale, choice.label()).as_ref(),
+                    selected == choice,
+                ) {
+                    app.settings.ui_design = choice;
+                    app.mark_settings_dirty();
+                }
+            }
+        });
+    theme::reveal_focus(&response.response);
 }
 
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
@@ -2015,18 +2042,6 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         .clicked()
         {
             app.actions.push(Action::ShowDialog(Dialog::About));
-        }
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            &crate::i18n::gettext(app.locale, "Source code"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions
-                .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").to_owned()));
         }
     });
     ui.add_space(14.0);

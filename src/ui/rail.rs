@@ -95,6 +95,8 @@ pub(crate) fn buttons_row(ctx: &egui::Context, hidden: bool, strip: bool) -> f32
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Destination {
     Chats,
+    /// Channels (Saluran), as on We-App web.
+    Channels,
     Calls,
     Updates,
     Communities,
@@ -112,7 +114,15 @@ impl Destination {
         let every = app.page == Page::Chats && app.show_all_unread;
         let chats = app.page == Page::Chats && !app.show_starred && !every;
         match self {
-            Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
+            Self::Chats => {
+                chats
+                    && !app.show_archived
+                    && !app.locked_folder_open()
+                    && app.chat_filter != crate::model::ChatFilter::Channels
+            }
+            Self::Channels => {
+                app.page == Page::Chats && app.chat_filter == crate::model::ChatFilter::Channels
+            }
             Self::Calls => app.page == Page::Calls,
             Self::Updates => app.page == Page::Updates,
             Self::Communities => app.page == Page::Communities,
@@ -153,8 +163,18 @@ impl Destination {
             }
         };
         match self {
+            Self::Channels => {
+                to_chats(&mut actions);
+                if app.show_archived {
+                    actions.push(Action::ShowArchived(false));
+                }
+                actions.push(Action::SetChatFilter(crate::model::ChatFilter::Channels));
+            }
             Self::Chats => {
                 to_chats(&mut actions);
+                if app.chat_filter == crate::model::ChatFilter::Channels {
+                    actions.push(Action::SetChatFilter(crate::model::ChatFilter::All));
+                }
                 if app.show_archived {
                     actions.push(Action::ShowArchived(false));
                 }
@@ -273,6 +293,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
         let top = [
             Destination::Chats,
+            Destination::Channels,
             Destination::Calls,
             Destination::Updates,
             Destination::Communities,
@@ -398,6 +419,11 @@ fn destination_button(
                 gettext(app.locale, "Chats"),
                 super::keys::label("Ctrl+Shift+1")
             ),
+        ),
+        Destination::Channels => (
+            Icon::Megaphone,
+            Stop::Chats,
+            gettext(app.locale, "Channels").into_owned(),
         ),
         Destination::Calls => (
             Icon::Phone,
@@ -556,6 +582,7 @@ mod tests {
         let lit = |app: &App| {
             [
                 Destination::Chats,
+                Destination::Channels,
                 Destination::Calls,
                 Destination::Updates,
                 Destination::Communities,

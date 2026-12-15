@@ -323,6 +323,8 @@ fn qr_view(app: &mut App, ui: &mut egui::Ui, code: &str) {
     );
     let side = 260.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(18), egui::Color32::WHITE);
     match Qr::encode(code) {
         Some(qr) => {
             qr.paint(ui, rect, egui::Color32::BLACK, egui::Color32::WHITE);
@@ -332,7 +334,10 @@ fn qr_view(app: &mut App, ui: &mut egui::Ui, code: &str) {
             let y = rect.top() + phase * rect.height();
             let green = egui::Color32::from_rgb(1, 200, 80);
             ui.painter().line_segment(
-                [egui::pos2(rect.left() + 6.0, y), egui::pos2(rect.right() - 6.0, y)],
+                [
+                    egui::pos2(rect.left() + 6.0, y),
+                    egui::pos2(rect.right() - 6.0, y),
+                ],
                 Stroke::new(3.0, green),
             );
             ui.ctx().request_repaint();

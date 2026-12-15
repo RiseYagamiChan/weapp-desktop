@@ -1118,18 +1118,6 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
     );
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if theme::link(
-            ui,
-            crate::i18n::gettext(app.locale, "Source code"),
-            theme::medium(13.0),
-            palette.link,
-        )
-        .clicked()
-        {
-            app.actions
-                .push(Action::OpenUrl(env!("CARGO_PKG_REPOSITORY").to_owned()));
-        }
-        theme::text(ui, "·", theme::regular(13.0), palette.dim);
         if theme::link(ui, "fastframe", theme::medium(13.0), palette.link).clicked() {
             app.actions
                 .push(Action::OpenUrl("https://fastframe.dev".to_owned()));

@@ -4072,3 +4072,69 @@ msgstr "Gelap"
 
 msgid "{count} unread"
 msgstr "{count} belum dibaca"
+
+msgid "Inline code"
+msgstr "Kode sebaris"
+
+msgid "Quote"
+msgstr "Kutip"
+
+msgid "Bulleted list"
+msgstr "List titik"
+
+msgid "Numbered list"
+msgstr "List nomor"
+
+msgid "Preview — not marked as read"
+msgstr "Preview — tidak ditandai sudah dibaca"
+
+msgid "Loading messages…"
+msgstr "Memuat pesan…"
+
+msgid "Long-press a profile to preview the whole room without marking it read"
+msgstr "Klik tahan profil untuk preview isi room tanpa ditandai sudah dibaca"
+
+msgid "All WhatsApp formats in the composer: bold, italic, strikethrough, monospace, inline code, quote and lists, shown while text is selected"
+msgstr "Semua format WhatsApp di composer: bold, italic, coret, monospace, kode sebaris, kutip dan list, muncul saat teks dipilih"
+
+msgid "The empty-chat screen now matches We-App web with a dark green gradient"
+msgstr "Layar kosong sekarang sama kayak We-App web, gradasi hijau gelap"
+
+msgid "The taskbar icon is the green We-App logo for real"
+msgstr "Ikon taskbar sekarang logo We-App hijau beneran"
+
+msgid "The logo is the black ribbon W, zoomed, everywhere"
+msgstr "Logo W pita hitam, dizoom, di semua tempat"
+
+msgid "The QR box corners are rounded"
+msgstr "Sudut kotak QR sekarang tumpul"
+
+msgid "The source-code button is gone"
+msgstr "Tombol kode sumber sudah dihapus"
+
+msgid "Design"
+msgstr "Desain"
+
+msgid "Web design"
+msgstr "Desain web"
+
+msgid "Classic design"
+msgstr "Desain klasik"
+
+msgid "Web design is the bento glass look with pill chat rows. Classic keeps the original look."
+msgstr "Desain web adalah tampilan bento glass dengan baris chat pill. Klasik mempertahankan tampilan asli."
+
+msgid "Pinned in We-App only (WhatsApp limit reached)"
+msgstr "Disematkan di We-App saja (batas WhatsApp tercapai)"
+
+msgid "Pin more than three chats, extra pins stay in We-App"
+msgstr "Sematkan lebih dari tiga chat, sematan ekstra hanya di We-App"
+
+msgid "Channels (Saluran) in the navigation"
+msgstr "Saluran di navigasi"
+
+msgid "Choose Web or Classic design in Settings"
+msgstr "Pilih desain Web atau Klasik di Pengaturan"
+
+msgid "Drag the filter chips to reorder them, the order is saved"
+msgstr "Geser chip filter untuk mengubah urutan, urutannya tersimpan"
