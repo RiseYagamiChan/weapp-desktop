@@ -1,12 +1,12 @@
 [package]
-name = "weapp-desktop"
+name = "we-app"
 version = "0.22.1"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
 description = "A native WhatsApp client built with Rust and egui"
-homepage = "https://zapfast.rocks"
-repository = "https://github.com/crmne/zapfast"
+homepage = "https://github.com/RiseYagamiChan/weapp-desktop"
+repository = "https://github.com/RiseYagamiChan/weapp-desktop"
 keywords = ["whatsapp", "chat", "egui", "messaging"]
 categories = ["gui"]
 
@@ -15,7 +15,7 @@ name = "weapp_desktop"
 path = "src/lib.rs"
 
 [[bin]]
-name = "weapp-desktop"
+name = "We-App"
 path = "src/main.rs"
 
 [dependencies]

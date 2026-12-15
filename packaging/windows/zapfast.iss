@@ -4,7 +4,7 @@
 ;
 ; Windows installer built from a release binary with Inno Setup 6.3 or newer:
 ;
-;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\zapfast.exe ^
+;   iscc /DVersion=0.1.0 /DArch=x86_64 /DBinary=...\We-App.exe ^
 ;        /DOutputDir=dist packaging\windows\zapfast.iss
 ;
 ; Arch matches the Rust target: x86_64 or aarch64. Installation uses the
@@ -32,8 +32,8 @@
   #define InnoArch "x64compatible"
 #endif
 
-#define AppName "ZapFast"
-#define AppExeName "zapfast.exe"
+#define AppName "We-App"
+#define AppExeName "We-App.exe"
 
 [Setup]
 ; Never change: this is how Windows tells an update from a new program.
@@ -43,9 +43,9 @@ AppVersion={#Version}
 AppVerName={#AppName} {#Version}
 AppPublisher=Carmine Paolino
 AppCopyright=© 2026 Carmine Paolino
-AppPublisherURL=https://zapfast.rocks
-AppSupportURL=https://github.com/crmne/zapfast/issues
-AppUpdatesURL=https://github.com/crmne/zapfast/releases
+AppPublisherURL=https://github.com/RiseYagamiChan/weapp-desktop
+AppSupportURL=https://github.com/RiseYagamiChan/weapp-desktop/issues
+AppUpdatesURL=https://github.com/RiseYagamiChan/weapp-desktop/releases
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -55,7 +55,7 @@ ArchitecturesInstallIn64BitMode={#InnoArch}
 MinVersion=10.0
 LicenseFile=..\..\LICENSE
 OutputDir={#OutputDir}
-OutputBaseFilename=zapfast-v{#Version}-{#Arch}-pc-windows-msvc-setup
+OutputBaseFilename=We-App-v{#Version}-{#Arch}-pc-windows-msvc-setup
 SetupIconFile=zapfast.ico
 Compression=lzma2/max
 SolidCompression=yes

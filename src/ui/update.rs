@@ -102,6 +102,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "The logo is the black ribbon W, zoomed, everywhere",
                 "The QR box corners are rounded",
                 "The source-code button is gone",
+                "The app is named We-App everywhere, including the executable",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);

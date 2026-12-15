@@ -366,7 +366,7 @@ fn theme_status(locale: Locale, status: fastframe_theme::Status) -> Text {
         ),
         Status::Problem(Problem::LoaderFailed | _) => translated(
             locale,
-            "Custom themes could not be loaded. Run weapp-desktop reload-themes to try again.",
+            "Custom themes could not be loaded. Run We-App reload-themes to try again.",
         ),
     }
 }

@@ -12,7 +12,7 @@ mod windows_input;
 
 /// A fast, native WhatsApp client.
 #[derive(Debug, Parser)]
-#[command(name = "zapfast", version, about)]
+#[command(name = "We-App", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Control>,

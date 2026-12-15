@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=We-App
+GenericName=WhatsApp Client
+Comment=A native WhatsApp client
+Exec=We-App %U
+Icon=zapfast
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=whatsapp;chat;messaging;
+StartupWMClass=zapfast
+MimeType=x-scheme-handler/whatsapp;x-scheme-handler/wa;
+SingleMainWindow=true
+Actions=quit;
+
+[Desktop Action quit]
+Name=Quit We-App
+Exec=We-App quit

@@ -4103,6 +4103,9 @@ msgstr "Layar kosong sekarang sama kayak We-App web, gradasi hijau gelap"
 msgid "The taskbar icon is the green We-App logo for real"
 msgstr "Ikon taskbar sekarang logo We-App hijau beneran"
 
+msgid "The app is named We-App everywhere, including the executable"
+msgstr "Nama aplikasi sekarang We-App di semuanya, termasuk file exe-nya"
+
 msgid "The logo is the black ribbon W, zoomed, everywhere"
 msgstr "Logo W pita hitam, dizoom, di semua tempat"
 

@@ -3,7 +3,7 @@
 # launcher entry that opens ZapFast with no terminal.
 #
 # Usage: packaging/install-user.sh [binary] [prefix]
-#   binary  the built executable (default: target/release/zapfast)
+#   binary  the built executable (default: target/release/We-App)
 #   prefix  the install prefix   (default: $PREFIX, else ~/.local with data
 #           in $XDG_DATA_HOME when it is set)
 #
@@ -20,7 +20,7 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(dirname -- "$here")
 
-binary=${1:-"$repo/target/release/zapfast"}
+binary=${1:-"$repo/target/release/We-App"}
 prefix=${2:-"${PREFIX:-}"}
 if [[ -n "$prefix" ]]; then
   # An explicit prefix owns everything, data included, and is made absolute
