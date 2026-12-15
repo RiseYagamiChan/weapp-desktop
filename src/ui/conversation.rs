@@ -1612,7 +1612,9 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
         return;
     }
     // (label, hint, kind) — kind: wrap marker, or line prefix style.
+    // Tidy and comfortably reachable, not oversized.
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
         for (label, hint, action) in [
             ("B", "Bold", FormatAction::Wrap("*")),
             ("I", "Italic", FormatAction::Wrap("_")),
@@ -1625,11 +1627,11 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
         ] {
             let mut text = egui::RichText::new(label)
                 .font(if label == "B" {
-                    theme::bold(13.0)
+                    theme::bold(14.5)
                 } else {
-                    theme::regular(13.0)
+                    theme::regular(14.5)
                 })
-                .color(palette.secondary);
+                .color(palette.text);
             if label == "I" {
                 text = text.italics();
             }
@@ -1637,7 +1639,12 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
                 text = text.strikethrough();
             }
             if ui
-                .add(egui::Button::new(text).frame(false))
+                .add(
+                    egui::Button::new(text)
+                        .fill(palette.surface)
+                        .corner_radius(8)
+                        .min_size(egui::vec2(34.0, 30.0)),
+                )
                 .on_hover_text(crate::i18n::gettext(app.locale, hint))
                 .clicked()
             {
@@ -1652,6 +1659,153 @@ enum FormatAction {
     Wrap(&'static str),
     Prefix(&'static str),
     Numbered,
+}
+
+/// Live WhatsApp formatting for the composer: `*bold*`, `_italic_`,
+/// `~strikethrough~`, ```` ```mono``` ```` and `` `code` `` render styled
+/// as typed, with the markers transparent. The buffer keeps the
+/// markers, so deleting one reverts to plain text by itself.
+fn composer_styles(
+    text: &str,
+    base: &egui::TextFormat,
+    palette: &crate::theme::Palette,
+) -> Vec<(usize, usize, egui::TextFormat)> {
+    #[derive(Clone, Copy, Default)]
+    struct Flags {
+        bold: bool,
+        italic: bool,
+        strike: bool,
+        mono: bool,
+    }
+    fn scan(
+        text: &str,
+        range: std::ops::Range<usize>,
+        flags: Flags,
+        out: &mut Vec<(usize, usize, Flags, bool)>,
+    ) {
+        let bytes = text.as_bytes();
+        let mut index = range.start;
+        while index < range.end {
+            let (marker, next_flags): (&str, Flags) = if text[index..range.end].starts_with("```") {
+                (
+                    "```",
+                    Flags {
+                        mono: true,
+                        ..flags
+                    },
+                )
+            } else if bytes[index] == b'*' {
+                (
+                    "*",
+                    Flags {
+                        bold: true,
+                        ..flags
+                    },
+                )
+            } else if bytes[index] == b'_' {
+                (
+                    "_",
+                    Flags {
+                        italic: true,
+                        ..flags
+                    },
+                )
+            } else if bytes[index] == b'~' {
+                (
+                    "~",
+                    Flags {
+                        strike: true,
+                        ..flags
+                    },
+                )
+            } else if bytes[index] == b'`' {
+                (
+                    "`",
+                    Flags {
+                        mono: true,
+                        ..flags
+                    },
+                )
+            } else {
+                index += text[index..].chars().next().map_or(1, char::len_utf8);
+                continue;
+            };
+            let inner_start = index + marker.len();
+            let Some(close) = text[inner_start..range.end].find(marker) else {
+                index = inner_start;
+                continue;
+            };
+            let inner_end = inner_start + close;
+            let inner = &text[inner_start..inner_end];
+            if inner.is_empty()
+                || inner.starts_with(char::is_whitespace)
+                || inner.ends_with(char::is_whitespace)
+                || (marker.len() == 1 && inner.contains('\n'))
+            {
+                index = inner_start;
+                continue;
+            }
+            out.push((index, inner_start, flags, true));
+            out.push((inner_start, inner_end, next_flags, false));
+            scan(text, inner_start..inner_end, next_flags, out);
+            out.push((inner_end, inner_end + marker.len(), flags, true));
+            index = inner_end + marker.len();
+        }
+    }
+    let mut found = Vec::new();
+    scan(text, 0..text.len(), Flags::default(), &mut found);
+    found
+        .into_iter()
+        .map(|(start, end, flags, marker)| {
+            let mut format = base.clone();
+            if marker {
+                format.color = egui::Color32::TRANSPARENT;
+            } else {
+                if flags.bold {
+                    format.font_id = theme::bold(BODY_SIZE);
+                }
+                if flags.mono {
+                    format.font_id = egui::FontId::monospace(BODY_SIZE);
+                }
+                format.italics = flags.italic;
+                if flags.strike {
+                    format.strikethrough = egui::Stroke::new(1.0, palette.text);
+                }
+            }
+            (start, end, format)
+        })
+        .collect()
+}
+
+/// The next list item for Shift+Enter in the composer: after `1. ` comes
+/// `2. `, after `- ` another `- `. An empty item ends the list instead.
+/// Returns the text to insert and how many chars before the caret to
+/// remove (the empty item's prefix).
+fn next_list_item(composer: &str, caret: usize) -> Option<(String, usize)> {
+    let chars: Vec<char> = composer.chars().collect();
+    let caret = caret.min(chars.len());
+    let mut line_start = caret;
+    while line_start > 0 && chars[line_start - 1] != '\n' {
+        line_start -= 1;
+    }
+    let line: String = chars[line_start..caret].iter().collect();
+    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("• ")) {
+        if rest.trim().is_empty() {
+            return Some((String::new(), line.chars().count()));
+        }
+        return Some((" \n- ".trim_start().to_owned(), 0));
+    }
+    let digits: String = line.chars().take_while(char::is_ascii_digit).collect();
+    if !digits.is_empty()
+        && let Some(rest) = line[digits.len()..].strip_prefix(". ")
+    {
+        if rest.trim().is_empty() {
+            return Some((String::new(), line.chars().count()));
+        }
+        let next = digits.parse::<u64>().ok()?.saturating_add(1);
+        return Some((format!("\n{next}. "), 0));
+    }
+    None
 }
 
 fn apply_format(app: &mut App, ui: &mut egui::Ui, id: egui::Id, action: FormatAction) {
@@ -1948,6 +2102,77 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     });
                     sent
                 });
+            // Shift+Enter inside a list continues it: `1. ` then
+            // Shift+Enter writes `2. `, `- ` writes the next bullet.
+            if has_focus {
+                let list_enter = ui.input_mut(|input| {
+                    let mut hit = false;
+                    input.events.retain(|event| {
+                        let is_list_enter = matches!(
+                            event,
+                            egui::Event::Key {
+                                key: Key::Enter,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if modifiers.shift && !modifiers.alt
+                                && !modifiers.command && !modifiers.ctrl
+                        );
+                        hit |= is_list_enter;
+                        !is_list_enter
+                    });
+                    hit
+                });
+                if list_enter {
+                    let caret = egui::TextEdit::load_state(ui.ctx(), id)
+                        .and_then(|state| state.cursor.char_range())
+                        .map(|range| range.primary.index.0)
+                        .unwrap_or_else(|| app.composer.chars().count());
+                    match next_list_item(&app.composer, caret) {
+                        Some((insert, remove)) => {
+                            let chars: Vec<char> = app.composer.chars().collect();
+                            let caret = caret.min(chars.len());
+                            let from = caret.saturating_sub(remove);
+                            let mut next: String = chars[..from].iter().collect();
+                            next.push_str(&insert);
+                            next.extend(&chars[caret..]);
+                            app.composer = next;
+                            let new_caret = from + insert.chars().count();
+                            if let Some(mut state) =
+                                egui::TextEdit::load_state(ui.ctx(), id)
+                            {
+                                state.cursor.set_char_range(Some(
+                                    egui::text::CCursorRange::one(
+                                        egui::text::CCursor::new(new_caret),
+                                    ),
+                                ));
+                                egui::TextEdit::store_state(ui.ctx(), id, state);
+                            }
+                            app.focus_composer = true;
+                        }
+                        None => {
+                            // Not a list: Shift+Enter is a plain newline.
+                            let chars: Vec<char> = app.composer.chars().collect();
+                            let caret = caret.min(chars.len());
+                            let mut next: String = chars[..caret].iter().collect();
+                            next.push('\n');
+                            next.extend(&chars[caret..]);
+                            app.composer = next;
+                            if let Some(mut state) =
+                                egui::TextEdit::load_state(ui.ctx(), id)
+                            {
+                                state.cursor.set_char_range(Some(
+                                    egui::text::CCursorRange::one(
+                                        egui::text::CCursor::new(caret + 1),
+                                    ),
+                                ));
+                                egui::TextEdit::store_state(ui.ctx(), id, state);
+                            }
+                            app.focus_composer = true;
+                        }
+                    }
+                }
+            }
             let mut send_click = review_send.unwrap_or(false);
             let line_height = ui
                 .painter()
@@ -2106,16 +2331,20 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     palette.text,
                                 );
                                 let composer_rtl = crate::bidi::base_rtl(&app.composer);
+                                let styles =
+                                    composer_styles(&app.composer, &format, &palette);
                                 let mut layouter = |ui: &egui::Ui,
                                                     text: &dyn egui::TextBuffer,
                                                     wrap: f32| {
-                                    let (galley, found) = crate::bidi::layout_editor(
-                                        ui,
-                                        text.as_str(),
-                                        &format,
-                                        wrap,
-                                        true,
-                                    );
+                                    let (galley, found) =
+                                        crate::bidi::layout_editor_styled(
+                                            ui,
+                                            text.as_str(),
+                                            &format,
+                                            wrap,
+                                            true,
+                                            &styles,
+                                        );
                                     clusters = found;
                                     galley
                                 };

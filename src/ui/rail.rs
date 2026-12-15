@@ -244,17 +244,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     let title_bar = !hidden && buttons_row(ui.ctx(), hidden, strip) > 0.0;
     // Its own panel id: sharing the list's would hand that resizable panel
     // this narrow width, and it would save it as the list's width.
+    let web = app.settings.ui_design == crate::settings::UiDesign::Web;
     let panel = egui::Panel::left("chat-rail")
         .resizable(false)
-        .exact_size(WIDTH)
+        .exact_size(if web { WIDTH + 16.0 } else { WIDTH })
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(if title_bar {
+                .fill(if title_bar && !web {
                     egui::Color32::TRANSPARENT
                 } else {
                     palette.rail()
                 })
+                .corner_radius(if web { 20 } else { 0 })
+                .stroke(if web {
+                    egui::Stroke::new(1.0, palette.outline)
+                } else {
+                    egui::Stroke::NONE
+                })
+                .outer_margin(if web { Margin::same(8) } else { Margin::ZERO })
                 .inner_margin(Margin::ZERO),
         );
     let response = panel.show(ui, |ui| {
@@ -291,12 +299,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .filter(|destination| destination.offered(app))
         .collect();
         let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
+        // Saluran sits at the very bottom of the top group, after
+        // Komunitas, as Wynne asked.
         let top = [
             Destination::Chats,
-            Destination::Channels,
             Destination::Calls,
             Destination::Updates,
             Destination::Communities,
+            Destination::Channels,
         ];
         let minimum = top.len() as f32 * PLATE
             + (top.len() - 1) as f32 * GAP

@@ -466,9 +466,13 @@ impl Chat {
         }
     }
 
-    /// Newsletter publishing permissions are not supported by this client.
+    /// Channels are read-only for followers; their admins and owner
+    /// post in them, as on the phone. Broadcast lists stay read-only.
     pub fn can_send(&self) -> bool {
-        !self.read_only && !self.left && !self.is_parent_group && self.kind != ChatKind::Broadcast
+        !self.read_only
+            && !self.left
+            && !self.is_parent_group
+            && (self.kind != ChatKind::Broadcast || (self.is_channel() && self.admin))
     }
 
     /// A followed WhatsApp channel (newsletter).

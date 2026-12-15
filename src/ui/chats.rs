@@ -14,6 +14,7 @@ use super::widgets;
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     search_keyboard(app, ui);
     let palette = app.palette;
+    let web = app.settings.ui_design == crate::settings::UiDesign::Web;
     let panel = egui::Panel::left("chats")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
@@ -22,6 +23,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .frame(
             Frame::new()
                 .fill(palette.sidebar())
+                .corner_radius(if web { 20 } else { 0 })
+                .stroke(if web {
+                    egui::Stroke::new(1.0, palette.outline)
+                } else {
+                    egui::Stroke::NONE
+                })
+                .outer_margin(if web {
+                    Margin {
+                        left: 0,
+                        right: 8,
+                        top: 8,
+                        bottom: 8,
+                    }
+                } else {
+                    Margin::ZERO
+                })
                 .inner_margin(Margin::ZERO),
         );
     let response = panel.show(ui, |ui| {
@@ -816,42 +833,65 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                 // Drag to reorder, like We-App web: press and slide a
                 // chip sideways; the order is saved as it changes.
                 let drag_id = egui::Id::unique("chip-drag");
-                let (pointer_down, pointer_pos) =
-                    ui.input(|input| (input.pointer.primary_down(), input.pointer.hover_pos()));
+                let (pointer_down, pointer_pressed, pointer_pos) = ui.input(|input| {
+                    (
+                        input.pointer.primary_down(),
+                        input.pointer.primary_pressed(),
+                        input.pointer.hover_pos(),
+                    )
+                });
                 let dragging = ui.ctx().data(|data| data.get_temp::<ChatFilter>(drag_id));
-                if chip.is_pointer_button_down_on()
+                // Click vs drag: the press origin is per chip and recorded
+                // only on the frame the button goes down on that chip, and
+                // cleared on release. A plain click (Pribadi, then Grup)
+                // therefore never inherits an old origin and turns into a
+                // drag; only sliding >10pt from the press point reorders.
+                let start_id = egui::Id::unique(("chip-drag-start", filter.key()));
+                if pointer_pressed
                     && dragging.is_none()
                     && pointer_pos.is_some_and(|pos| chip.rect.contains(pos))
                 {
-                    let start_id = egui::Id::unique("chip-drag-start");
-                    let start = ui.ctx().data(|data| data.get_temp::<f32>(start_id));
-                    match (start, pointer_pos) {
-                        (None, Some(pos)) => {
-                            ui.ctx().data_mut(|data| data.insert_temp(start_id, pos.x));
-                        }
-                        (Some(start_x), Some(pos)) if (pos.x - start_x).abs() > 8.0 => {
-                            ui.ctx().data_mut(|data| data.insert_temp(drag_id, filter));
-                        }
-                        _ => {}
+                    if let Some(pos) = pointer_pos {
+                        ui.ctx().data_mut(|data| data.insert_temp(start_id, pos.x));
                     }
+                } else if pointer_down
+                    && dragging.is_none()
+                    && let Some(start_x) = ui.ctx().data(|data| data.get_temp::<f32>(start_id))
+                    && let Some(pos) = pointer_pos
+                    && (pos.x - start_x).abs() > 10.0
+                {
+                    ui.ctx().data_mut(|data| data.insert_temp(drag_id, filter));
+                }
+                if !pointer_down && dragging != Some(filter) {
+                    ui.ctx().data_mut(|data| data.remove::<f32>(start_id));
                 }
                 if dragging == Some(filter) {
                     ui.ctx().request_repaint();
                     if let Some(pos) = pointer_pos {
-                        // Smooth floating copy following the pointer.
-                        let follow = ui.ctx().animate_value_with_time(
-                            egui::Id::unique("chip-drag-x"),
-                            pos.x,
-                            0.08,
-                        );
+                        // The chip stays lifted and stable under the
+                        // pointer until the click is released: it follows
+                        // the pointer directly (no laggy animation), drawn
+                        // raised with a shadow, while its slot stays put.
                         let ghost = Rect::from_center_size(
-                            pos2(follow, chip.rect.center().y),
-                            chip.rect.size(),
+                            pos2(pos.x, chip.rect.center().y - 3.0),
+                            chip.rect.size() * 1.06,
                         );
-                        ui.painter().rect_filled(
-                            ghost,
+                        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                            egui::Order::Foreground,
+                            egui::Id::unique("chip-drag-ghost"),
+                        ));
+                        painter.rect_filled(
+                            ghost.translate(vec2(0.0, 4.0)),
                             ghost.height() / 2.0,
-                            palette.accent.gamma_multiply(0.35),
+                            egui::Color32::from_black_alpha(90),
+                        );
+                        painter.rect_filled(ghost, ghost.height() / 2.0, palette.accent);
+                        painter.text(
+                            ghost.center(),
+                            egui::Align2::CENTER_CENTER,
+                            filter.label(app.locale).as_ref(),
+                            theme::semibold(13.0),
+                            palette.on_accent,
                         );
                         // Live reorder when crossing another chip's centre.
                         let mut order: Vec<ChatFilter> = app
@@ -866,7 +906,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                             }
                         }
                         if let Some(from) = order.iter().position(|f| *f == filter) {
-                            let mut to = from;
+                            let mut to = 0;
                             for (index, other) in order.iter().enumerate() {
                                 if let Some(rect) = ui
                                     .ctx()
@@ -888,7 +928,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                     if !pointer_down {
                         ui.ctx().data_mut(|data| {
                             data.remove::<ChatFilter>(drag_id);
-                            data.remove::<f32>(egui::Id::unique("chip-drag-start"));
+                            data.remove::<f32>(egui::Id::unique(("chip-drag-start", filter.key())));
                             data.insert_temp(egui::Id::unique("chip-dragged"), true);
                         });
                     }
@@ -2145,9 +2185,12 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     response
 }
 
-/// Holding the profile picture for a moment shows a floating preview of
-/// the chat (name, last message, unread) without opening the room.
-/// Returns true while previewing, so the release does not open the chat.
+/// Holding the profile picture for a moment opens a floating preview of
+/// the whole room without opening the chat. The preview stays open after
+/// the finger lifts, so it can be scrolled up through the history; it
+/// closes with its X, Escape, or a click outside it, and never marks
+/// anything read. Returns true while previewing, so the release does
+/// not open the chat.
 fn long_press_preview(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -2166,29 +2209,40 @@ fn long_press_preview(
     });
     let start_id = egui::Id::unique(("chat-long-press", &chat.id));
     let shown_id = egui::Id::unique(("chat-long-press-shown", &chat.id));
-    if !down {
-        let shown = ui
-            .ctx()
-            .data_mut(|data| data.remove_temp::<bool>(shown_id))
-            .unwrap_or(false);
-        ui.ctx().data_mut(|data| data.remove::<f64>(start_id));
-        return shown;
-    }
-    if !pos.is_some_and(|pos| avatar.contains(pos)) {
-        return false;
-    }
-    let start = match ui.ctx().data(|data| data.get_temp::<f64>(start_id)) {
-        Some(start) => start,
-        None => {
-            ui.ctx().data_mut(|data| data.insert_temp(start_id, time));
-            time
+    let open_id = egui::Id::unique("chat-preview-open");
+    let is_open = ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(open_id))
+        .is_some_and(|open| open == chat.id);
+    if !is_open {
+        if !down {
+            let shown = ui
+                .ctx()
+                .data_mut(|data| data.remove_temp::<bool>(shown_id))
+                .unwrap_or(false);
+            ui.ctx().data_mut(|data| data.remove::<f64>(start_id));
+            return shown;
         }
-    };
-    if time - start < 0.45 {
-        ui.ctx().request_repaint();
-        return false;
+        if !pos.is_some_and(|pos| avatar.contains(pos)) {
+            return false;
+        }
+        let start = match ui.ctx().data(|data| data.get_temp::<f64>(start_id)) {
+            Some(start) => start,
+            None => {
+                ui.ctx().data_mut(|data| data.insert_temp(start_id, time));
+                time
+            }
+        };
+        if time - start < 0.45 {
+            ui.ctx().request_repaint();
+            return false;
+        }
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(shown_id, true);
+            data.insert_temp(open_id, chat.id.clone());
+        });
     }
-    ui.ctx().data_mut(|data| data.insert_temp(shown_id, true));
+    let start = time;
     // Full room contents in preview mode. Loading history only — the
     // chat is never opened and never marked read.
     app.preview_load(&chat.id);
@@ -2214,15 +2268,25 @@ fn long_press_preview(
         .unwrap_or_default();
     let picture = app.avatar(&chat.id);
     let locale = app.locale;
-    egui::Area::new(egui::Id::unique(("chat-preview", &chat.id)))
+    let screen = ui.ctx().content_rect();
+    // A readable floating card over the chat list, like the mobile /
+    // Telegram preview: not too big, header, scrollable bubbles, footer.
+    let preview_width = 340.0_f32.min((screen.width() - 24.0).max(260.0));
+    let preview_height = (screen.height() - 48.0).clamp(320.0, 520.0);
+    let mut origin = pos2(rect.right() + 10.0, rect.top());
+    if origin.x + preview_width > screen.right() - 8.0 {
+        origin.x = (rect.left() - preview_width - 10.0).max(screen.left() + 8.0);
+    }
+    origin.y = origin.y.clamp(
+        screen.top() + 8.0,
+        (screen.bottom() - preview_height - 8.0).max(screen.top() + 8.0),
+    );
+    let mut close_preview = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let area = egui::Area::new(egui::Id::unique(("chat-preview", &chat.id)))
         .order(egui::Order::Foreground)
-        .fixed_pos(pos2(rect.right() + 10.0, rect.top().max(8.0)))
+        .fixed_pos(origin)
         .show(ui.ctx(), |ui| {
-            let fade = ((time - start - 0.45) / 0.18).clamp(0.0, 1.0) as f32;
-            ui.set_opacity(fade);
-            if fade < 1.0 {
-                ui.ctx().request_repaint();
-            }
+            let _ = start;
             Frame::new()
                 .fill(palette.overlay)
                 .stroke(egui::Stroke::new(1.0, palette.outline))
@@ -2230,7 +2294,7 @@ fn long_press_preview(
                 .inner_margin(Margin::same(14))
                 .shadow(palette.modal_shadow())
                 .show(ui, |ui| {
-                    ui.set_width(360.0);
+                    ui.set_width(preview_width - 28.0);
                     ui.horizontal(|ui| {
                         let (avatar_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
@@ -2252,11 +2316,27 @@ fn long_press_preview(
                                 palette.accent,
                             );
                         });
+                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                            if theme::icon_button(
+                                ui,
+                                theme::Icon::X,
+                                16.0,
+                                palette.secondary,
+                                palette.text,
+                                &crate::i18n::gettext(locale, "Close preview"),
+                            )
+                            .clicked()
+                            {
+                                close_preview = true;
+                            }
+                        });
                     });
                     ui.add_space(8.0);
                     egui::ScrollArea::vertical()
                         .id_salt(("chat-preview-scroll", &chat.id))
-                        .max_height(440.0)
+                        .max_height(preview_height - 132.0)
+                        .min_scrolled_height((preview_height - 132.0).min(380.0))
+                        .auto_shrink([false, false])
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
                             if messages.is_empty() {
@@ -2286,7 +2366,7 @@ fn long_press_preview(
                                         .corner_radius(egui::CornerRadius::same(10))
                                         .inner_margin(Margin::symmetric(10, 6))
                                         .show(ui, |ui| {
-                                            ui.set_max_width(260.0);
+                                            ui.set_max_width(preview_width - 110.0);
                                             ui.vertical(|ui| {
                                                 ui.spacing_mut().item_spacing.y = 1.0;
                                                 if !from_me && let Some(name) = sender {
@@ -2311,8 +2391,45 @@ fn long_press_preview(
                                 ui.add_space(4.0);
                             }
                         });
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.vertical_centered(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(crate::i18n::gettext(
+                                        locale,
+                                        "Mark as unread",
+                                    ))
+                                    .font(theme::semibold(13.5))
+                                    .color(palette.accent),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            app.actions
+                                .push(crate::model::Action::MarkUnread(chat.id.clone()));
+                            close_preview = true;
+                        }
+                    });
                 });
         });
+    // A click outside the preview (not the long-press itself) closes it.
+    let clicked_outside = ui.input(|input| {
+        input.pointer.any_click()
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|pos| !area.response.rect.contains(pos) && !avatar.contains(pos))
+    });
+    if close_preview || clicked_outside {
+        ui.ctx().data_mut(|data| {
+            data.remove::<String>(open_id);
+            data.remove::<bool>(shown_id);
+            data.remove::<f64>(start_id);
+        });
+    }
     true
 }
 
@@ -2842,6 +2959,15 @@ fn compact_badge_center(avatar: Rect) -> egui::Pos2 {
 
 fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     let locale = app.locale;
+    if super::menu::item(
+        ui,
+        Some(Icon::ExternalLink),
+        &crate::i18n::gettext(locale, "Open in new window"),
+    ) {
+        app.popout_chat = Some(chat.id.clone());
+        app.actions.push(Action::OpenChat(chat.id.clone()));
+        ui.close();
+    }
     if chat.looks_unread()
         && super::menu::item(
             ui,

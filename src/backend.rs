@@ -1309,6 +1309,9 @@ pub enum Command {
     },
     /// Internal: followed channels and whether each is muted on the server.
     ChannelMutes(Vec<(String, bool)>),
+    /// Internal: followed channels and whether we admin each one, so
+    /// our own channel accepts posts.
+    ChannelAdmins(Vec<(String, bool)>),
     /// Internal: every followed channel and the name the server gives it
     /// (blank when it has none), from the query numbered `generation`.
     ChannelNames {

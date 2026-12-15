@@ -1048,6 +1048,16 @@ impl Archive {
 
     /// Records who may edit the group's name and photo, from its metadata:
     /// whether only admins may, and whether we are one.
+    /// Records whether we administer this chat (a channel we own or
+    /// admin), from the server's channel list.
+    pub fn set_chat_admin(&self, id: &str, admin: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE chats SET group_admin = ?2 WHERE id = ?1",
+            params![id, admin],
+        )?;
+        Ok(())
+    }
+
     pub fn set_group_rights(&self, id: &str, info_locked: bool, admin: bool) -> Result<()> {
         self.connection.execute(
             "UPDATE chats SET info_locked = ?2, group_admin = ?3 WHERE id = ?1",

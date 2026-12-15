@@ -70,14 +70,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 palette.text,
             );
             for line in [
-                "Long-press a profile to preview the whole room without marking it read",
-                "All WhatsApp formats in the composer: bold, italic, strikethrough, monospace, inline code, quote and lists, shown while text is selected",
-                "The empty-chat screen now matches We-App web with a dark green gradient",
-                "Pin more than three chats, extra pins stay in We-App",
-                "Channels (Saluran) in the navigation",
-                "Choose Web or Classic design in Settings",
-                "Drag the filter chips to reorder them, the order is saved",
-                "Videos play inside the app, with a volume slider and full screen",
+                "Klik tahan profil buat intip isi chat full, bisa scroll, tanpa ketahuan udah dibaca",
+                "Klik kanan chat bisa dibuka di jendela sendiri, ukurannya bebas diatur",
+                "Format teks langsung jadi pas ngetik, bintangnya transparan",
+                "List otomatis: ketik 1. terus Shift+Enter, nomornya lanjut sendiri",
+                "Desain web beneran jalan: panel bento glass, rail melayang, baris pill",
+                "Saluran pindah ke paling bawah, dan admin bisa kirim pesan di salurannya sendiri",
+                "Logo We-App yang asli di semua tempat",
+                "Video diputar di dalam aplikasi, ada volume + layar penuh",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);

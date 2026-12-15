@@ -135,6 +135,54 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);
+    popout_window(app, ctx);
+}
+
+/// The chat opened in its own window: the full room alone, freely
+/// resizable in width and height. It is the open chat, so messages,
+/// composer and sending behave exactly as in the main window.
+fn popout_window(app: &mut App, ctx: &egui::Context) {
+    let Some(chat_id) = app.popout_chat.clone() else {
+        return;
+    };
+    if app.open_chat.as_deref() != Some(chat_id.as_str()) {
+        // The room follows the open chat; if that moved on, close.
+        app.popout_chat = None;
+        return;
+    }
+    let title = app
+        .chats
+        .iter()
+        .find(|chat| chat.id == chat_id)
+        .map(|chat| chat.title.clone())
+        .unwrap_or_else(|| "We-App".to_owned());
+    let mut close = false;
+    ctx.show_viewport_immediate(
+        egui::ViewportId::from_hash_of(("weapp-popout", &chat_id)),
+        egui::ViewportBuilder::default()
+            .with_title(format!("{title} — We-App"))
+            .with_inner_size([520.0, 720.0])
+            .with_min_inner_size([340.0, 420.0])
+            .with_resizable(true)
+            .with_icon(egui::IconData {
+                rgba: crate::util::app_icon_rgba(64),
+                width: 64,
+                height: 64,
+            }),
+        |ctx, _class| {
+            if ctx.input(|input| input.viewport().close_requested()) {
+                close = true;
+            }
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(app.palette.window))
+                .show(ctx, |ui| {
+                    conversation::show(app, ui);
+                });
+        },
+    );
+    if close {
+        app.popout_chat = None;
+    }
 }
 
 /// Whether a narrow window shows the list pane: the chat list with no chat
@@ -377,13 +425,29 @@ fn central_frame(app: &App) -> Frame {
         && app.pending.is_empty()
         && !app.palette.vibrant()
         && background.a() == 255;
+    let web = app.settings.ui_design == crate::settings::UiDesign::Web;
     Frame::new()
-        .fill(if conversation_covers_panel {
+        .fill(if conversation_covers_panel && !web {
             egui::Color32::TRANSPARENT
         } else {
             background
         })
-        .stroke(stroke)
+        .corner_radius(if web { 20 } else { 0 })
+        .outer_margin(if web {
+            egui::Margin {
+                left: 0,
+                right: 8,
+                top: 8,
+                bottom: 8,
+            }
+        } else {
+            egui::Margin::ZERO
+        })
+        .stroke(if web {
+            egui::Stroke::new(1.0, app.palette.outline)
+        } else {
+            stroke
+        })
 }
 
 /// Steps through the window's history with the mouse's side buttons, as a

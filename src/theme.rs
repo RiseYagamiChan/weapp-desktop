@@ -207,6 +207,65 @@ impl Palette {
         }
     }
 
+    /// We-App web design: bento glass panels in deep green-black (or
+    /// pale green-white in light), brand-green accent, pill rows on
+    /// green-tinted surfaces. Choosing Classic returns to the theme.
+    pub fn web(dark: bool) -> Self {
+        if dark {
+            Self {
+                dark: true,
+                window: Color32::from_rgb(0x04, 0x12, 0x0b),
+                panel: Color32::from_rgb(0x0a, 0x1f, 0x16),
+                surface: Color32::from_rgb(0x12, 0x30, 0x22),
+                surface_hover: Color32::from_rgb(0x18, 0x3d, 0x2b),
+                surface_active: Color32::from_rgb(0x0e, 0x4d, 0x2e),
+                outline: Color32::from_rgb(0x1c, 0x45, 0x32),
+                text: Color32::from_rgb(0xec, 0xf7, 0xef),
+                secondary: Color32::from_rgb(0xa7, 0xc4, 0xb2),
+                dim: Color32::from_rgb(0x8f, 0xad, 0x9a),
+                accent: Color32::from_rgb(0x01, 0xc8, 0x50),
+                accent_hover: Color32::from_rgb(0x01, 0xf8, 0x5d),
+                on_accent: Color32::from_rgb(0x04, 0x28, 0x18),
+                danger: Color32::from_rgb(0xf1, 0x5c, 0x6d),
+                warning: Color32::from_rgb(0xff, 0xd2, 0x79),
+                overlay: Color32::from_rgb(0x0d, 0x26, 0x1b),
+                shadow: Color32::from_black_alpha(160),
+                chat: Color32::from_rgb(0x06, 0x18, 0x10),
+                bubble_in: Color32::from_rgb(0x14, 0x2e, 0x21),
+                bubble_out: Color32::from_rgb(0x06, 0x5c, 0x33),
+                link: Color32::from_rgb(0x01, 0xf8, 0x5d),
+                read: Color32::from_rgb(0x53, 0xbd, 0xeb),
+                bubbles: BubbleStyle::WhatsApp,
+            }
+        } else {
+            Self {
+                dark: false,
+                window: Color32::from_rgb(0xd8, 0xf3, 0xe2),
+                panel: Color32::from_rgb(0xf2, 0xfb, 0xf5),
+                surface: Color32::from_rgb(0xdd, 0xf2, 0xe4),
+                surface_hover: Color32::from_rgb(0xc9, 0xea, 0xd4),
+                surface_active: Color32::from_rgb(0xa9, 0xe8, 0xbf),
+                outline: Color32::from_rgb(0xb9, 0xdf, 0xc6),
+                text: Color32::from_rgb(0x0b, 0x24, 0x17),
+                secondary: Color32::from_rgb(0x3d, 0x5c, 0x4a),
+                dim: Color32::from_rgb(0x4c, 0x6b, 0x58),
+                accent: Color32::from_rgb(0x00, 0x9e, 0x46),
+                accent_hover: Color32::from_rgb(0x00, 0x85, 0x3a),
+                on_accent: Color32::WHITE,
+                danger: Color32::from_rgb(0xd7, 0x00, 0x15),
+                warning: Color32::from_rgb(0xa0, 0x6b, 0x00),
+                overlay: Color32::WHITE,
+                shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
+                chat: Color32::from_rgb(0xe4, 0xf5, 0xea),
+                bubble_in: Color32::WHITE,
+                bubble_out: Color32::from_rgb(0xb9, 0xf4, 0xcb),
+                link: Color32::from_rgb(0x00, 0x7a, 0x38),
+                read: Color32::from_rgb(0x02, 0x7e, 0xb5),
+                bubbles: BubbleStyle::WhatsApp,
+            }
+        }
+    }
+
     /// The two ends of the gradient your own bubbles run through in the
     /// Messages style, top of the view to bottom: ChatKit draws them with a
     /// dynamic gradient (`CKUIBehavior.shouldUseDynamicGradient`, on for the
@@ -1062,30 +1121,57 @@ pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
         Color32::from_rgb(1, 248, 93),
         Color32::from_rgb(10, 10, 10),
     );
-    return;
-    #[allow(unreachable_code)]
-    {
-        let ctx = ui.ctx();
-        let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
-        let id = egui::Id::unique(("zapfast-mark", pixels));
-        let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
-            Some(texture) => texture,
-            None => {
-                let rgba = crate::util::app_icon_rgba(pixels);
-                let image = egui::ColorImage::from_rgba_unmultiplied([pixels, pixels], &rgba);
-                let texture = ctx.load_texture(
-                    format!("zapfast-mark-{pixels}"),
-                    image,
-                    egui::TextureOptions::LINEAR,
-                );
-                ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-                texture
-            }
-        };
-        let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
-        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+}
+
+/// Wynne's actual logo (black ribbon W on the green tile), embedded so
+/// every surface shows the real artwork, not a redrawn approximation.
+/// Stored base64 so it travels as text.
+const LOGO_PNG_B64: &str = include_str!("../assets/weapp-logo.png.b64");
+
+fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("weapp-logo-png");
+    if let Some(texture) = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
     }
+    let bytes = base64_decode(LOGO_PNG_B64)?;
+    let picture = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = picture.dimensions();
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [width as usize, height as usize],
+        picture.as_raw(),
+    );
+    let texture = ctx.load_texture("weapp-logo", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut table = [255u8; 256];
+    for (value, byte) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        .iter()
+        .enumerate()
+    {
+        table[*byte as usize] = value as u8;
+    }
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        let value = table[byte as usize];
+        if value == 255 {
+            continue;
+        }
+        acc = (acc << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
 }
 
 /// Draws the logo the user picked in Settings.
@@ -1113,17 +1199,27 @@ pub fn mark_choice(
 /// watermark by passing a translucent disc.
 pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, glyph: Color32) {
     let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
+    // The brand tile is the real artwork, zoomed so only the green and
+    // the ribbon W show. Tinted variants (Light/Dark logo choices and
+    // faint watermarks) keep the drawn ribbon below.
+    if disc == Color32::from_rgb(1, 248, 93)
+        && let Some(texture) = logo_texture(ui.ctx())
+    {
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+        return;
+    }
     let green = disc;
     let ink = glyph;
     ui.painter()
         .rect_filled(rect, CornerRadius::same((diameter * 0.24) as u8), green);
     let p = |x: f32, y: f32| egui::pos2(rect.left() + diameter * x, rect.top() + diameter * y);
     let w = [
-        p(0.07, 0.30),
-        p(0.28, 0.76),
-        p(0.50, 0.40),
-        p(0.72, 0.76),
-        p(0.93, 0.30),
+        p(0.16, 0.37),
+        p(0.29, 0.69),
+        p(0.50, 0.38),
+        p(0.67, 0.69),
+        p(0.82, 0.37),
     ];
     for pair in w.windows(2) {
         ui.painter()
@@ -1133,11 +1229,11 @@ pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, gly
         ui.painter().circle_filled(point, diameter * 0.105, ink);
     }
     let stripe = [
-        p(0.15, 0.42),
-        p(0.30, 0.78),
-        p(0.52, 0.44),
-        p(0.71, 0.73),
-        p(0.86, 0.42),
+        p(0.20, 0.50),
+        p(0.31, 0.72),
+        p(0.52, 0.46),
+        p(0.68, 0.69),
+        p(0.84, 0.50),
     ];
     for pair in stripe.windows(2) {
         ui.painter()

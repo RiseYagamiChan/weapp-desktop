@@ -51,6 +51,62 @@ pub fn layout_editor(
     (galley, clusters)
 }
 
+/// Like [`layout_editor`], with per-byte-range format overrides applied
+/// on top (live WhatsApp formatting in the composer: the markers go
+/// transparent and the text inside takes the style, while the buffer
+/// itself is untouched, so deleting a marker reverts the style).
+pub fn layout_editor_styled(
+    ui: &egui::Ui,
+    text: &str,
+    format: &TextFormat,
+    wrap: f32,
+    multiline: bool,
+    styles: &[(usize, usize, TextFormat)],
+) -> (Arc<Galley>, Vec<(usize, usize, String)>) {
+    if styles.is_empty() {
+        return layout_editor(ui, text, format, wrap, multiline);
+    }
+    let (mut job, clusters) = crate::emoji::editor_job(text, format);
+    job.wrap.max_width = wrap;
+    job.break_on_newline = multiline;
+    job.keep_trailing_whitespace = true;
+    let mut sections = Vec::new();
+    for section in job.sections.drain(..) {
+        let (start, end) = (section.byte_range.start, section.byte_range.end);
+        let mut cuts: Vec<usize> = vec![start, end];
+        for (style_start, style_end, _) in styles {
+            if *style_start > start && *style_start < end {
+                cuts.push(*style_start);
+            }
+            if *style_end > start && *style_end < end {
+                cuts.push(*style_end);
+            }
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            if from >= to {
+                continue;
+            }
+            let mut piece = section.clone();
+            piece.byte_range = from..to;
+            if from > start {
+                piece.leading_space = 0.0;
+            }
+            for (style_start, style_end, style) in styles {
+                if from >= *style_start && to <= *style_end {
+                    piece.format = style.clone();
+                }
+            }
+            sections.push(piece);
+        }
+    }
+    job.sections = sections;
+    let galley = fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)));
+    (galley, clusters)
+}
+
 /// Places each line of `galley` in visual order and records logical caret
 /// direction: fastframe-ui's `bidi::reorder`, for a galley held by value.
 pub fn reorder_rtl_runs(galley: &mut Galley) {

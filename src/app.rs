@@ -715,6 +715,9 @@ pub struct App {
     next_pending_id: AttachmentId,
     /// Whether the composer plus menu is open or closing.
     pub composer_tools_open: bool,
+    /// Chat shown alone in its own resizable window (right-click >
+    /// Open in new window), if any.
+    pub popout_chat: Option<ChatId>,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -1787,6 +1790,7 @@ impl App {
             pending_view_once: false,
             next_pending_id: 0,
             composer_tools_open: false,
+            popout_chat: None,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -8141,11 +8145,10 @@ impl App {
             }
         });
         if self.settings.ui_design == crate::settings::UiDesign::Web {
-            // We-App web green accent, themes otherwise untouched.
-            palette.accent = egui::Color32::from_rgb(1, 200, 80);
-            palette.accent_hover = egui::Color32::from_rgb(1, 248, 93);
-            palette.on_accent = egui::Color32::from_rgb(4, 40, 24);
-            palette.link = egui::Color32::from_rgb(1, 200, 80);
+            // Desain web is a whole design, not just an accent: bento
+            // glass panels, floating rail, pill rows (see Palette::web
+            // and the panel frames). Classic returns to the theme.
+            palette = Palette::web(dark);
         }
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;

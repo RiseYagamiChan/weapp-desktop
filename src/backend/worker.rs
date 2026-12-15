@@ -4914,6 +4914,21 @@ impl Worker {
                                     .iter()
                                     .map(|channel| (channel.jid.to_string(), channel.name.clone()))
                                     .collect();
+                                let admins = list
+                                    .iter()
+                                    .map(|channel| {
+                                        (
+                                            channel.jid.to_string(),
+                                            matches!(
+                                                channel.role,
+                                                Some(
+                                                    whatsapp_rust::NewsletterRole::Owner
+                                                        | whatsapp_rust::NewsletterRole::Admin
+                                                )
+                                            ),
+                                        )
+                                    })
+                                    .collect();
                                 let mutes = list
                                     .into_iter()
                                     .filter_map(|channel| {
@@ -4922,6 +4937,7 @@ impl Worker {
                                     .collect();
                                 let _ = channels.send(Command::ChannelNames { generation, names });
                                 let _ = channels.send(Command::ChannelMutes(mutes));
+                                let _ = channels.send(Command::ChannelAdmins(admins));
                                 let _ = channels.send(Command::ChannelPictures(Some(pictures)));
                             }
                             Err(error) => {
@@ -9929,6 +9945,17 @@ impl Worker {
                     };
                     if name != known.name {
                         let _ = self.archive.rename_chat(&chat, &name);
+                        self.emit_chat(&chat);
+                    }
+                }
+            }
+            Command::ChannelAdmins(admins) => {
+                for (chat, admin) in admins {
+                    let Ok(Some(known)) = self.archive.chat(&chat) else {
+                        continue;
+                    };
+                    if admin != known.admin {
+                        let _ = self.archive.set_chat_admin(&chat, admin);
                         self.emit_chat(&chat);
                     }
                 }
@@ -19850,11 +19877,8 @@ mod tests {
         assert_eq!(
             archive_failure(locale, &error),
             [
-                crate::i18n::gettext(
-                    locale,
-                    "The OS keyring could not open We-App's archive key",
-                )
-                .into_owned(),
+                crate::i18n::gettext(locale, "The OS keyring could not open We-App's archive key",)
+                    .into_owned(),
                 crate::i18n::gettext(locale, "Unlock your OS keyring and restart We-App")
                     .into_owned(),
                 "locked".to_owned(),
@@ -20291,8 +20315,20 @@ mod tests {
             }));
             proto
         };
-        assert!(matches!(classify(&audio(true)), Some(Content::Audio { voice_note: true, .. })));
-        assert!(matches!(classify(&audio(false)), Some(Content::Audio { voice_note: false, .. })));
+        assert!(matches!(
+            classify(&audio(true)),
+            Some(Content::Audio {
+                voice_note: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            classify(&audio(false)),
+            Some(Content::Audio {
+                voice_note: false,
+                ..
+            })
+        ));
 
         assert!(matches!(
             classify(&image(None)),
@@ -22951,7 +22987,11 @@ mod receipt_tests {
         assert!(matches!(stored("once-on-disk"), Content::Image { .. }));
         assert!(matches!(stored("plain"), Content::Image { .. }));
         assert_eq!(
-            worker.archive.meta("view_once_openable").unwrap().as_deref(),
+            worker
+                .archive
+                .meta("view_once_openable")
+                .unwrap()
+                .as_deref(),
             Some("1")
         );
     }

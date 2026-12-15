@@ -146,7 +146,11 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if let Some(archive) = archive {
             key(Modifiers::COMMAND, Key::E, archive);
         }
-        key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
+        // In the composer Ctrl+B is bold, as on WhatsApp Web; the
+        // sidebar toggle keeps the shortcut everywhere else.
+        if !composer_focused {
+            key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
+        }
         key(Modifiers::COMMAND, Key::Comma, Action::ToggleSettings);
         key(Modifiers::COMMAND, Key::W, Action::CloseWindow);
         key(
