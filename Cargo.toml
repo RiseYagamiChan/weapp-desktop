@@ -11,7 +11,7 @@ keywords = ["whatsapp", "chat", "egui", "messaging"]
 categories = ["gui"]
 
 [lib]
-name = "weapp-desktop"
+name = "weapp_desktop"
 path = "src/lib.rs"
 
 [[bin]]
