@@ -2589,25 +2589,14 @@ impl Worker {
         }
     }
 
-    /// Marks a message deleted for everyone and removes the cached files
-    /// only it used; false when the archive has no such message.
+    /// Marks a message retracted by its sender. Anti-delete (We-App
+    /// only): the archived copy and its cached files stay, marked
+    /// retracted; false when the archive has no such message.
     fn revoke_here(&self, chat: &str, id: &str) -> bool {
-        let files = self
-            .archive
-            .files_only_in(&[chat.to_owned()], id)
-            .unwrap_or_else(|error| {
-                // Keeping the files is the safe side: another message may use them.
-                log::warn!("could not list a revoked message's cached files: {error}");
-                Vec::new()
-            });
-        let revoked = matches!(
+        matches!(
             self.archive.set_content(chat, id, &Content::Revoked, false),
             Ok(true)
-        );
-        if revoked {
-            self.drop_cached_media(&files);
-        }
-        revoked
+        )
     }
 
     /// [`confirmed_download`], and a file whose message was deleted or
@@ -3419,7 +3408,10 @@ impl Worker {
             let Ok(Some(existing)) = self.archive.message(&chat, &id) else {
                 continue;
             };
-            if matches!(existing.content, Content::Revoked) {
+            if matches!(
+                existing.content,
+                Content::Revoked | Content::RevokedKept { .. }
+            ) {
                 continue;
             }
             // Live edits do not replace the original raw protobuf. Its body and
@@ -3504,37 +3496,43 @@ impl Worker {
         }
     }
 
-    /// Turns archived view-once media, filed as attachments that could never
-    /// download, into the view-once placeholder. Only rows without a local
-    /// file change, and only their content: an edit flag stays as it was.
+    /// Restores archived view-once placeholders to ordinary openable
+    /// media (We-App only): rows an older build filed as phone-only get
+    /// their media content back from the raw protobuf, download keys and
+    /// all, so they can be opened repeatedly here.
     fn backfill_view_once(&mut self) {
-        const KEY: &str = "view_once_media";
+        const KEY: &str = "view_once_openable";
         if self.archive.meta(KEY).ok().flatten().as_deref() == Some("1") {
             return;
         }
-        let rows = match self.archive.media_with_raw() {
+        let rows = match self.archive.rows_with_raw() {
             Ok(rows) => rows,
             Err(error) => {
-                log::warn!("could not read archived media: {error}");
+                log::warn!("could not read archived messages: {error}");
                 return;
             }
         };
         let mut updated = 0;
         for (chat, id, raw) in rows {
-            let Ok(message) = wa::Message::decode_from_slice(&raw) else {
-                continue;
-            };
-            let Some(content @ Content::PhoneOnly { .. }) = classify(&message) else {
-                continue;
-            };
             let Ok(Some(existing)) = self.archive.message(&chat, &id) else {
                 continue;
             };
-            if existing
-                .content
-                .media()
-                .is_none_or(|media| media.path.is_some())
-            {
+            if !matches!(
+                existing.content,
+                Content::PhoneOnly {
+                    view_once: true,
+                    ..
+                }
+            ) {
+                continue;
+            }
+            let Ok(message) = wa::Message::decode_from_slice(&raw) else {
+                continue;
+            };
+            let Some(content) = classify(&message) else {
+                continue;
+            };
+            if content.media().is_none() {
                 continue;
             }
             if self
@@ -3547,7 +3545,7 @@ impl Worker {
         }
         let _ = self.archive.set_meta(KEY, "1");
         if updated > 0 {
-            log::info!("marked {updated} archived messages as view once");
+            log::info!("restored {updated} view-once messages as openable media");
             self.emit_chats();
         }
     }
@@ -7472,7 +7470,10 @@ impl Worker {
                     keep_live_location_notice(&mut row.content, &existing);
                     // A repeated original must not undo a later edit or revoke.
                     if (existing.edited && !row.edited)
-                        || matches!(existing.content, Content::Revoked)
+                        || matches!(
+                            existing.content,
+                            Content::Revoked | Content::RevokedKept { .. }
+                        )
                     {
                         row.content = existing.content.clone();
                         row.edited = existing.edited;
@@ -14571,19 +14572,10 @@ impl BaseMessage for wa::Message {
 }
 
 fn classify(message: &wa::Message) -> Option<Content> {
-    let content = classify_base(message.base_message())?;
-    // Interactive messages travel in the same wrapper, so only media turns
-    // into a placeholder.
-    if message.is_view_once()
-        && let Some(kind) = crate::model::OnceMedia::of(&content)
-    {
-        return Some(Content::PhoneOnly {
-            view_once: true,
-            live_location: false,
-            once: Some(kind),
-        });
-    }
-    Some(content)
+    // View-once media stays ordinary media in We-App: it can be opened
+    // again and again on this device, unlike on the phone. The raw
+    // protobuf keeps the download keys, so nothing here locks it.
+    classify_base(message.base_message())
 }
 
 /// [`classify`] for a message with its wrappers already removed.
@@ -16252,16 +16244,6 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             diagnostics.unclassified += 1;
             continue;
         };
-        // Normalizing an edit must not remove an outer view-once restriction.
-        if original.is_view_once()
-            && let Some(kind) = crate::model::OnceMedia::of(&content)
-        {
-            content = Content::PhoneOnly {
-                view_once: true,
-                live_location: false,
-                once: Some(kind),
-            };
-        }
         if matches!(content, Content::LiveLocation { .. })
             && let Some(last) = info.final_live_location.as_option()
         {
@@ -20235,7 +20217,7 @@ mod tests {
     /// kind, never as an attachment to download. The same wrapper around an
     /// interactive message, or around plain media, changes nothing else.
     #[test]
-    fn view_once_media_becomes_a_placeholder_for_its_kind() {
+    fn view_once_media_stays_openable_media() {
         use crate::model::OnceMedia;
         let photo = || {
             let mut proto = wa::message::ImageMessage::default();
@@ -20256,13 +20238,7 @@ mod tests {
             });
             proto
         };
-        let placeholder = |kind| {
-            Some(Content::PhoneOnly {
-                view_once: true,
-                live_location: false,
-                once: Some(kind),
-            })
-        };
+        let _ = OnceMedia::Photo;
         let wrapped = [
             {
                 let mut proto = wa::Message::default();
@@ -20282,7 +20258,10 @@ mod tests {
             image(Some(true)),
         ];
         for message in &wrapped {
-            assert_eq!(classify(message), placeholder(OnceMedia::Photo));
+            assert!(
+                matches!(classify(message), Some(Content::Image { .. })),
+                "view-once photo stays an openable image"
+            );
         }
         let video = {
             let mut proto = wa::Message::default();
@@ -20297,7 +20276,7 @@ mod tests {
             }));
             proto
         };
-        assert_eq!(classify(&video), placeholder(OnceMedia::Video));
+        assert!(matches!(classify(&video), Some(Content::Video { .. })));
         let audio = |ptt| {
             let mut proto = wa::Message::default();
             proto.view_once_message_v2 = MessageField::some(wrap({
@@ -20312,8 +20291,8 @@ mod tests {
             }));
             proto
         };
-        assert_eq!(classify(&audio(true)), placeholder(OnceMedia::Voice));
-        assert_eq!(classify(&audio(false)), placeholder(OnceMedia::Audio));
+        assert!(matches!(classify(&audio(true)), Some(Content::Audio { voice_note: true, .. })));
+        assert!(matches!(classify(&audio(false)), Some(Content::Audio { voice_note: false, .. })));
 
         assert!(matches!(
             classify(&image(None)),
@@ -22915,11 +22894,10 @@ mod receipt_tests {
         (worker, events_rx, inbox, wa_events)
     }
 
-    /// View-once photos filed as attachments before they were recognised
-    /// become the placeholder; ordinary photos and any file already on disk
-    /// stay as they are.
+    /// View-once placeholders an older build filed become ordinary
+    /// openable media again; ordinary photos stay as they are.
     #[test]
-    fn archived_view_once_media_becomes_the_placeholder() {
+    fn archived_view_once_placeholders_become_openable_media() {
         let (mut worker, _events, _commands, _wa) = worker();
         worker.archive.ensure_chat(PEER, "Demo").unwrap();
         let image = |view_once| {
@@ -22947,11 +22925,20 @@ mod receipt_tests {
                 panic!("not an image");
             };
             media.path = path.map(std::path::PathBuf::from);
-            // Filed as an ordinary photo, before view once was recognised.
-            message.content = Content::Image {
-                caption,
-                media,
-                motion: None,
+            // The view-once rows were filed as the phone-only placeholder
+            // by an older build; the plain row is an ordinary photo.
+            message.content = if id == "plain" {
+                Content::Image {
+                    caption,
+                    media,
+                    motion: None,
+                }
+            } else {
+                Content::PhoneOnly {
+                    view_once: true,
+                    live_location: false,
+                    once: Some(crate::model::OnceMedia::Photo),
+                }
             };
             worker
                 .archive
@@ -22960,18 +22947,11 @@ mod receipt_tests {
         }
         worker.backfill_view_once();
         let stored = |id: &str| worker.archive.message(PEER, id).unwrap().unwrap().content;
-        assert_eq!(
-            stored("once"),
-            Content::PhoneOnly {
-                view_once: true,
-                live_location: false,
-                once: Some(crate::model::OnceMedia::Photo),
-            }
-        );
+        assert!(matches!(stored("once"), Content::Image { .. }));
         assert!(matches!(stored("once-on-disk"), Content::Image { .. }));
         assert!(matches!(stored("plain"), Content::Image { .. }));
         assert_eq!(
-            worker.archive.meta("view_once_media").unwrap().as_deref(),
+            worker.archive.meta("view_once_openable").unwrap().as_deref(),
             Some("1")
         );
     }
@@ -23909,7 +23889,7 @@ mod receipt_tests {
     }
 
     #[test]
-    fn history_fidelity_keeps_edit_wrappers_and_view_once_restrictions() {
+    fn history_fidelity_keeps_edit_wrappers_and_view_once_media() {
         let edited = {
             let mut proto = wa::Message::default();
             proto.edited_message = MessageField::some({
@@ -23962,13 +23942,8 @@ mod receipt_tests {
         assert!(wrapped.edited);
         assert_eq!(wrapped.content, Content::text("Updated fixture"));
         let protected = worker.archive.message(PEER, "protected").unwrap().unwrap();
-        assert!(matches!(
-            protected.content,
-            Content::PhoneOnly {
-                view_once: true,
-                ..
-            }
-        ));
+        // View-once media stays openable media in We-App.
+        assert!(matches!(protected.content, Content::Image { .. }));
         let raw = worker.archive.raw(PEER, "protected").unwrap().unwrap();
         assert!(wa::Message::decode_from_slice(&raw).unwrap().is_view_once());
     }
@@ -23978,7 +23953,14 @@ mod receipt_tests {
         let (mut worker, _events, _inbox, _wa) = worker();
         for (id, content, edited) in [
             ("edited", Content::text("Updated fixture"), true),
-            ("revoked", Content::Revoked, false),
+            // Anti-delete keeps the retracted original, marked retracted.
+            (
+                "revoked",
+                Content::RevokedKept {
+                    original: Box::new(Content::text("Original fixture")),
+                },
+                false,
+            ),
         ] {
             let entry = || {
                 history_entry(
@@ -23992,9 +23974,14 @@ mod receipt_tests {
                 )
             };
             file_history_entries(&mut worker, vec![entry()]);
+            let applied = if id == "revoked" {
+                Content::Revoked
+            } else {
+                content.clone()
+            };
             worker
                 .archive
-                .set_content(PEER, id, &content, edited)
+                .set_content(PEER, id, &applied, edited)
                 .unwrap();
             let raw = worker.archive.raw(PEER, id).unwrap();
             let mut replay = entry();
@@ -29790,26 +29777,15 @@ mod missing_attachment_tests {
     }
 
     #[test]
-    fn a_revoke_takes_its_cached_file_once_the_batch_commits() {
+    fn a_revoke_keeps_its_cached_file_for_anti_delete() {
         let (worker, _, _, _) = receipt_tests::worker();
         let cache = worker.dirs.media_cache_dir();
         std::fs::create_dir_all(&cache).unwrap();
         let file = cache.join("revoked.jpg");
         std::fs::write(&file, b"jpeg").unwrap();
         let row = stored(&worker, &file);
-        let batched = worker.open_batch();
-        assert!(batched);
         assert!(worker.revoke_here(&row.chat, &row.id));
-        assert!(file.exists(), "a rolled back batch would still point at it");
-        worker.close_batch(batched);
-        assert!(!file.exists());
-        assert_eq!(worker.archive.raw(&row.chat, &row.id).unwrap(), None);
-        // Outside a batch the write has committed, so it goes at once.
-        let other = cache.join("deleted.jpg");
-        std::fs::write(&other, b"jpeg").unwrap();
-        let row = stored(&worker, &other);
-        assert!(worker.revoke_here(&row.chat, &row.id));
-        assert!(!other.exists());
+        assert!(file.exists(), "anti-delete keeps the cached file");
     }
 
     #[test]
