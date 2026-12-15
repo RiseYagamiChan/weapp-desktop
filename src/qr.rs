@@ -34,7 +34,7 @@ impl Qr {
         let side = module * total as f32;
         let origin = rect.center() - vec2(side, side) / 2.0;
         let painter = ui.painter();
-        painter.rect_filled(Rect::from_min_size(origin, vec2(side, side)), 4.0, light);
+        painter.rect_filled(Rect::from_min_size(origin, vec2(side, side)), 18.0, light);
         let content = origin + vec2(module, module) * QUIET as f32;
         for y in 0..self.width {
             let mut x = 0;

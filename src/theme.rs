@@ -916,6 +916,7 @@ fastframe_icons::icons! {
         MapPin => "map-pin",
         Maximize => lucide "maximize-2",
         MessageCircle => "message-circle",
+        Megaphone => lucide "megaphone",
         Mic => lucide "mic",
         MicOff => "mic-off",
         Minimize => lucide "minimize-2",
@@ -1054,26 +1055,37 @@ pub fn circle_button(
 /// Draws the app's mark as it ships: the lit disc and the ink bubble of
 /// `packaging/icons/zapfast.svg`, rendered once per pixel size.
 pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
-    let ctx = ui.ctx();
-    let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
-    let id = egui::Id::unique(("zapfast-mark", pixels));
-    let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
-        Some(texture) => texture,
-        None => {
-            let rgba = crate::util::app_icon_rgba(pixels);
-            let image = egui::ColorImage::from_rgba_unmultiplied([pixels, pixels], &rgba);
-            let texture = ctx.load_texture(
-                format!("zapfast-mark-{pixels}"),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-            texture
-        }
-    };
-    let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
-    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+    logo(
+        ui,
+        center,
+        diameter,
+        Color32::from_rgb(1, 248, 93),
+        Color32::from_rgb(10, 10, 10),
+    );
+    return;
+    #[allow(unreachable_code)]
+    {
+        let ctx = ui.ctx();
+        let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
+        let id = egui::Id::unique(("zapfast-mark", pixels));
+        let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
+            Some(texture) => texture,
+            None => {
+                let rgba = crate::util::app_icon_rgba(pixels);
+                let image = egui::ColorImage::from_rgba_unmultiplied([pixels, pixels], &rgba);
+                let texture = ctx.load_texture(
+                    format!("zapfast-mark-{pixels}"),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                );
+                ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+                texture
+            }
+        };
+        let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+    }
 }
 
 /// Draws the logo the user picked in Settings.
@@ -1105,36 +1117,31 @@ pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, gly
     let ink = glyph;
     ui.painter()
         .rect_filled(rect, CornerRadius::same((diameter * 0.24) as u8), green);
-    let p = |x: f32, y: f32| {
-        egui::pos2(
-            rect.left() + diameter * x,
-            rect.top() + diameter * y,
-        )
-    };
+    let p = |x: f32, y: f32| egui::pos2(rect.left() + diameter * x, rect.top() + diameter * y);
     let w = [
-        p(0.16, 0.38),
-        p(0.32, 0.68),
-        p(0.50, 0.42),
-        p(0.68, 0.68),
-        p(0.84, 0.38),
+        p(0.07, 0.30),
+        p(0.28, 0.76),
+        p(0.50, 0.40),
+        p(0.72, 0.76),
+        p(0.93, 0.30),
     ];
     for pair in w.windows(2) {
         ui.painter()
-            .line_segment([pair[0], pair[1]], Stroke::new(diameter * 0.15, ink));
+            .line_segment([pair[0], pair[1]], Stroke::new(diameter * 0.21, ink));
     }
     for point in w {
-        ui.painter().circle_filled(point, diameter * 0.075, ink);
+        ui.painter().circle_filled(point, diameter * 0.105, ink);
     }
     let stripe = [
-        p(0.22, 0.47),
-        p(0.34, 0.70),
-        p(0.52, 0.45),
-        p(0.67, 0.66),
-        p(0.80, 0.47),
+        p(0.15, 0.42),
+        p(0.30, 0.78),
+        p(0.52, 0.44),
+        p(0.71, 0.73),
+        p(0.86, 0.42),
     ];
     for pair in stripe.windows(2) {
         ui.painter()
-            .line_segment([pair[0], pair[1]], Stroke::new(diameter * 0.055, green));
+            .line_segment([pair[0], pair[1]], Stroke::new(diameter * 0.075, green));
     }
 }
 

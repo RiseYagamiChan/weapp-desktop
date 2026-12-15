@@ -389,16 +389,18 @@ fn run() -> eframe::Result<()> {
             dismiss_dialog: true,
         });
         if let Some(text) = &request.text {
-            app.actions.push(weapp_desktop::model::Action::PrefillComposer {
-                chat: request.chat.clone(),
-                text: text.clone(),
-            });
+            app.actions
+                .push(weapp_desktop::model::Action::PrefillComposer {
+                    chat: request.chat.clone(),
+                    text: text.clone(),
+                });
         }
     }
     if let Some(code) = &invite {
-        app.actions.push(weapp_desktop::model::Action::OpenUrl(format!(
-            "https://chat.whatsapp.com/{code}"
-        )));
+        app.actions
+            .push(weapp_desktop::model::Action::OpenUrl(format!(
+                "https://chat.whatsapp.com/{code}"
+            )));
     }
     #[cfg(feature = "demo")]
     if demo {
@@ -421,7 +423,10 @@ fn run() -> eframe::Result<()> {
         Some(egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
     });
     #[cfg(feature = "demo")]
-    let demo_popup = cli.demo_page.as_deref().and_then(weapp_desktop::demo::page_popup);
+    let demo_popup = cli
+        .demo_page
+        .as_deref()
+        .and_then(weapp_desktop::demo::page_popup);
     let mut update_receipt = launch.receipt;
     // The link, archive, and tray outlive windows. The shell recreates a
     // window when the tray, a notification, or another launch requests one;
@@ -664,7 +669,7 @@ fn native_options(
         .with_app_id(if demo {
             "zapfast-demo".to_owned()
         } else {
-            fastframe_desktop::desktop_entry("zapfast")
+            fastframe_desktop::desktop_entry("weapp")
         });
     // The remembered size and position, from the settings, over the default
     // size. Demo runs keep their fixed screenshot size.
@@ -864,7 +869,10 @@ impl Shell {
         let title_bar = if weapp_desktop::ui::macos_title_strip(app, ctx) {
             weapp_desktop::ui::title_strip_height(ctx)
         } else if app.is_linked() && !app.app_lock.is_locked() {
-            weapp_desktop::ui::appkit_bar_height(weapp_desktop::theme::TOP_BAR_HEIGHT, ctx.zoom_factor())
+            weapp_desktop::ui::appkit_bar_height(
+                weapp_desktop::theme::TOP_BAR_HEIGHT,
+                ctx.zoom_factor(),
+            )
         } else {
             28.0 / ctx.zoom_factor()
         };

@@ -113,6 +113,28 @@ impl LogoChoice {
     }
 }
 
+/// Interface design chosen in Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiDesign {
+    /// We-App web look: bento glass panels, floating icon rail, pill chat
+    /// rows, green accent.
+    #[default]
+    Web,
+    /// The classic look.
+    Classic,
+}
+
+impl UiDesign {
+    pub const ALL: [UiDesign; 2] = [Self::Web, Self::Classic];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Web => "Web design",
+            Self::Classic => "Classic design",
+        }
+    }
+}
+
 /// Background colours offered by WhatsApp's wallpaper picker, after the
 /// active theme's own chat colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +480,16 @@ pub struct Settings {
     /// The logo shown in the interface, chosen in Settings.
     #[serde(default)]
     pub logo_choice: LogoChoice,
+    /// Interface design: We-App web (bento glass) or classic.
+    #[serde(default)]
+    pub ui_design: UiDesign,
+    /// Extra pinned chats kept only in We-App (beyond WhatsApp's limit),
+    /// never synced to WhatsApp. Newest first.
+    #[serde(default)]
+    pub local_pins: Vec<String>,
+    /// Filter chip order (keys), draggable in the chat list.
+    #[serde(default)]
+    pub chip_order: Vec<String>,
     /// Windows and Linux: draw ZapFast's own title bar and window buttons
     /// instead of the desktop's. Off by default: on some Intel graphics
     /// drivers a frameless window shows a black band at the top and its
@@ -715,6 +747,9 @@ impl Default for Settings {
             messages_theme: false,
             font: FontChoice::System,
             logo_choice: LogoChoice::WeApp,
+            ui_design: UiDesign::Web,
+            local_pins: Vec::new(),
+            chip_order: Vec::new(),
             custom_titlebar: false,
             interface_language: None,
             custom_theme: None,

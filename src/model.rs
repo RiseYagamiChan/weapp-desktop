@@ -228,6 +228,21 @@ impl ChatFilter {
         Self::Channels,
     ];
 
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Unread => "unread",
+            Self::Private => "private",
+            Self::Favorites => "favorites",
+            Self::Groups => "groups",
+            Self::Channels => "channels",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::EVERY.into_iter().find(|filter| filter.key() == key)
+    }
+
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         use crate::i18n::gettext;
         match self {
