@@ -1,14 +1,14 @@
-# Indonesia translation of the ZapFast navigation pilot.
-# Distributed under the same MIT license as ZapFast.
+# Indonesia translation of the We-App navigation pilot.
+# Distributed under the same MIT license as We-App.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: ZapFast\n"
+"Project-Id-Version: We-App\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/zapfast/issues/new?"
 "template=translation.yml\n"
 "POT-Creation-Date: 2026-11-01 20:11+0100\n"
 "PO-Revision-Date: 2026-09-22 00:00-0300\n"
-"Last-Translator: ZapFast contributors\n"
+"Last-Translator: We-App contributors\n"
 "Language-Team: Indonesian\n"
 "Language: id\n"
 "MIME-Version: 1.0\n"
@@ -609,8 +609,8 @@ msgid "You left this channel"
 msgstr "Kamu meninggalkan saluran ini"
 
 #: src/ui/conversation.rs:1530
-msgid "Channels are read-only in ZapFast"
-msgstr "Saluran hanya-baca di ZapFast"
+msgid "Channels are read-only in We-App"
+msgstr "Saluran hanya-baca di We-App"
 
 #: src/ui/conversation.rs:1553
 msgid "You left this group"
@@ -1078,14 +1078,14 @@ msgstr "Atur chat terkunci"
 #: src/ui/dialogs.rs:358
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
-msgstr "Pilih kode lokal untuk membuka tab Terkunci. Kode ini terpisah dari kode ponsel Anda. Ini menyembunyikan chat di ZapFast, bukan menambahkan lapisan enkripsi lain."
+"code. This hides chats in We-App, it does not add another encryption layer."
+msgstr "Pilih kode lokal untuk membuka tab Terkunci. Kode ini terpisah dari kode ponsel Anda. Ini menyembunyikan chat di We-App, bukan menambahkan lapisan enkripsi lain."
 
 #: src/ui/dialogs.rs:363
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local We-App code. Leaving the Locked tab or closing the window "
 "locks it again."
-msgstr "Masukkan kode lokal ZapFast Anda. Meninggalkan tab Terkunci atau menutup jendela akan menguncinya kembali."
+msgstr "Masukkan kode lokal We-App Anda. Meninggalkan tab Terkunci atau menutup jendela akan menguncinya kembali."
 
 #: src/ui/dialogs.rs:374
 msgid "Local code"
@@ -1124,8 +1124,8 @@ msgstr "Kunci chat ini?"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
-msgstr "Ini akan memindahkan chat ke tab Terkunci, menyembunyikannya dari daftar chat biasa, pencarian, lencana belum dibaca, dan notifikasi. Status penguncian juga disinkronkan ke ponsel Anda. Buka Terkunci dengan kode lokal ZapFast terpisah untuk membacanya."
+"phone. Open Locked with a separate local We-App code to read it."
+msgstr "Ini akan memindahkan chat ke tab Terkunci, menyembunyikannya dari daftar chat biasa, pencarian, lencana belum dibaca, dan notifikasi. Status penguncian juga disinkronkan ke ponsel Anda. Buka Terkunci dengan kode lokal We-App terpisah untuk membacanya."
 
 #: src/ui/dialogs.rs:489
 msgid "New chat"
@@ -1335,15 +1335,15 @@ msgstr "Mulai dari awal?"
 
 #: src/ui/dialogs.rs:1446
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"We-App keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old We-App entry under Linked devices on "
 "your phone."
 msgstr ""
-"ZapFast menyimpan arsip Anda yang tidak terbaca sebagai file terpisah, "
+"We-App menyimpan arsip Anda yang tidak terbaca sebagai file terpisah, "
 "membuat arsip baru, dan meminta Anda menautkan lagi. Menautkan lagi akan "
 "mengembalikan riwayat terbaru dari telepon Anda. Setelah itu, hapus entri "
-"ZapFast lama di Perangkat tertaut pada telepon Anda."
+"We-App lama di Perangkat tertaut pada telepon Anda."
 
 #: src/ui/dialogs.rs:1450
 msgid ""
@@ -1663,9 +1663,9 @@ msgstr "Bilah judul khusus"
 
 #: src/ui/settings.rs:422
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
+"Draw We-App's own title bar and window buttons instead of the desktop's."
 msgstr ""
-"Gambar bilah judul dan tombol jendela milik ZapFast sendiri, bukan milik "
+"Gambar bilah judul dan tombol jendela milik We-App sendiri, bukan milik "
 "desktop."
 
 #: src/ui/settings.rs:428 src/ui/rail.rs:293
@@ -1802,9 +1802,9 @@ msgstr "Kelola"
 
 #: src/ui/settings.rs:615
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
+"Could not load your account privacy. Trying again when We-App reconnects."
 msgstr ""
-"Tidak dapat memuat privasi akun Anda. Mencoba lagi saat ZapFast terhubung "
+"Tidak dapat memuat privasi akun Anda. Mencoba lagi saat We-App terhubung "
 "kembali."
 
 #: src/ui/settings.rs:620
@@ -1844,8 +1844,8 @@ msgid "Check for updates"
 msgstr "Periksa pembaruan"
 
 #: src/ui/settings.rs:703
-msgid "Asks GitHub once a day, sending only the ZapFast version."
-msgstr "Memeriksa GitHub sekali sehari, hanya mengirimkan versi ZapFast."
+msgid "Asks GitHub once a day, sending only the We-App version."
+msgstr "Memeriksa GitHub sekali sehari, hanya mengirimkan versi We-App."
 
 #: src/ui/settings.rs:708
 msgid "Download updates automatically"
@@ -1854,10 +1854,10 @@ msgstr "Unduh pembaruan secara otomatis"
 #: src/ui/settings.rs:711
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"We-App themselves."
 msgstr ""
 "Anda tetap memilih kapan harus memulai ulang. Manajer paket dan Flatpak "
-"memperbarui ZapFast sendiri."
+"memperbarui We-App sendiri."
 
 #: src/ui/settings.rs:724
 #, rust-format
@@ -2008,10 +2008,10 @@ msgstr "Kunci setelah"
 
 #: src/ui/settings.rs:952
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using We-App, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"Waktu tidak menggunakan ZapFast, juga dihitung saat berada di baki sistem. "
+"Waktu tidak menggunakan We-App, juga dihitung saat berada di baki sistem. "
 "Tekan Ctrl+Shift+L untuk mengunci seketika."
 
 #: src/ui/settings.rs:994
@@ -2431,16 +2431,16 @@ msgstr "Panggilan masuk"
 #: src/app/calls.rs:620
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. We-App can't join group calls yet: answer on "
 "your phone."
-msgstr "{caller} sedang memanggil {group}. ZapFast belum bisa bergabung ke panggilan grup: jawab di ponsel Anda."
+msgstr "{caller} sedang memanggil {group}. We-App belum bisa bergabung ke panggilan grup: jawab di ponsel Anda."
 
 #: src/app/calls.rs:628
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. We-App can't join group calls yet: "
 "answer on your phone."
-msgstr "{caller} sedang memanggil Anda dan orang lain. ZapFast belum bisa bergabung ke panggilan grup: jawab di ponsel Anda."
+msgstr "{caller} sedang memanggil Anda dan orang lain. We-App belum bisa bergabung ke panggilan grup: jawab di ponsel Anda."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
 #: src/ui/widgets.rs:1178
@@ -2585,8 +2585,8 @@ msgstr ""
 "Minta seseorang di grup untuk menelepon, lalu jawab di sini."
 
 #: src/app.rs:4907 src/app.rs:8029
-msgid "ZapFast can't join group calls yet: open the link on your phone."
-msgstr "ZapFast belum bisa bergabung ke panggilan grup: buka tautannya di ponsel Anda."
+msgid "We-App can't join group calls yet: open the link on your phone."
+msgstr "We-App belum bisa bergabung ke panggilan grup: buka tautannya di ponsel Anda."
 
 #: src/app.rs:4913
 msgid "Connect to WhatsApp to change disappearing messages."
@@ -2621,8 +2621,8 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "Tidak dapat mengonfirmasi pembatalan arsip di WhatsApp. Coba lagi"
 
 #: src/app.rs:4980
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
-msgstr "WhatsApp memperbarui chat ini, tetapi ZapFast tidak dapat menyimpan perubahan tersebut"
+msgid "WhatsApp updated this chat, but We-App could not save the change"
+msgstr "WhatsApp memperbarui chat ini, tetapi We-App tidak dapat menyimpan perubahan tersebut"
 
 #: src/app.rs:5068
 msgid "Connecting"
@@ -2633,8 +2633,8 @@ msgid "Unblock this contact to send messages."
 msgstr "Buka blokir kontak ini untuk mengirim pesan."
 
 #: src/app.rs:5740
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "Tidak terkirim: ZapFast tidak terhubung ke WhatsApp."
+msgid "Not sent: We-App is not connected to WhatsApp."
+msgstr "Tidak terkirim: We-App tidak terhubung ke WhatsApp."
 
 #: src/app.rs:5744
 msgid ""
@@ -2663,8 +2663,8 @@ msgstr "Mengirim paket stiker…"
 
 #: src/app.rs:9279 src/ui/labels.rs:257
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "Anda memiliki {limit} label, batas maksimal yang disimpan ZapFast."
+msgid "You have {limit} labels, the most We-App keeps."
+msgstr "Anda memiliki {limit} label, batas maksimal yang disimpan We-App."
 
 #: src/app.rs:9446
 msgid "No chat open"
@@ -3147,8 +3147,8 @@ msgid "Play motion photo"
 msgstr "Putar foto bergerak"
 
 #: src/ui/image_preview.rs:738
-msgid "This image could not be displayed in ZapFast."
-msgstr "Gambar ini tidak dapat ditampilkan di ZapFast."
+msgid "This image could not be displayed in We-App."
+msgstr "Gambar ini tidak dapat ditampilkan di We-App."
 
 #: src/ui/image_preview.rs:741
 msgid "Open externally"
@@ -3159,8 +3159,8 @@ msgid "Play or pause the video"
 msgstr "Putar atau jeda video"
 
 #: src/ui/lock.rs:17
-msgid "ZapFast is locked"
-msgstr "ZapFast terkunci"
+msgid "We-App is locked"
+msgstr "We-App terkunci"
 
 #: src/ui/lock.rs:23
 msgid "Unlinking this computer…"
@@ -3545,8 +3545,8 @@ msgstr "Memuat riwayat chat…"
 
 #: src/ui/mod.rs:579
 #, rust-format
-msgid "ZapFast {version} is available"
-msgstr "ZapFast {version} tersedia"
+msgid "We-App {version} is available"
+msgstr "We-App {version} tersedia"
 
 #: src/ui/mod.rs:596
 #, rust-format
@@ -3827,8 +3827,8 @@ msgid "Participant details are not available yet"
 msgstr "Detail peserta belum tersedia"
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
-msgstr "Perbarui ZapFast"
+msgid "Update We-App"
+msgstr "Perbarui We-App"
 
 #: src/ui/update.rs:49
 msgid "Close update"
@@ -3857,9 +3857,9 @@ msgstr "Siap dipasang"
 
 #: src/ui/update.rs:113
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. We-App will "
 "briefly disconnect, then reconnect automatically."
-msgstr "Selesaikan pesan atau rekaman yang belum terkirim sebelum memulai ulang. ZapFast akan terputus sebentar, lalu terhubung kembali secara otomatis."
+msgstr "Selesaikan pesan atau rekaman yang belum terkirim sebelum memulai ulang. We-App akan terputus sebentar, lalu terhubung kembali secara otomatis."
 
 #: src/ui/update.rs:121
 msgid "Restart to update"
@@ -4003,3 +4003,72 @@ msgstr "tidak terkirim"
 
 #~ msgid "Next pinned message"
 #~ msgstr "{} pesan belum dibaca"
+
+msgid "What's new"
+msgstr "Yang baru"
+
+msgid "Fixed"
+msgstr "Yang dibenerin"
+
+msgid "Anti-delete: messages the sender retracts stay readable, marked as retracted"
+msgstr "Anti-hapus: pesan yang ditarik pengirim tetap bisa dibaca, ada tandanya"
+
+msgid "View-once photos, videos and voice messages can be opened again"
+msgstr "Foto, video, dan voice note sekali-lihat bisa dibuka lagi"
+
+msgid "Bold, italic and strikethrough buttons in the composer"
+msgstr "Tombol bold, italic, dan coret di kolom ketik"
+
+msgid "Long-press a profile in the chat list to preview the chat"
+msgstr "Klik tahan profil di daftar chat buat preview chat"
+
+msgid "Choose the app logo in Settings, under Appearance"
+msgstr "Pilih logo aplikasi di Pengaturan, bagian Tampilan"
+
+msgid "The QR login screen and empty-chat screen now match We-App web"
+msgstr "Layar login QR dan layar kosong sekarang sama kayak We-App web"
+
+msgid "The taskbar and app icon are the green We-App logo, full-bleed"
+msgstr "Ikon taskbar dan aplikasi logo hijau We-App penuh"
+
+msgid "Remaining ZapFast names in the interface now say We-App"
+msgstr "Sisa nama ZapFast di tampilan sekarang jadi We-App"
+
+msgid "Retracted by sender"
+msgstr "Ditarik pengirim"
+
+msgid "WhatsApp Web with a new face — scan the QR, then chat from your computer in a different style."
+msgstr "WhatsApp Web dengan wajah baru — scan QR, lalu chat dari komputer dengan gaya yang beda."
+
+msgid "Chats & groups"
+msgstr "Chat & grup"
+
+msgid "Send text, photos, videos, voice notes"
+msgstr "Kirim teks, foto, video, voice note"
+
+msgid "View and create status updates"
+msgstr "Lihat dan buat SW"
+
+msgid "Session on your computer"
+msgstr "Sesi di komputermu"
+
+msgid "Log in once, stored safely"
+msgstr "Login sekali, tersimpan aman"
+
+msgid "Logo"
+msgstr "Logo"
+
+msgid "The logo shown in the interface. Your choice is saved."
+msgstr "Logo yang tampil di aplikasi. Pilihanmu tersimpan."
+
+msgid "We-App green"
+msgstr "Hijau We-App"
+
+msgid "Light"
+msgstr "Terang"
+
+msgid "Dark"
+msgstr "Gelap"
+
+msgid "{count} unread"
+msgstr "{count} belum dibaca"

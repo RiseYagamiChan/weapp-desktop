@@ -366,7 +366,7 @@ fn theme_status(locale: Locale, status: fastframe_theme::Status) -> Text {
         ),
         Status::Problem(Problem::LoaderFailed | _) => translated(
             locale,
-            "Custom themes could not be loaded. Run zapfast reload-themes to try again.",
+            "Custom themes could not be loaded. Run weapp-desktop reload-themes to try again.",
         ),
     }
 }
@@ -388,6 +388,14 @@ fn sections(app: &App) -> Vec<Section> {
         Text::default()
     };
     appearance.row(translated(locale, "Theme"), detail, theme_picker);
+    appearance.row(
+        translated(locale, "Logo"),
+        translated(
+            locale,
+            "The logo shown in the interface. Your choice is saved.",
+        ),
+        logo_picker,
+    );
     appearance.row(
         translated(locale, "Font"),
         translated(
@@ -1239,9 +1247,36 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
 }
 
 /// The website's page on writing a theme.
-const THEMES_GUIDE: &str = "https://zapfast.rocks/themes/";
+const THEMES_GUIDE: &str = "https://github.com/RiseYagamiChan/weapp-desktop";
 
 /// The interface language menu.
+fn logo_picker(ui: &mut egui::Ui, app: &mut App) {
+    use crate::settings::LogoChoice;
+    let palette = app.palette;
+    let selected = app.settings.logo_choice;
+    ui.horizontal(|ui| {
+        let (logo, _) = ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::hover());
+        theme::mark_choice(ui, logo.center(), 28.0, selected);
+        let response = egui::ComboBox::from_id_salt("logo_choice")
+            .selected_text(crate::i18n::gettext(app.locale, selected.label()))
+            .width(160.0_f32.min(ui.available_width()))
+            .show_ui(ui, |ui| {
+                for choice in LogoChoice::ALL {
+                    if theme_option(
+                        ui,
+                        &palette,
+                        crate::i18n::gettext(app.locale, choice.label()).as_ref(),
+                        selected == choice,
+                    ) {
+                        app.settings.logo_choice = choice;
+                        app.mark_settings_dirty();
+                    }
+                }
+            });
+        theme::reveal_focus(&response.response);
+    });
+}
+
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
     use crate::settings::FontChoice;
     let palette = app.palette;

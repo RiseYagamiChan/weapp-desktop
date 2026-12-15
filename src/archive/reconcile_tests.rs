@@ -188,10 +188,17 @@ fn privacy_mapping_does_not_restore_metadata_of_removed_photos() {
 
     archive.put_lid("9", "1").unwrap();
 
-    assert!(archive.pinned_ids(PHONE, 500).unwrap().is_empty());
-    for id in ["cleared", "deleted", "revoked"] {
+    // Cleared and deleted photos stay gone. The retracted one is kept by
+    // anti-delete, marked retracted, with its metadata.
+    let pinned = archive.pinned_ids(PHONE, 500).unwrap();
+    assert!(!pinned.iter().any(|id| id == "cleared" || id == "deleted"));
+    for id in ["cleared", "deleted"] {
         assert!(archive.motion_clip(PHONE, id).unwrap().is_none());
     }
+    assert!(matches!(
+        archive.message(PHONE, "revoked").unwrap().unwrap().content,
+        Content::RevokedKept { .. }
+    ));
 }
 
 #[test]

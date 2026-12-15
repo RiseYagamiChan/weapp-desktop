@@ -1,14 +1,14 @@
-# German translation of the ZapFast navigation pilot.
-# Distributed under the same MIT license as ZapFast.
+# German translation of the We-App navigation pilot.
+# Distributed under the same MIT license as We-App.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: ZapFast\n"
+"Project-Id-Version: We-App\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/zapfast/issues/new?"
 "template=translation.yml\n"
 "POT-Creation-Date: 2026-11-01 20:11+0100\n"
 "PO-Revision-Date: 2026-09-22 00:00-0300\n"
-"Last-Translator: ZapFast contributors\n"
+"Last-Translator: We-App contributors\n"
 "Language-Team: German\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
@@ -625,8 +625,8 @@ msgid "You left this channel"
 msgstr "Du hast diesen Kanal verlassen"
 
 #: src/ui/conversation.rs:1530
-msgid "Channels are read-only in ZapFast"
-msgstr "Kanäle sind in ZapFast schreibgeschützt"
+msgid "Channels are read-only in We-App"
+msgstr "Kanäle sind in We-App schreibgeschützt"
 
 #: src/ui/conversation.rs:1553
 msgid "You left this group"
@@ -1110,12 +1110,12 @@ msgstr "Gesperrter Chat"
 #: src/ui/dialogs.rs:358
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in We-App, it does not add another encryption layer."
 msgstr ""
 
 #: src/ui/dialogs.rs:363
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local We-App code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
 
@@ -1161,7 +1161,7 @@ msgstr "diesem Chat"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local We-App code to read it."
 msgstr ""
 
 #: src/ui/dialogs.rs:489
@@ -1382,15 +1382,15 @@ msgstr "Neu beginnen?"
 
 #: src/ui/dialogs.rs:1446
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"We-App keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old We-App entry under Linked devices on "
 "your phone."
 msgstr ""
-"ZapFast bewahrt dein unlesbares Archiv als separate Datei auf, legt ein "
+"We-App bewahrt dein unlesbares Archiv als separate Datei auf, legt ein "
 "neues an und bittet dich, erneut zu verknüpfen. Dabei kommt der jüngste "
 "Verlauf von deinem Telefon zurück. Entferne danach auf deinem Telefon den "
-"alten ZapFast-Eintrag unter „Verknüpfte Geräte“."
+"alten We-App-Eintrag unter „Verknüpfte Geräte“."
 
 #: src/ui/dialogs.rs:1450
 msgid ""
@@ -1717,9 +1717,9 @@ msgstr "Eigene Titelleiste"
 
 #: src/ui/settings.rs:422
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
+"Draw We-App's own title bar and window buttons instead of the desktop's."
 msgstr ""
-"Eigene Titelleiste und Fensterschaltflächen von ZapFast statt der "
+"Eigene Titelleiste und Fensterschaltflächen von We-App statt der "
 "Standardelemente des Desktops zeichnen."
 
 #: src/ui/settings.rs:428 src/ui/rail.rs:293
@@ -1863,10 +1863,10 @@ msgstr "Labels verwalten"
 
 #: src/ui/settings.rs:615
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
+"Could not load your account privacy. Trying again when We-App reconnects."
 msgstr ""
 "Die Datenschutzeinstellungen deines Kontos konnten nicht geladen werden. "
-"Neuer Versuch, wenn ZapFast sich wieder verbindet."
+"Neuer Versuch, wenn We-App sich wieder verbindet."
 
 #: src/ui/settings.rs:620
 msgid "Connect to WhatsApp to change your account privacy."
@@ -1907,9 +1907,9 @@ msgid "Check for updates"
 msgstr "Nach Updates suchen"
 
 #: src/ui/settings.rs:703
-msgid "Asks GitHub once a day, sending only the ZapFast version."
+msgid "Asks GitHub once a day, sending only the We-App version."
 msgstr ""
-"Fragt einmal täglich bei GitHub nach und sendet nur die ZapFast-Version."
+"Fragt einmal täglich bei GitHub nach und sendet nur die We-App-Version."
 
 #: src/ui/settings.rs:708
 msgid "Download updates automatically"
@@ -1918,10 +1918,10 @@ msgstr "Updates automatisch herunterladen"
 #: src/ui/settings.rs:711
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"We-App themselves."
 msgstr ""
 "Wann neu gestartet wird, entscheidest du. Paketmanager und Flatpak "
-"aktualisieren ZapFast selbst."
+"aktualisieren We-App selbst."
 
 #: src/ui/settings.rs:724
 #, rust-format
@@ -2072,10 +2072,10 @@ msgstr "Sperren nach"
 
 #: src/ui/settings.rs:952
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using We-App, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"Zeit ohne Nutzung von ZapFast, auch im Tray gezählt. Strg+Umschalt+L sperrt "
+"Zeit ohne Nutzung von We-App, auch im Tray gezählt. Strg+Umschalt+L sperrt "
 "sofort."
 
 #: src/ui/settings.rs:994
@@ -2496,19 +2496,19 @@ msgstr "Eingehender Anruf"
 #: src/app/calls.rs:620
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. We-App can't join group calls yet: answer on "
 "your phone."
 msgstr ""
-"{caller} ruft {group} an. ZapFast kann Gruppenanrufen noch nicht beitreten: "
+"{caller} ruft {group} an. We-App kann Gruppenanrufen noch nicht beitreten: "
 "Nimm auf deinem Telefon ab."
 
 #: src/app/calls.rs:628
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. We-App can't join group calls yet: "
 "answer on your phone."
 msgstr ""
-"{caller} ruft dich und andere an. ZapFast kann Gruppenanrufen noch nicht "
+"{caller} ruft dich und andere an. We-App kann Gruppenanrufen noch nicht "
 "beitreten: Nimm auf deinem Telefon ab."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
@@ -2654,9 +2654,9 @@ msgstr ""
 "freigeschaltet. Bitte jemanden in der Gruppe, anzurufen, und nimm hier ab."
 
 #: src/app.rs:4907 src/app.rs:8029
-msgid "ZapFast can't join group calls yet: open the link on your phone."
+msgid "We-App can't join group calls yet: open the link on your phone."
 msgstr ""
-"ZapFast kann Gruppenanrufen noch nicht beitreten: Öffne den Link auf deinem "
+"We-App kann Gruppenanrufen noch nicht beitreten: Öffne den Link auf deinem "
 "Telefon."
 
 #: src/app.rs:4913
@@ -2702,7 +2702,7 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "Die Gruppe konnte nicht erstellt werden. Versuche es erneut."
 
 #: src/app.rs:4980
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
+msgid "WhatsApp updated this chat, but We-App could not save the change"
 msgstr ""
 
 #: src/app.rs:5068
@@ -2714,8 +2714,8 @@ msgid "Unblock this contact to send messages."
 msgstr ""
 
 #: src/app.rs:5740
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "Nicht gesendet: ZapFast ist nicht mit WhatsApp verbunden."
+msgid "Not sent: We-App is not connected to WhatsApp."
+msgstr "Nicht gesendet: We-App ist nicht mit WhatsApp verbunden."
 
 #: src/app.rs:5744
 msgid ""
@@ -2746,8 +2746,8 @@ msgstr "Sticker-Pack wird gesendet…"
 
 #: src/app.rs:9279 src/ui/labels.rs:257
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "Du hast {limit} Labels, mehr hebt ZapFast nicht auf."
+msgid "You have {limit} labels, the most We-App keeps."
+msgstr "Du hast {limit} Labels, mehr hebt We-App nicht auf."
 
 #: src/app.rs:9446
 #, fuzzy
@@ -3239,8 +3239,8 @@ msgid "Play motion photo"
 msgstr "Bewegtes Foto abspielen"
 
 #: src/ui/image_preview.rs:738
-msgid "This image could not be displayed in ZapFast."
-msgstr "Dieses Bild konnte in ZapFast nicht angezeigt werden."
+msgid "This image could not be displayed in We-App."
+msgstr "Dieses Bild konnte in We-App nicht angezeigt werden."
 
 #: src/ui/image_preview.rs:741
 msgid "Open externally"
@@ -3251,8 +3251,8 @@ msgid "Play or pause the video"
 msgstr "Video abspielen oder pausieren"
 
 #: src/ui/lock.rs:17
-msgid "ZapFast is locked"
-msgstr "ZapFast ist gesperrt"
+msgid "We-App is locked"
+msgstr "We-App ist gesperrt"
 
 #: src/ui/lock.rs:23
 msgid "Unlinking this computer…"
@@ -3651,7 +3651,7 @@ msgstr "Chatverlauf wird geladen"
 
 #: src/ui/mod.rs:579
 #, rust-format
-msgid "ZapFast {version} is available"
+msgid "We-App {version} is available"
 msgstr ""
 
 #: src/ui/mod.rs:596
@@ -3947,7 +3947,7 @@ msgid "Participant details are not available yet"
 msgstr ""
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
+msgid "Update We-App"
 msgstr ""
 
 #: src/ui/update.rs:49
@@ -3979,7 +3979,7 @@ msgstr ""
 
 #: src/ui/update.rs:113
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. We-App will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
 
