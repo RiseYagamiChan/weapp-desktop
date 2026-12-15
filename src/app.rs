@@ -961,6 +961,9 @@ pub struct App {
     /// leaving it never touches the call, and a call that ends puts the
     /// window back itself.
     pub call_fullscreen: bool,
+    /// Whether the full-window video has taken the whole screen. Closing
+    /// the viewer puts the window back itself.
+    pub video_fullscreen: bool,
     /// The incoming call the desktop was told about, so its notification can
     /// be taken back once it is answered or given up.
     call_notified: Option<u64>,
@@ -1890,6 +1893,7 @@ impl App {
             call_device_menu_open: false,
             call_surface_hidden: false,
             call_fullscreen: false,
+            video_fullscreen: false,
             call_notified: None,
             call_rings: None,
             call_answering: None,
@@ -8892,6 +8896,10 @@ impl App {
                 // chat, and over the next picture opened from the strip.
                 self.video.stop();
                 self.video.set_expanded(false);
+                if self.video_fullscreen {
+                    self.video_fullscreen = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                }
                 self.image_preview = None;
                 self.viewer_media.clear();
                 self.viewer_media_chat = None;
@@ -9665,6 +9673,11 @@ impl App {
             }
             Action::SeekVideo { message, fraction } => self.video.seek(&message, fraction),
             Action::ToggleVideoSound => self.video.toggle_mute(),
+            Action::SetVideoVolume(volume) => self.video.set_volume(volume),
+            Action::ToggleVideoFullscreen => {
+                self.video_fullscreen = !self.video_fullscreen;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.video_fullscreen));
+            }
             Action::CycleVideoSpeed => self.video.cycle_speed(),
             Action::ExpandVideo { message, path } => self.expand_video(message, path, ctx),
             Action::SeekVoice {

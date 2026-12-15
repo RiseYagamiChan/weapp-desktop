@@ -6,7 +6,10 @@
 //! thread shows the newest frame that is due and uploads it into a single
 //! texture. `mp4` also reads the AAC track, symphonia's AAC decoder decodes
 //! it, and rodio plays it; its position steers the clock while it lasts. Other codecs
-//! are reported so the video can open in the system player instead.
+//! are reported so the video can open in the system player instead. On
+//! Windows those codecs get one more chance inside the app: Media
+//! Foundation's source reader decodes what Windows can (HEVC, AV1 where a
+//! decoder ships, other containers) into the same frame stream.
 
 use std::cell::Cell;
 use std::cmp::Reverse;
@@ -19,6 +22,9 @@ use std::time::{Duration, Instant};
 use egui::{ColorImage, TextureHandle, TextureOptions};
 
 use crate::backend::Waker;
+
+#[cfg(windows)]
+mod windows_mf;
 
 /// Longest side of a decoded frame in pixels: about twice the widest bubble.
 const MAX_SIDE: u32 = 720;
@@ -272,7 +278,7 @@ fn queue_sound(sink: &rodio::Player, track: AacTrack, speed: f32) {
 impl Sound {
     /// Opens the file's sound, paused at `from`. A video without a sound
     /// track, or a computer without an output device, plays silently.
-    fn open(path: &Path, from: Duration, muted: bool, speed: f32) -> Option<Self> {
+    fn open(path: &Path, from: Duration, volume: f32, speed: f32) -> Option<Self> {
         let decoder = sound_decoder(path, from)?;
         let device = match crate::audio::open_output(None) {
             Ok(device) => device,
@@ -283,7 +289,7 @@ impl Sound {
         };
         let sink = rodio::Player::connect_new(device.mixer());
         sink.pause();
-        sink.set_volume(if muted { 0.0 } else { 1.0 });
+        sink.set_volume(volume);
         queue_sound(&sink, decoder, speed);
         Some(Self {
             device,
@@ -296,10 +302,10 @@ impl Sound {
     /// Queues the sound again from `from` at `speed`, paused. A fresh player
     /// keeps the seek off the audio thread, which `Player::try_seek` would
     /// wait for.
-    fn restart(&mut self, path: &Path, from: Duration, muted: bool, speed: f32) {
+    fn restart(&mut self, path: &Path, from: Duration, volume: f32, speed: f32) {
         let sink = rodio::Player::connect_new(self.device.mixer());
         sink.pause();
-        sink.set_volume(if muted { 0.0 } else { 1.0 });
+        sink.set_volume(volume);
         if let Some(decoder) = sound_decoder(path, from) {
             queue_sound(&sink, decoder, speed);
         }
@@ -619,7 +625,7 @@ impl Session {
     /// Drops a sound whose output keeps failing (#507), and opens it again at
     /// the clock's position after a wait that doubles with each failure, so
     /// the video plays on silently in between.
-    fn recover_sound(&mut self, now: Instant, muted: bool, speed: f32) {
+    fn recover_sound(&mut self, now: Instant, volume: f32, speed: f32) {
         if self
             .sound
             .as_ref()
@@ -634,7 +640,7 @@ impl Session {
         if self.sound.is_some() || now < at {
             return;
         }
-        self.sound = Sound::open(&self.path, self.clock.position(now), muted, speed);
+        self.sound = Sound::open(&self.path, self.clock.position(now), volume, speed);
         match &self.sound {
             Some(sound) if self.state == State::Playing => sound.sink.play(),
             Some(_) => {}
@@ -671,6 +677,8 @@ pub struct Player {
     waker: Waker,
     session: Option<Session>,
     muted: bool,
+    /// Sound level from 0 to 1 while not muted, kept between videos.
+    volume: f32,
     /// Whether videos open the sound device. Tests and demo screenshots
     /// play silently.
     audible: bool,
@@ -697,6 +705,7 @@ impl Player {
             waker,
             session: None,
             muted: false,
+            volume: 1.0,
             audible: true,
             seen: Cell::new(Instant::now()),
             side: MAX_SIDE,
@@ -720,7 +729,7 @@ impl Player {
             return;
         }
         self.speed = speed;
-        let muted = self.muted;
+        let volume = self.effective_volume();
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -728,7 +737,7 @@ impl Player {
         session.clock.set_speed(speed, now);
         let position = session.clock.position(now);
         if let Some(sound) = &mut session.sound {
-            sound.restart(&session.path, position, muted, speed);
+            sound.restart(&session.path, position, volume, speed);
             if session.state == State::Playing {
                 sound.sink.play();
             }
@@ -778,7 +787,7 @@ impl Player {
 
     /// Decodes again from `to`, keeping the video playing or paused.
     fn restart(&mut self, to: Duration) {
-        let (muted, side) = (self.muted, self.side);
+        let (volume, side) = (self.effective_volume(), self.side);
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -798,7 +807,7 @@ impl Player {
         session.frames = spawn_decoder(&session.path, to, side, self.waker.clone());
         let speed = self.speed;
         if let Some(sound) = &mut session.sound {
-            sound.restart(&session.path, to, muted, speed);
+            sound.restart(&session.path, to, volume, speed);
         }
     }
 
@@ -851,12 +860,34 @@ impl Player {
 
     pub fn toggle_mute(&mut self) {
         self.muted = !self.muted;
+        self.apply_volume();
+    }
+
+    /// The sound level the controls show, from 0 to 1.
+    pub fn volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.volume }
+    }
+
+    /// Sets the sound level; raising it above zero unmutes.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        if self.volume > 0.0 {
+            self.muted = false;
+        }
+        self.apply_volume();
+    }
+
+    fn effective_volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.volume }
+    }
+
+    fn apply_volume(&self) {
         if let Some(sound) = self
             .session
             .as_ref()
             .and_then(|session| session.sound.as_ref())
         {
-            sound.sink.set_volume(if self.muted { 0.0 } else { 1.0 });
+            sound.sink.set_volume(self.effective_volume());
         }
     }
 
@@ -953,7 +984,7 @@ impl Player {
             clock,
             sound: self
                 .audible
-                .then(|| Sound::open(path, from, self.muted, self.speed))
+                .then(|| Sound::open(path, from, self.effective_volume(), self.speed))
                 .flatten(),
             sound_retry: None,
             total: Duration::ZERO,
@@ -1027,7 +1058,7 @@ impl Player {
                 return None;
             }
         }
-        session.recover_sound(now, self.muted, self.speed);
+        session.recover_sound(now, self.effective_volume(), self.speed);
         if session.state != State::Playing {
             return None;
         }
@@ -1083,6 +1114,22 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
                 decode(&path, from, side, &sender, &waker)
             }))
             .unwrap_or_else(|_| Err("the decoder stopped".to_owned()));
+            // A codec the in-process player cannot read still plays inside
+            // the app on Windows, through Media Foundation, before the
+            // system player is asked.
+            #[cfg(windows)]
+            let outcome = outcome.or_else(|reason| {
+                let mut length = |total| {
+                    let _ = sender.send(Delivery::Length(total));
+                    waker.wake();
+                };
+                let mut frame = |at, image| {
+                    let sent = sender.send(Delivery::Frame(at, image)).is_ok();
+                    waker.wake();
+                    sent
+                };
+                windows_mf::decode(&path, from, side, &mut length, &mut frame).map_err(|_| reason)
+            });
             let last = match outcome {
                 Ok(()) => Delivery::End,
                 Err(reason) => Delivery::Unsupported(reason),
@@ -1308,6 +1355,7 @@ fn decode(
         turns,
         side,
         held: None,
+        sent: 0,
         frames,
         waker,
     };
@@ -1336,7 +1384,14 @@ fn decode(
     }
     // A seek past the last frame still shows that frame.
     if let Some(image) = output.held.take() {
+        output.sent += 1;
         let _ = frames.send(Delivery::Frame(from, image));
+    }
+    if output.sent == 0 {
+        // A profile openh264 cannot decode yields no pictures at all;
+        // report it so another decoder (or the system player) takes over
+        // instead of a black bubble.
+        return Err("no frames decoded".to_owned());
     }
     Ok(())
 }
@@ -1354,6 +1409,8 @@ struct Output<'a> {
     /// The newest frame before `from`, which shows at `from` until the next
     /// frame is due.
     held: Option<ColorImage>,
+    /// Frames sent on, so a stream that decoded to nothing is an error.
+    sent: usize,
     frames: &'a SyncSender<Delivery>,
     waker: &'a Waker,
 }
@@ -1370,13 +1427,16 @@ impl Output<'_> {
         }
         if let Some(image) = self.held.take()
             && at > self.from
-            && self.frames.send(Delivery::Frame(self.from, image)).is_err()
         {
-            return false;
+            self.sent += 1;
+            if self.frames.send(Delivery::Frame(self.from, image)).is_err() {
+                return false;
+            }
         }
         let Some(image) = picture(yuv, self.turns, self.side) else {
             return true;
         };
+        self.sent += 1;
         let sent = self.frames.send(Delivery::Frame(at, image)).is_ok();
         self.waker.wake();
         sent

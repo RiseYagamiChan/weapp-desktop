@@ -1067,6 +1067,9 @@ fn video_keys(app: &mut App, ctx: &egui::Context) {
         if input.consume_key(Modifiers::NONE, Key::S) {
             actions.push(Action::CycleVideoSpeed);
         }
+        if input.consume_key(Modifiers::NONE, Key::F) {
+            actions.push(Action::ToggleVideoFullscreen);
+        }
         if input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
             actions.extend(jump(-5.0));
         }

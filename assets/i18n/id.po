@@ -4141,3 +4141,9 @@ msgstr "Bisa pilih desain Web atau Klasik di Pengaturan"
 
 msgid "Drag the filter chips to reorder them, the order is saved"
 msgstr "Chip filter bisa digeser buat atur urutan, kesimpen otomatis"
+
+msgid "Videos play inside the app, with a volume slider and full screen"
+msgstr "Video diputar di dalam aplikasi, ada slider volume sama layar penuh"
+
+msgid "Volume"
+msgstr "Volume"

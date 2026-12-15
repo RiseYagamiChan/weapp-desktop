@@ -989,6 +989,7 @@ fn video(
                 accent: palette.accent,
                 expanded: true,
                 window: true,
+                fullscreen: app.video_fullscreen,
             },
             message,
             path,

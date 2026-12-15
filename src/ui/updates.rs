@@ -910,6 +910,7 @@ fn clip(
                     accent: palette.accent,
                     expanded: false,
                     window: false,
+                    fullscreen: false,
                 },
                 &status.id,
                 path,

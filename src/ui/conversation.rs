@@ -11974,6 +11974,7 @@ fn video(
                             accent: view.palette.accent,
                             expanded: false,
                             window: true,
+                            fullscreen: false,
                         },
                         &message.id,
                         path,
@@ -12099,6 +12100,9 @@ pub(crate) struct VideoControls<'a> {
     /// Whether the switch between the message and the whole window shows:
     /// a status's video has no message to go back to.
     pub window: bool,
+    /// Whether the window already fills the screen, while expanded: the
+    /// switch then leaves full screen instead of entering it.
+    pub fullscreen: bool,
 }
 
 /// Play/pause, the time, a seek bar, a sound switch, and the switch between
@@ -12156,7 +12160,7 @@ pub(crate) fn video_controls(
             .data_mut(|data| data.insert_temp(egui::Id::unique(("video-window", message)), window));
         theme::paint_icon(
             ui,
-            if controls.expanded {
+            if controls.expanded && controls.fullscreen {
                 Icon::Minimize
             } else {
                 Icon::Maximize
@@ -12166,7 +12170,11 @@ pub(crate) fn video_controls(
             Color32::WHITE,
         );
         let tooltip = if controls.expanded {
-            crate::i18n::gettext(controls.locale, "Back to the message (Esc)")
+            if controls.fullscreen {
+                crate::i18n::gettext(controls.locale, "Exit full screen")
+            } else {
+                crate::i18n::gettext(controls.locale, "Full screen")
+            }
         } else {
             crate::i18n::gettext(controls.locale, "Fill the window")
         };
@@ -12177,7 +12185,7 @@ pub(crate) fn video_controls(
             .clicked()
         {
             actions.push(if controls.expanded {
-                Action::CloseImagePreview
+                Action::ToggleVideoFullscreen
             } else {
                 expand_video_action(message, path)
             });
@@ -12211,6 +12219,43 @@ pub(crate) fn video_controls(
     {
         actions.push(Action::ToggleVideoSound);
     }
+    // The sound level, where the bar is wide enough for it: the bubble
+    // keeps just the mute switch, the viewer and a status card get the
+    // slider beside it.
+    let volume_width = if bar.width() > 420.0 { 56.0 } else { 0.0 };
+    if volume_width > 0.0 {
+        let volume = Rect::from_center_size(
+            pos2(sound.left() - 6.0 - volume_width / 2.0, bar.center().y),
+            vec2(volume_width, 16.0),
+        );
+        let response = ui
+            .interact(volume, id.with("volume"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(crate::i18n::gettext(controls.locale, "Volume").as_ref());
+        let level = match response.interact_pointer_pos() {
+            Some(pointer) if response.dragged() || response.clicked() => {
+                ((pointer.x - volume.left()) / volume.width()).clamp(0.0, 1.0)
+            }
+            _ => controls.player.volume(),
+        };
+        let line = Rect::from_center_size(volume.center(), vec2(volume.width(), 3.0));
+        ui.painter()
+            .rect_filled(line, 1.5, Color32::from_white_alpha(90));
+        let filled = pos2(line.left() + level * line.width(), line.center().y);
+        ui.painter().rect_filled(
+            Rect::from_min_max(line.min, pos2(filled.x, line.bottom())),
+            1.5,
+            Color32::WHITE,
+        );
+        ui.painter().circle_filled(filled, 5.0, Color32::WHITE);
+        if (response.dragged() || response.clicked())
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            actions.push(Action::SetVideoVolume(
+                ((pointer.x - volume.left()) / volume.width()).clamp(0.0, 1.0),
+            ));
+        }
+    }
     // The playback speed, cycled by a click as the voice message chip is.
     let speed_label = crate::audio::speed_label(controls.player.speed());
     let speed_galley = ui.painter().layout_no_wrap(
@@ -12220,7 +12265,7 @@ pub(crate) fn video_controls(
     );
     let speed = Rect::from_center_size(
         pos2(
-            sound.left() - 4.0 - (speed_galley.size().x + 10.0) / 2.0,
+            sound.left() - volume_width - 10.0 - (speed_galley.size().x + 10.0) / 2.0,
             bar.center().y,
         ),
         vec2(speed_galley.size().x + 10.0, 18.0),

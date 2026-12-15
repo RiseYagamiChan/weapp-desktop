@@ -77,6 +77,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Channels (Saluran) in the navigation",
                 "Choose Web or Classic design in Settings",
                 "Drag the filter chips to reorder them, the order is saved",
+                "Videos play inside the app, with a volume slider and full screen",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);
