@@ -6985,7 +6985,7 @@ mod tests {
             .filter_map(|(_, node)| node.label().or_else(|| node.value()))
             .collect();
         assert!(
-            !labels.contains(&"Locked chats are read-only in ZapFast"),
+            !labels.contains(&"Locked chats are read-only in We-App"),
             "{labels:?}"
         );
         assert!(!labels.contains(&"admins"));
@@ -24383,7 +24383,7 @@ mod tests {
         }
         let name = "Maria Eduarda dos Santos Oliveira Pereira";
         for locale in crate::i18n::Locale::ALL {
-            // Down to the narrowest window ZapFast allows.
+            // Down to the narrowest window We-App allows.
             for width in [1180.0, 900.0, 720.0, 400.0] {
                 let mut app = app();
                 app.locale = locale;
@@ -26306,7 +26306,7 @@ mod tests {
                     }),
             );
         }
-        assert_eq!(opened, ["https://zapfast.rocks/themes/"]);
+        assert_eq!(opened, ["https://github.com/RiseYagamiChan/weapp-desktop"]);
     }
 
     /// The chat list is one clickable surface: each row starts where the one
@@ -27640,7 +27640,7 @@ mod tests {
         );
     }
 
-    /// A video sent before ZapFast made thumbnails has none. With its file
+    /// A video sent before We-App made thumbnails has none. With its file
     /// here it still shows as a video; only without either is it a file card.
     #[test]
     fn a_video_without_a_thumbnail_shows_from_its_file() {
@@ -28725,7 +28725,7 @@ mod bubble_detail_tests {
 
     /// The `bubbles` page in both Messages palettes: every message of the
     /// sample is drawn, and only each run's last balloon curls a tail out of
-    /// its side, as far as Apple's reaches at ZapFast's text size; a lone
+    /// its side, as far as Apple's reaches at We-App's text size; a lone
     /// photo leaves the tail to the balloon after it. All of it fits a 1280
     /// by 800 window.
     #[test]

@@ -2024,7 +2024,9 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     if let Some((area, prefix, full)) = full_preview {
         full_preview_tooltip(app, ui, &chat.id, area, &prefix, &full);
     }
-    if response.clicked() {
+    // Long-press the profile picture: preview the chat without opening it.
+    let previewing = long_press_preview(app, ui, chat, &title, rect);
+    if response.clicked() && !previewing {
         app.actions.push(Action::OpenChat(chat.id.clone()));
     }
     // fastframe's menu measures its rows in the reader's language, so it is
@@ -2044,6 +2046,120 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     };
     menu.show_context(&response, |menu| context_menu(app, menu, chat));
     response
+}
+
+/// Holding the profile picture for a moment shows a floating preview of
+/// the chat (name, last message, unread) without opening the room.
+/// Returns true while previewing, so the release does not open the chat.
+fn long_press_preview(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chat: &Chat,
+    title: &str,
+    rect: Rect,
+) -> bool {
+    let palette = app.palette;
+    let avatar = row_avatar(rect);
+    let (down, pos, time) = ui.input(|input| {
+        (
+            input.pointer.primary_down(),
+            input.pointer.hover_pos(),
+            input.time,
+        )
+    });
+    let start_id = egui::Id::unique(("chat-long-press", &chat.id));
+    let shown_id = egui::Id::unique(("chat-long-press-shown", &chat.id));
+    if !down {
+        let shown = ui
+            .ctx()
+            .data_mut(|data| data.remove::<bool>(shown_id))
+            .unwrap_or(false);
+        ui.ctx().data_mut(|data| data.remove::<f64>(start_id));
+        return shown;
+    }
+    if !pos.is_some_and(|pos| avatar.contains(pos)) {
+        return false;
+    }
+    let start = match ui.ctx().data(|data| data.get_temp::<f64>(start_id)) {
+        Some(start) => start,
+        None => {
+            ui.ctx().data_mut(|data| data.insert_temp(start_id, time));
+            time
+        }
+    };
+    if time - start < 0.45 {
+        ui.ctx().request_repaint();
+        return false;
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(shown_id, true));
+    let last = chat
+        .last
+        .as_ref()
+        .map(|last| last.full_in(app.locale).into_owned())
+        .unwrap_or_default();
+    let picture = app.avatar(&chat.id);
+    egui::Area::new(egui::Id::unique(("chat-preview", &chat.id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos2(rect.right() + 10.0, rect.top()))
+        .show(ui.ctx(), |ui| {
+            // Subtle fade-in as the preview appears.
+            let fade = ((time - start - 0.45) / 0.18).clamp(0.0, 1.0) as f32;
+            ui.set_opacity(fade);
+            if fade < 1.0 {
+                ui.ctx().request_repaint();
+            }
+            Frame::new()
+                .fill(palette.overlay)
+                .stroke(egui::Stroke::new(1.0, palette.outline))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS + 6))
+                .inner_margin(Margin::same(14))
+                .shadow(palette.modal_shadow())
+                .show(ui, |ui| {
+                    ui.set_width(280.0);
+                    ui.horizontal(|ui| {
+                        let (avatar_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                        widgets::paint_avatar(
+                            ui,
+                            &palette,
+                            avatar_rect,
+                            title,
+                            &chat.id,
+                            picture.as_deref(),
+                        );
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            theme::text(ui, title, theme::semibold(15.0), palette.text);
+                            if chat.unread > 0 {
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(app.locale, "{count} unread")
+                                        .replace("{count}", &chat.unread.to_string()),
+                                    theme::regular(12.0),
+                                    palette.accent,
+                                );
+                            }
+                        });
+                    });
+                    if !last.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    crate::markup::plain(
+                                        &app.resolve_mention_tokens(&last),
+                                        &[],
+                                    ),
+                                )
+                                .font(theme::regular(13.5))
+                                .color(palette.secondary),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+        });
+    true
 }
 
 /// What a chat row shows besides its preview line, shared by the chat list

@@ -9,13 +9,122 @@ use crate::qr::Qr;
 use crate::theme::{self, Icon};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    card(
-        app,
-        ui,
-        "login",
-        &crate::i18n::gettext(app.locale, "A native WhatsApp client."),
-        body,
-    );
+    // Two green columns like We-App web when the window is wide enough;
+    // the centred card on narrow windows. The pairing flow is unchanged.
+    if ui.max_rect().width() < 780.0 {
+        card(
+            app,
+            ui,
+            "login",
+            &crate::i18n::gettext(app.locale, "A native WhatsApp client."),
+            body,
+        );
+        return;
+    }
+    let palette = app.palette;
+    let locale = app.locale;
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(palette.window))
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            let green_dark = egui::Color32::from_rgb(4, 47, 32);
+            let green = egui::Color32::from_rgb(1, 248, 93);
+            super::widgets::paint_vertical_gradient(
+                ui,
+                rect,
+                theme::blend(palette.window, green, 0.22),
+                palette.window,
+            );
+            let card_w = 880.0_f32.min(rect.width() - 32.0);
+            let card_h = 580.0_f32.min(rect.height() - 32.0);
+            let card = egui::Rect::from_center_size(rect.center(), Vec2::new(card_w, card_h));
+            ui.painter().rect_filled(
+                card,
+                CornerRadius::same(theme::RADIUS + 12),
+                palette.panel,
+            );
+            ui.painter().rect_stroke(
+                card,
+                CornerRadius::same(theme::RADIUS + 12),
+                Stroke::new(1.0, palette.outline),
+                egui::StrokeKind::Inside,
+            );
+            let left = egui::Rect::from_min_size(card.min, Vec2::new(card_w * 0.46, card_h));
+            super::widgets::paint_vertical_gradient(
+                ui,
+                left,
+                theme::blend(green_dark, green, 0.35),
+                green_dark,
+            );
+            let mut left_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(left.shrink(36.0))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            let (logo, _) = left_ui.allocate_exact_size(Vec2::splat(72.0), egui::Sense::hover());
+            theme::mark_choice(&left_ui, logo.center(), 72.0, app.settings.logo_choice);
+            left_ui.add_space(14.0);
+            theme::text(
+                &mut left_ui,
+                "We-App",
+                theme::bold(36.0),
+                egui::Color32::WHITE,
+            );
+            left_ui.add_space(6.0);
+            theme::paragraph(
+                &mut left_ui,
+                crate::i18n::gettext(
+                    locale,
+                    "WhatsApp Web with a new face — scan the QR, then chat from your computer in a different style.",
+                ),
+                theme::regular(15.0),
+                egui::Color32::from_rgb(210, 245, 224),
+            );
+            left_ui.add_space(26.0);
+            for (icon, title, detail) in [
+                (
+                    Icon::MessageCircle,
+                    crate::i18n::gettext(locale, "Chats & groups"),
+                    crate::i18n::gettext(locale, "Send text, photos, videos, voice notes"),
+                ),
+                (
+                    Icon::CircleDashed,
+                    crate::i18n::gettext(locale, "Status"),
+                    crate::i18n::gettext(locale, "View and create status updates"),
+                ),
+                (
+                    Icon::Shield,
+                    crate::i18n::gettext(locale, "Session on your computer"),
+                    crate::i18n::gettext(locale, "Log in once, stored safely"),
+                ),
+            ] {
+                left_ui.horizontal(|ui| {
+                    theme::icon(ui, icon, 20.0, green);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        theme::text(ui, title, theme::semibold(15.0), egui::Color32::WHITE);
+                        theme::text(
+                            ui,
+                            detail,
+                            theme::regular(13.0),
+                            egui::Color32::from_rgb(190, 230, 205),
+                        );
+                    });
+                });
+                left_ui.add_space(18.0);
+            }
+            let right = egui::Rect::from_min_size(
+                egui::pos2(left.right(), card.top()),
+                Vec2::new(card_w - left.width(), card_h),
+            );
+            let mut right_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(right.shrink(32.0))
+                    .layout(Layout::top_down(Align::Center)),
+            );
+            right_ui.spacing_mut().item_spacing.y = 8.0;
+            body(app, &mut right_ui);
+        });
 }
 
 /// The centred card of the linking and lock screens: the logo, the name,
@@ -215,7 +324,19 @@ fn qr_view(app: &mut App, ui: &mut egui::Ui, code: &str) {
     let side = 260.0;
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
     match Qr::encode(code) {
-        Some(qr) => qr.paint(ui, rect, egui::Color32::BLACK, egui::Color32::WHITE),
+        Some(qr) => {
+            qr.paint(ui, rect, egui::Color32::BLACK, egui::Color32::WHITE);
+            // The moving green scan line from We-App web.
+            let time = ui.input(|input| input.time);
+            let phase = ((time % 2.4) / 2.4) as f32;
+            let y = rect.top() + phase * rect.height();
+            let green = egui::Color32::from_rgb(1, 200, 80);
+            ui.painter().line_segment(
+                [egui::pos2(rect.left() + 6.0, y), egui::pos2(rect.right() - 6.0, y)],
+                Stroke::new(3.0, green),
+            );
+            ui.ctx().request_repaint();
+        }
         None => {
             ui.painter().rect_filled(rect, 8.0, palette.surface);
             theme::paint_icon(ui, Icon::CircleAlert, rect, 32.0, palette.danger);
@@ -334,8 +455,8 @@ mod start_over_tests {
             assert!(super::archive_key_lost(lost), "{lost}");
         }
         for recoverable in [
-            "Unlock your OS keyring and restart ZapFast",
-            "The OS keyring could not open ZapFast's archive key",
+            "Unlock your OS keyring and restart We-App",
+            "The OS keyring could not open We-App's archive key",
         ] {
             assert!(!super::archive_key_lost(recoverable), "{recoverable}");
         }
