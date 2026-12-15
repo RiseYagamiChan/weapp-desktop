@@ -52,6 +52,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     picker::release_gif_animations(app, ctx);
     // The message list sets it again when it is drawn with focus.
     app.messages_focused = false;
+    brand_bar(app, ui);
     // Locked, nothing else is drawn: no chat list, no messages, no dialogs,
     // no toasts, and no shortcut reaches them.
     if app.app_lock.is_locked() {
@@ -893,6 +894,40 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
 /// Draggable space across the top of the linking and lock screens, which
 /// have no header: for the macOS traffic lights, or for the caption buttons
 /// We-App draws.
+/// The brand strip across the very top, as WhatsApp Beta has it: the
+/// We-App logo and name at the left, marking whose app this is, on the
+/// rail's shade with a hairline under it. It drags the window. The logo
+/// steps past the window buttons where the desktop puts them on the
+/// left (macOS traffic lights, GNOME caption buttons).
+fn brand_bar(app: &App, ui: &mut egui::Ui) {
+    const HEIGHT: f32 = 36.0;
+    const LOGO: f32 = 22.0;
+    let palette = app.palette;
+    egui::Panel::top("weapp-brand-bar")
+        .exact_size(HEIGHT)
+        .show_separator_line(false)
+        .frame(Frame::new().fill(palette.rail()))
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            titlebar_drag(ui, rect);
+            let left = rect.left() + theme::traffic_light_inset(ui.ctx()) + 12.0;
+            let center = egui::pos2(left + LOGO / 2.0, rect.center().y);
+            theme::mark_choice(ui, center, LOGO, app.settings.logo_choice);
+            ui.painter().text(
+                egui::pos2(left + LOGO + 8.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                "We-App",
+                theme::semibold(15.0),
+                palette.text,
+            );
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 1.0), rect.max),
+                0.0,
+                palette.outline,
+            );
+        });
+}
+
 fn titlebar_strip(app: &App, ui: &mut egui::Ui) {
     let linked = app.is_linked() && !app.app_lock.is_locked();
     if linked {
