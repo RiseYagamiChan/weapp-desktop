@@ -916,7 +916,7 @@ fastframe_icons::icons! {
         MapPin => "map-pin",
         Maximize => lucide "maximize-2",
         MessageCircle => "message-circle",
-        Megaphone => lucide "megaphone",
+        Megaphone => "megaphone",
         Mic => lucide "mic",
         MicOff => "mic-off",
         Minimize => lucide "minimize-2",
