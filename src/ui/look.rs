@@ -37,8 +37,8 @@ pub fn install(ctx: &egui::Context, palette: &Palette) {
 /// ZapFast's look in `palette`.
 pub fn look(palette: &Palette) -> Look {
     let colors = colors(palette);
-    Look::new("ZapFast", shape(palette))
-        .with_theme(Theme::uniform("ZapFast", colors))
+    Look::new("We-App", shape(palette))
+        .with_theme(Theme::uniform("We-App", colors))
         .replace(button_styles::Standard, button_styles::Pill)
         .replace(button_styles::Ghost, Soft { palette: *palette })
         .replace(menu_styles::Standard, Menu { palette: *palette })
@@ -50,7 +50,7 @@ pub fn look(palette: &Palette) -> Look {
 fn colors(palette: &Palette) -> Colors {
     let p = *palette;
     let mut colors = Colors::from_base(
-        "ZapFast",
+        "We-App",
         p.dark,
         &BaseColors {
             window: p.window,

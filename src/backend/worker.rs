@@ -1107,7 +1107,7 @@ fn registered_number(typed: &str, jid: &Jid, pn_jid: Option<&Jid>) -> String {
 fn device_name() -> String {
     let host = crate::util::hostname();
     if host.is_empty() {
-        "ZapFast".to_owned()
+        "We-App".to_owned()
     } else {
         format!("ZapFast ({host})")
     }
@@ -19430,7 +19430,7 @@ mod tests {
         client
             .persistence_manager()
             .process_command(whatsapp_rust::store::commands::DeviceCommand::SetPushName(
-                "ZapFast".to_owned(),
+                "We-App".to_owned(),
             ))
             .await;
         worker.client = Some(client);
