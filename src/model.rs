@@ -3145,15 +3145,6 @@ pub enum Action {
         /// Send as a view-once text (WhatsApp's newest view-once kind).
         view_once: bool,
     },
-    /// Schedules the composer's text for `delay_secs` from now
-    /// (10 minutes to 14 days, as WhatsApp allows).
-    ScheduleText {
-        chat: ChatId,
-        text: String,
-        delay_secs: i64,
-    },
-    /// Cancels every scheduled message waiting for one chat.
-    CancelScheduled(ChatId),
     /// Posts the composer's text as a status only this group sees.
     SendGroupStatus {
         chat: ChatId,

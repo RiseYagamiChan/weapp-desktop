@@ -2191,7 +2191,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             let view_once = app.editing.is_none()
                 && (app.pending_supports_view_once() || app.pending_view_once);
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
-            // The clock (schedule / view-once text) or, with media
+            // The view-once text button or, with media
             // staged, the original-quality toggle sits beside send.
             let extra_width = if app.editing.is_none() {
                 button_width + ui.spacing().item_spacing.x
@@ -2648,31 +2648,24 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         ));
                     }
                 }
-                // Schedule / view-once text, beside send like the
-                // phone's long-press on the send button.
+                // View-once text, beside send like the phone's
+                // long-press on the send button.
                 if app.editing.is_none() && app.pending.is_empty() {
                     let clock = last_line(ui, line, |ui| {
                         theme::circle_button(
                             ui,
-                            Icon::Clock,
+                            Icon::EyeOff,
                             button_width,
                             palette.surface,
                             palette.surface_hover,
                             palette.secondary,
                             crate::i18n::gettext(
                                 app.locale,
-                                "Schedule message or send view once",
+                                "Send as view once text",
                             )
                             .as_ref(),
                         )
                     });
-                    let scheduled_here = app
-                        .account()
-                        .settings
-                        .scheduled_messages
-                        .iter()
-                        .filter(|item| item.chat == chat.id)
-                        .count();
                     let has_text = !app.composer.trim().is_empty();
                     egui::Popup::menu(&clock)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
@@ -2698,48 +2691,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                         view_once: true,
                                     });
                                 }
-                                for (label, delay_secs) in [
-                                    ("Schedule in 10 minutes", 600_i64),
-                                    ("Schedule in 1 hour", 3_600),
-                                    ("Schedule tomorrow", 24 * 3_600),
-                                    ("Schedule in 3 days", 3 * 24 * 3_600),
-                                    ("Schedule in 7 days", 7 * 24 * 3_600),
-                                    ("Schedule in 14 days", 14 * 24 * 3_600),
-                                ] {
-                                    let label =
-                                        crate::i18n::gettext(app.locale, label);
-                                    if widgets::menu_item(
-                                        ui,
-                                        &palette,
-                                        Some(Icon::Clock),
-                                        &label,
-                                    ) {
-                                        app.actions.push(Action::ScheduleText {
-                                            chat: chat.id.clone(),
-                                            text: app.composer.clone(),
-                                            delay_secs,
-                                        });
-                                        app.composer.clear();
-                                    }
-                                }
                             }
-                            if scheduled_here > 0 {
-                                let label = crate::i18n::gettext(
-                                    app.locale,
-                                    "Cancel scheduled ({count})",
-                                )
-                                .replace("{count}", &scheduled_here.to_string());
-                                if widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::X),
-                                    &label,
-                                ) {
-                                    app.actions
-                                        .push(Action::CancelScheduled(chat.id.clone()));
-                                }
-                            }
-                            if !has_text && scheduled_here == 0 {
+                            if !has_text {
                                 let label = crate::i18n::gettext(
                                     app.locale,
                                     "Write a message first",
@@ -2747,7 +2700,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 let _ = widgets::menu_item(
                                     ui,
                                     &palette,
-                                    Some(Icon::Clock),
+                                    Some(Icon::EyeOff),
                                     &label,
                                 );
                             }

@@ -7834,41 +7834,6 @@ impl App {
     fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.tick_call(ctx);
-        // Scheduled messages go out when their time comes (one whose
-        // time passed while We-App was closed goes at this first tick).
-        {
-            let stamp = crate::util::now();
-            let mut next_due: Option<i64> = None;
-            for account in &mut self.accounts {
-                let mut due = Vec::new();
-                account.settings.scheduled_messages.retain(|item| {
-                    if item.send_at <= stamp {
-                        due.push(item.clone());
-                        false
-                    } else {
-                        next_due = Some(next_due.map_or(item.send_at, |at| at.min(item.send_at)));
-                        true
-                    }
-                });
-                if !due.is_empty() {
-                    account.settings_dirty = true;
-                    for item in due {
-                        account.backend.send(Command::SendText {
-                            chat: item.chat,
-                            text: item.text,
-                            quoting: None,
-                            mentions: Vec::new(),
-                            preview: None,
-                            view_once: false,
-                        });
-                    }
-                }
-            }
-            if let Some(at) = next_due {
-                let wait = (at - stamp).clamp(1, 60) as u64;
-                ctx.request_repaint_after(std::time::Duration::from_secs(wait));
-            }
-        }
         if self.composing
             && let Some(last) = self.last_keystroke
             && now.duration_since(last) > COMPOSING_TIMEOUT
@@ -8690,46 +8655,6 @@ impl App {
             } => {
                 self.send_text(chat, text, quoting, view_once);
                 self.reply_to = None;
-            }
-            Action::ScheduleText {
-                chat,
-                text,
-                delay_secs,
-            } => {
-                let text = text.trim().to_owned();
-                if !text.is_empty() {
-                    // WhatsApp's window: 10 minutes to 14 days.
-                    let delay = delay_secs.clamp(600, 14 * 24 * 60 * 60);
-                    let send_at = crate::util::now() + delay;
-                    self.account_mut().settings.scheduled_messages.push(
-                        crate::settings::ScheduledMessage {
-                            chat: chat.clone(),
-                            text,
-                            send_at,
-                        },
-                    );
-                    self.account_mut().settings_dirty = true;
-                    self.store_draft(&chat, "");
-                    self.reply_to = None;
-                    self.toast(crate::i18n::gettext(
-                        self.locale,
-                        "Message scheduled — it sends from We-App at that time",
-                    ));
-                }
-            }
-            Action::CancelScheduled(chat) => {
-                let before = self.account().settings.scheduled_messages.len();
-                self.account_mut()
-                    .settings
-                    .scheduled_messages
-                    .retain(|item| item.chat != chat);
-                if self.account().settings.scheduled_messages.len() != before {
-                    self.account_mut().settings_dirty = true;
-                    self.toast(crate::i18n::gettext(
-                        self.locale,
-                        "Scheduled messages for this chat cancelled",
-                    ));
-                }
             }
             Action::SendGroupStatus { chat, text } => {
                 let text = text.trim().to_owned();
