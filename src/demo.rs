@@ -27512,7 +27512,7 @@ mod tests {
 
     impl egui::load::ImageLoader for CountingImages {
         fn id(&self) -> &str {
-            "zapfast::demo::tests::CountingImages"
+            "weapp_desktop::demo::tests::CountingImages"
         }
 
         fn load(
