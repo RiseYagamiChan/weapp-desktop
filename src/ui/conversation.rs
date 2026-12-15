@@ -1604,18 +1604,20 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
             ("I", "_", "Italic"),
             ("S", "~", "Strikethrough"),
         ] {
-            let button = egui::Button::new(
-                egui::RichText::new(label)
-                    .font(if label == "B" {
-                        theme::bold(13.0)
-                    } else {
-                        theme::regular(13.0)
-                    })
-                    .italics(label == "I")
-                    .strikethrough(label == "S")
-                    .color(palette.secondary),
-            )
-            .frame(false);
+            let mut text = egui::RichText::new(label)
+                .font(if label == "B" {
+                    theme::bold(13.0)
+                } else {
+                    theme::regular(13.0)
+                })
+                .color(palette.secondary);
+            if label == "I" {
+                text = text.italics();
+            }
+            if label == "S" {
+                text = text.strikethrough();
+            }
+            let button = egui::Button::new(text).frame(false);
             if ui
                 .add(button)
                 .on_hover_text(crate::i18n::gettext(app.locale, hint))
@@ -1633,7 +1635,7 @@ fn wrap_composer(app: &mut App, ui: &mut egui::Ui, id: egui::Id, marker: &str) {
     let chars: Vec<char> = app.composer.chars().collect();
     let (start, end) = match range {
         Some(range) => {
-            let (a, b) = (range.primary.index, range.secondary.index);
+            let (a, b) = (range.primary.index.0, range.secondary.index.0);
             (a.min(b), a.max(b))
         }
         None => (chars.len(), chars.len()),

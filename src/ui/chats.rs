@@ -2072,7 +2072,7 @@ fn long_press_preview(
     if !down {
         let shown = ui
             .ctx()
-            .data_mut(|data| data.remove::<bool>(shown_id))
+            .data_mut(|data| data.remove_temp::<bool>(shown_id))
             .unwrap_or(false);
         ui.ctx().data_mut(|data| data.remove::<f64>(start_id));
         return shown;
