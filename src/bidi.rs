@@ -72,7 +72,10 @@ pub fn layout_editor_styled(
     job.keep_trailing_whitespace = true;
     let mut sections = Vec::new();
     for section in job.sections.drain(..) {
-        let (start, end) = (section.byte_range.start, section.byte_range.end);
+        let (start, end): (usize, usize) = (
+            section.byte_range.start.into(),
+            section.byte_range.end.into(),
+        );
         let mut cuts: Vec<usize> = vec![start, end];
         for (style_start, style_end, _) in styles {
             if *style_start > start && *style_start < end {
@@ -90,7 +93,7 @@ pub fn layout_editor_styled(
                 continue;
             }
             let mut piece = section.clone();
-            piece.byte_range = from..to;
+            piece.byte_range = egui::text::ByteIndex(from)..egui::text::ByteIndex(to);
             if from > start {
                 piece.leading_space = 0.0;
             }

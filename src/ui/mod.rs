@@ -155,7 +155,7 @@ fn popout_window(app: &mut App, ctx: &egui::Context) {
         .chats
         .iter()
         .find(|chat| chat.id == chat_id)
-        .map(|chat| chat.title.clone())
+        .map(|chat| chat.name.clone())
         .unwrap_or_else(|| "We-App".to_owned());
     let mut close = false;
     ctx.show_viewport_immediate(

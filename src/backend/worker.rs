@@ -13738,7 +13738,7 @@ impl Worker {
                 whatsapp_rust::MessageRef::new(&jid, message_id, participant.as_ref(), from_me)
             });
             let result = match target {
-                Ok(target) if pinned && duration_secs == 0 => {
+                Ok(_target) if pinned && duration_secs == 0 => {
                     // Permanent: PinForAll with a zero add-on duration,
                     // which the typed PinDuration cannot express.
                     let mut key = wa::MessageKey::default();
@@ -14357,7 +14357,7 @@ fn view_once_text(message: wa::Message) -> wa::Message {
     extended.jpeg_thumbnail = None;
     inner.extended_text_message = MessageField::some(extended);
     let mut outer = wa::Message::default();
-    outer.message_context_info = inner.message_context_info.take();
+    outer.message_context_info = inner.message_context_info.take().into();
     outer.view_once_message_v2_extension = MessageField::some({
         let mut wrapper = wa::message::FutureProofMessage::default();
         wrapper.message = MessageField::some(inner);

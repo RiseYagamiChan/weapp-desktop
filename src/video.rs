@@ -1007,6 +1007,7 @@ impl Player {
             let position = session.clock.position(now);
             self.restart(position);
         }
+        let (volume, speed) = (self.effective_volume(), self.speed);
         let session = self.session.as_mut()?;
         if let Some(resize) = session.resize.as_mut() {
             while resize.queue.len() < AHEAD {
@@ -1058,7 +1059,7 @@ impl Player {
                 return None;
             }
         }
-        session.recover_sound(now, self.effective_volume(), self.speed);
+        session.recover_sound(now, volume, speed);
         if session.state != State::Playing {
             return None;
         }
