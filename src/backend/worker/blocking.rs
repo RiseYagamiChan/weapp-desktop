@@ -370,6 +370,7 @@ mod tests {
                 quoting: None,
                 mentions: vec![],
                 preview: None,
+                view_once: false,
             })
             .await;
         assert!(events.try_iter().any(|event| matches!(event, Event::SendRefused { unsent: Unsent::Text(text), reason: Refusal::Blocked, .. } if text == "Fixture draft")));

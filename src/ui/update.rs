@@ -80,6 +80,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Video diputar di dalam aplikasi, ada volume + layar penuh",
                 "Ikon nav baru: yang aktif jadi solid di lingkaran, badge ngikutin tema",
                 "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris",
+                "Di paling atas sekarang ada logo + nama We-App, biar jelas ini aplikasi apa",
+                "Pesan terjadwal: tombol jam di samping kirim, 10 menit sampai 14 hari",
+                "Pin pesan bisa selamanya, atau 24 jam / 7 hari / 30 hari",
+                "Status grup: cuma anggota grup itu yang bisa lihat",
+                "Kualitas original buat foto, tanpa kompres",
+                "Kirim teks sekali lihat dari tombol jam",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);

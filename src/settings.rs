@@ -1037,6 +1037,22 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
+    /// Text messages waiting for their scheduled time (WhatsApp's
+    /// scheduled messages, kept here: a linked device has no server-side
+    /// schedule, so We-App sends each one when its time comes, while it
+    /// is running; one whose time passed while We-App was closed goes
+    /// out at the next start).
+    #[serde(default)]
+    pub scheduled_messages: Vec<ScheduledMessage>,
+}
+
+/// One scheduled text message: `send_at` is a Unix second, between
+/// 10 minutes and 14 days after it was scheduled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledMessage {
+    pub chat: String,
+    pub text: String,
+    pub send_at: i64,
 }
 
 impl Default for AccountSettings {
@@ -1053,6 +1069,7 @@ impl Default for AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            scheduled_messages: Vec::new(),
         }
     }
 }
@@ -1071,6 +1088,7 @@ impl AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            scheduled_messages: Vec::new(),
         }
     }
 

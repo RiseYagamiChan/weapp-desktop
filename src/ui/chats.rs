@@ -3987,6 +3987,7 @@ mod tests {
             chat: ids[30].clone(),
             text: "Backlog reply fixture".into(),
             quoting: None,
+            view_once: false,
         });
         app.background_frame(&ctx);
         assert!(

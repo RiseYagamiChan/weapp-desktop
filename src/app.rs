@@ -711,6 +711,8 @@ pub struct App {
     pub pending: Vec<Staged>,
     /// Whether the single staged photo will be sent as view-once media.
     pub(crate) pending_view_once: bool,
+    /// Whether staged media goes at original quality (no recompression).
+    pub(crate) pending_original_quality: bool,
     /// The next identity to give a staged attachment.
     next_pending_id: AttachmentId,
     /// Whether the composer plus menu is open or closing.
@@ -1788,6 +1790,7 @@ impl App {
             emoji_jump: None,
             pending: Vec::new(),
             pending_view_once: false,
+            pending_original_quality: false,
             next_pending_id: 0,
             composer_tools_open: false,
             popout_chat: None,
@@ -7496,6 +7499,7 @@ impl App {
         chat: ChatId,
         text: String,
         quoting: Option<crate::model::ReplyTarget>,
+        view_once: bool,
     ) {
         let text = text.trim().to_owned();
         if text.is_empty() {
@@ -7506,8 +7510,9 @@ impl App {
         }
         // Only a preview ready for this very text goes with it; one still
         // loading is not waited for.
-        let preview = self
-            .preview_for(&chat, &text)
+        let preview = (!view_once)
+            .then(|| self.preview_for(&chat, &text))
+            .flatten()
             .and_then(ComposerPreview::ready)
             .cloned();
         // Whatever is typed next is watched afresh, the same link included.
@@ -7548,6 +7553,7 @@ impl App {
             quoting,
             mentions,
             preview,
+            view_once,
         });
         self.follow_outgoing();
     }
@@ -7697,6 +7703,8 @@ impl App {
         }
         let view_once = self.pending_view_once;
         self.pending_view_once = false;
+        let original_quality = self.pending_original_quality;
+        self.pending_original_quality = false;
         self.drafts.remove(&chat);
         self.draft_mentions.remove(&chat);
         self.store_draft(&chat, "");
@@ -7769,6 +7777,7 @@ impl App {
                     height,
                     rgba,
                     view_once,
+                    original_quality,
                     caption,
                     mentions,
                     quoting,
@@ -7778,6 +7787,7 @@ impl App {
                     paths,
                     documents,
                     view_once,
+                    original_quality,
                     caption,
                     mentions,
                     quoting,
@@ -7816,6 +7826,7 @@ impl App {
             caption: None,
             mentions: Vec::new(),
             quoting: None,
+            original_quality: false,
         });
         self.follow_outgoing();
     }
@@ -7823,6 +7834,41 @@ impl App {
     fn tick(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.tick_call(ctx);
+        // Scheduled messages go out when their time comes (one whose
+        // time passed while We-App was closed goes at this first tick).
+        {
+            let stamp = crate::util::now();
+            let mut next_due: Option<i64> = None;
+            for account in &mut self.accounts {
+                let mut due = Vec::new();
+                account.settings.scheduled_messages.retain(|item| {
+                    if item.send_at <= stamp {
+                        due.push(item.clone());
+                        false
+                    } else {
+                        next_due = Some(next_due.map_or(item.send_at, |at| at.min(item.send_at)));
+                        true
+                    }
+                });
+                if !due.is_empty() {
+                    account.settings_dirty = true;
+                    for item in due {
+                        account.backend.send(Command::SendText {
+                            chat: item.chat,
+                            text: item.text,
+                            quoting: None,
+                            mentions: Vec::new(),
+                            preview: None,
+                            view_once: false,
+                        });
+                    }
+                }
+            }
+            if let Some(at) = next_due {
+                let wait = (at - stamp).clamp(1, 60) as u64;
+                ctx.request_repaint_after(std::time::Duration::from_secs(wait));
+            }
+        }
         if self.composing
             && let Some(last) = self.last_keystroke
             && now.duration_since(last) > COMPOSING_TIMEOUT
@@ -8286,6 +8332,7 @@ impl App {
         }
         let destination = match &action {
             Action::SendText { chat, .. }
+            | Action::SendGroupStatus { chat, .. }
             | Action::SendLocation { chat, .. }
             | Action::ReplyInteractive { chat, .. }
             | Action::CreatePoll { chat, .. }
@@ -8639,9 +8686,70 @@ impl App {
                 chat,
                 text,
                 quoting,
+                view_once,
             } => {
-                self.send_text(chat, text, quoting);
+                self.send_text(chat, text, quoting, view_once);
                 self.reply_to = None;
+            }
+            Action::ScheduleText {
+                chat,
+                text,
+                delay_secs,
+            } => {
+                let text = text.trim().to_owned();
+                if !text.is_empty() {
+                    // WhatsApp's window: 10 minutes to 14 days.
+                    let delay = delay_secs.clamp(600, 14 * 24 * 60 * 60);
+                    let send_at = crate::util::now() + delay;
+                    self.account_mut().settings.scheduled_messages.push(
+                        crate::settings::ScheduledMessage {
+                            chat: chat.clone(),
+                            text,
+                            send_at,
+                        },
+                    );
+                    self.account_mut().settings_dirty = true;
+                    self.store_draft(&chat, "");
+                    self.reply_to = None;
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Message scheduled — it sends from We-App at that time",
+                    ));
+                }
+            }
+            Action::CancelScheduled(chat) => {
+                let before = self.account().settings.scheduled_messages.len();
+                self.account_mut()
+                    .settings
+                    .scheduled_messages
+                    .retain(|item| item.chat != chat);
+                if self.account().settings.scheduled_messages.len() != before {
+                    self.account_mut().settings_dirty = true;
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Scheduled messages for this chat cancelled",
+                    ));
+                }
+            }
+            Action::SendGroupStatus { chat, text } => {
+                let text = text.trim().to_owned();
+                if text.is_empty() {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Write the group status in the message box first",
+                    ));
+                } else {
+                    self.backend.send(Command::SendGroupStatus {
+                        chat: chat.clone(),
+                        text,
+                    });
+                    self.composer.clear();
+                    self.store_draft(&chat, "");
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Group status posted — only this group sees it",
+                    ));
+                }
             }
             Action::SendLocation {
                 chat,
@@ -9581,6 +9689,9 @@ impl App {
             Action::SetPendingViewOnce(view_once) => {
                 self.set_pending_view_once(view_once);
             }
+            Action::SetPendingOriginalQuality(original) => {
+                self.pending_original_quality = original;
+            }
             Action::EditPicture(target) => {
                 // Whatever was being waited for is not what is wanted now.
                 self.picture_inspecting = None;
@@ -10191,6 +10302,7 @@ impl App {
                 chat,
                 message,
                 pinned,
+                duration_secs,
             } => {
                 // WhatsApp keeps three active pins per chat, and the phone
                 // replaces an existing one when a fourth arrives. Refuse the
@@ -10211,6 +10323,7 @@ impl App {
                         chat,
                         message,
                         pinned,
+                        duration_secs,
                     });
                 }
             }
@@ -16285,6 +16398,7 @@ mod tests {
                 chat: chat.into(),
                 text: app.composer.clone(),
                 quoting: None,
+                view_once: false,
             },
             &ctx,
         );
@@ -22330,6 +22444,7 @@ mod tests {
                 chat: chat.clone(),
                 message: "d".into(),
                 pinned: true,
+                duration_secs: 0,
             },
             &ctx,
         );
@@ -22348,6 +22463,7 @@ mod tests {
                 chat,
                 message: "a".into(),
                 pinned: false,
+                duration_secs: 0,
             },
             &ctx,
         );
@@ -22454,6 +22570,7 @@ mod tests {
                 chat,
                 message: "d".into(),
                 pinned: true,
+                duration_secs: 0,
             },
             &egui::Context::default(),
         );
@@ -23790,6 +23907,7 @@ mod tests {
                 chat: chat.into(),
                 text: "Text fixture".into(),
                 quoting: None,
+                view_once: false,
             },
             Action::SendSticker(PathBuf::from("sticker.webp")),
             Action::ShareStickerPack(PathBuf::from("sticker-pack")),
@@ -23826,6 +23944,7 @@ mod tests {
                 chat: chat.into(),
                 text: "Text fixture".into(),
                 quoting: None,
+                view_once: false,
             },
             &egui::Context::default(),
         );
@@ -23938,6 +24057,7 @@ mod tests {
                 chat: chat.into(),
                 text: "Reply fixture".into(),
                 quoting: app.reply_to.clone(),
+                view_once: false,
             },
             &egui::Context::default(),
         );
@@ -23998,6 +24118,7 @@ mod tests {
                 chat: chat.into(),
                 text: "Reply fixture".into(),
                 quoting: Some("older-message".into()),
+                view_once: false,
             },
             &egui::Context::default(),
         );
@@ -24018,6 +24139,7 @@ mod tests {
                 chat: chat.into(),
                 text: "Latest fixture".into(),
                 quoting: None,
+                view_once: false,
             },
             &egui::Context::default(),
         );
@@ -24085,6 +24207,7 @@ mod tests {
                 chat: PREVIEW_CHAT.into(),
                 text,
                 quoting: None,
+                view_once: false,
             },
             &egui::Context::default(),
         );
@@ -25305,6 +25428,7 @@ mod tests {
                 chat: sender.into(),
                 text: "Private reply".into(),
                 quoting: Some(target.clone()),
+                view_once: false,
             },
             &ctx,
         );
@@ -25368,6 +25492,7 @@ mod tests {
                         chat: recipient.into(),
                         text: "Private draft".into(),
                         quoting: Some(target.clone()),
+                        view_once: false,
                     },
                     &ctx,
                 );
@@ -25736,6 +25861,7 @@ mod tests {
                         chat: recipient.into(),
                         text: "Private draft".into(),
                         quoting: Some(target.clone()),
+                        view_once: false,
                     },
                     1 => {
                         app.stage(Pending::File(PathBuf::from("synthetic-attachment.png")));

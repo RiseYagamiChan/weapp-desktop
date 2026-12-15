@@ -909,6 +909,19 @@ pub const PLUS_PINNED_CHATS: usize = 20;
 
 /// Seven days: the pin length WhatsApp offers for a message pinned in a chat.
 const PIN_SECS: i64 = 7 * 24 * 60 * 60;
+/// Expiry stored for WhatsApp's permanent (no-limit) pin, whose wire
+/// duration is 0 with `PinForAll`: far enough out to never lapse here,
+/// small enough that adding to a timestamp cannot overflow.
+const PIN_FOREVER: i64 = i64::MAX / 4;
+
+/// When a pin made now with this duration lapses; 0 never does.
+fn pin_expiry(now: i64, duration_secs: u32) -> i64 {
+    if duration_secs == 0 {
+        PIN_FOREVER
+    } else {
+        now.saturating_add(i64::from(duration_secs))
+    }
+}
 /// Says in the log whether WhatsApp lets this device start calls, and group
 /// calls in particular. WhatsApp Web shows group calling only while the server
 /// turns on `enable_web_group_calling` for the account, and a group offer from
@@ -1851,6 +1864,7 @@ struct EditGenerations {
 struct FileSendOptions {
     documents: bool,
     view_once: bool,
+    original_quality: bool,
 }
 
 /// What a server ack settles.
@@ -7558,18 +7572,13 @@ impl Worker {
             let had_pins = !chat.pins.is_empty();
             for pin in chat.pins {
                 let written = if pin.pinned {
-                    let secs = if pin.duration_secs == 0 {
-                        PIN_SECS
+                    let expires_at = if pin.duration_secs == 0 {
+                        PIN_FOREVER
                     } else {
-                        i64::from(pin.duration_secs)
+                        pin.at.saturating_add(i64::from(pin.duration_secs))
                     };
-                    self.archive.pin_from(
-                        &id,
-                        &pin.target,
-                        pin.at,
-                        pin.at.saturating_add(secs),
-                        &pin.pinner,
-                    )
+                    self.archive
+                        .pin_from(&id, &pin.target, pin.at, expires_at, &pin.pinner)
                 } else {
                     self.archive
                         .set_pin(&id, &pin.target, false, pin.at, 0, &pin.pinner)
@@ -8107,6 +8116,7 @@ impl Worker {
     async fn handle_command(&mut self, command: Command) {
         let destination = match &command {
             Command::SendText { chat, .. }
+            | Command::SendGroupStatus { chat, .. }
             | Command::ReplyInteractive { chat, .. }
             | Command::SendVoice { chat, .. }
             | Command::SendFiles { chat, .. }
@@ -8275,7 +8285,10 @@ impl Worker {
                 quoting,
                 mentions,
                 preview,
-            } => self.send_text(chat, text, quoting, mentions, preview),
+                view_once,
+            } => self.send_text(chat, text, quoting, mentions, preview, view_once),
+            Command::SendGroupStatus { chat, text } => self.send_group_status(chat, text),
+            Command::GroupStatusFailed { error } => self.emit(Event::Error(error)),
             Command::FetchLinkPreview { url } => self.fetch_link_preview(url),
             Command::SendLocation {
                 chat,
@@ -8599,6 +8612,7 @@ impl Worker {
                 caption,
                 mentions,
                 quoting,
+                original_quality,
             } => {
                 self.send_files(
                     chat,
@@ -8606,6 +8620,7 @@ impl Worker {
                     FileSendOptions {
                         documents,
                         view_once,
+                        original_quality,
                     },
                     caption,
                     mentions,
@@ -8621,8 +8636,17 @@ impl Worker {
                 caption,
                 mentions,
                 quoting,
+                original_quality,
             } => self.send_pasted_image(
-                chat, width, height, rgba, view_once, caption, mentions, quoting,
+                chat,
+                width,
+                height,
+                rgba,
+                view_once,
+                original_quality,
+                caption,
+                mentions,
+                quoting,
             ),
             Command::Outbound {
                 chat,
@@ -9877,7 +9901,8 @@ impl Worker {
                 chat,
                 message,
                 pinned,
-            } => self.set_pin(chat, message, pinned),
+                duration_secs,
+            } => self.set_pin(chat, message, pinned, duration_secs),
             Command::MessagePinned {
                 chat,
                 message,
@@ -10881,6 +10906,7 @@ impl Worker {
         quoting: Option<crate::model::ReplyTarget>,
         mentions: Vec<String>,
         preview: Option<crate::model::ComposedPreview>,
+        view_once: bool,
     ) {
         let (context, shown) = match self.quote_target(&chat, quoting.as_ref()) {
             Ok(Some((context, shown))) => (Some(context), Some(shown)),
@@ -10900,6 +10926,9 @@ impl Worker {
         }
         let (mut message, content, thumbnail) =
             self.compose_text(text, context, &mentions, preview);
+        if view_once {
+            message = view_once_text(message);
+        }
         let expiration = self.apply_ephemeral(&chat, &mut message);
         let mentions = self.mentions_of(&mentions);
         let id = client.generate_message_id().into_string();
@@ -10986,6 +11015,53 @@ impl Worker {
             let _ = events.send(Event::LinkPreview { url, preview });
             waker.wake();
         }));
+    }
+
+    /// Posts a text status only this group's members see: the status
+    /// content wrapped in `groupStatusMessageV2`, sent to the group
+    /// itself (not `status@broadcast`), so it never reaches contacts
+    /// outside the group. Nothing is filed in the chat.
+    fn send_group_status(&mut self, chat: ChatId, text: String) {
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        if !jid.is_group() {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Group status needs a group chat").into_owned(),
+            ));
+            return;
+        }
+        let mut inner = wa::Message::default();
+        inner.extended_text_message = MessageField::some({
+            let mut proto = wa::message::ExtendedTextMessage::default();
+            proto.text = Some(text);
+            proto.background_argb = Some(0xFF1E6E4F);
+            proto.font = Some(wa::message::extended_text_message::FontType::SYSTEM);
+            proto
+        });
+        let mut message = wa::Message::default();
+        message.group_status_message_v2 = MessageField::some({
+            let mut wrapper = wa::message::FutureProofMessage::default();
+            wrapper.message = MessageField::some(inner);
+            wrapper
+        });
+        let commands = self.commands.clone();
+        let locale = self.locale;
+        tokio::spawn(async move {
+            let result = client
+                .send(whatsapp_rust::SendRequest::new(&jid, message))
+                .await
+                .map_err(|error| error.to_string());
+            if let Err(error) = result {
+                let _ = commands.send(Command::GroupStatusFailed {
+                    error: crate::i18n::gettext(locale, "Could not post the group status: {error}")
+                        .replace("{error}", &error),
+                });
+            }
+        });
     }
 
     /// Sends a spot as a location, keeping the row locally the way a phone
@@ -13022,6 +13098,7 @@ impl Worker {
         let FileSendOptions {
             documents,
             view_once,
+            original_quality,
         } = options;
         let unsent = |paths, caption| Unsent::Files {
             paths,
@@ -13118,6 +13195,7 @@ impl Worker {
                             &mime,
                             file_name.as_deref(),
                             false,
+                            original_quality,
                             Some(&uploading),
                         )
                         .await?
@@ -13176,6 +13254,7 @@ impl Worker {
         height: u32,
         rgba: Vec<u8>,
         view_once: bool,
+        original_quality: bool,
         caption: Option<String>,
         mentions: Vec<String>,
         quoting: Option<crate::model::ReplyTarget>,
@@ -13224,16 +13303,31 @@ impl Worker {
                 let encoded = tokio::task::spawn_blocking(move || {
                     let image = image::RgbaImage::from_raw(width, height, rgba)
                         .ok_or_else(|| "Clipboard image data is invalid".to_owned())?;
-                    encode_jpeg(&image::DynamicImage::ImageRgba8(image), 88)
+                    let image = image::DynamicImage::ImageRgba8(image);
+                    if original_quality {
+                        // Lossless, so a pasted picture keeps every pixel.
+                        let mut png = std::io::Cursor::new(Vec::new());
+                        image
+                            .write_to(&mut png, image::ImageFormat::Png)
+                            .map_err(|error| error.to_string())?;
+                        Ok(png.into_inner())
+                    } else {
+                        encode_jpeg(&image, 88)
+                    }
                 })
                 .await
                 .map_err(|error| error.to_string())??;
                 let mut prepared = prepare_media(
                     &client,
                     encoded,
-                    "image/jpeg",
+                    if original_quality {
+                        "image/png"
+                    } else {
+                        "image/jpeg"
+                    },
                     None,
                     false,
+                    original_quality,
                     Some(&uploading),
                 )
                 .await?;
@@ -13466,7 +13560,7 @@ impl Worker {
                 .await
                 .map_err(|error| error.to_string())??;
                 let mut prepared =
-                    prepare_media(&client, bytes, "video/mp4", None, true, None).await?;
+                    prepare_media(&client, bytes, "video/mp4", None, true, false, None).await?;
                 if let Content::Video { media, .. } = &mut prepared.content {
                     media.width = Some(gif.width);
                     media.height = Some(gif.height);
@@ -13576,7 +13670,10 @@ impl Worker {
         });
     }
 
-    /// Pins or unpins one message for everyone in the chat, for seven days.
+    /// Pins or unpins one message for everyone in the chat.
+    /// `duration_secs` 0 is WhatsApp's permanent pin; 24h/7d/30d go
+    /// through the library's typed durations, permanent is sent as the
+    /// same pin message with a zero add-on duration.
     /// The archive is written only once WhatsApp answers, so a request that
     /// never reaches the phone leaves nothing behind.
     fn next_pin_generation(&mut self, chat: &str, id: &str) -> u64 {
@@ -13588,7 +13685,7 @@ impl Worker {
         *slot
     }
 
-    fn set_pin(&mut self, chat: ChatId, id: String, pinned: bool) {
+    fn set_pin(&mut self, chat: ChatId, id: String, pinned: bool, duration_secs: u32) {
         let generation = self.next_pin_generation(&chat, &id);
         let session = self.star_session;
         let commands = self.commands.clone();
@@ -13607,7 +13704,7 @@ impl Worker {
                 at: now,
                 generation,
                 session,
-                expires_at: now + PIN_SECS,
+                expires_at: pin_expiry(now, duration_secs),
                 result: Err(
                     crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
                 ),
@@ -13622,7 +13719,7 @@ impl Worker {
                 at: now,
                 generation,
                 session,
-                expires_at: now + PIN_SECS,
+                expires_at: pin_expiry(now, duration_secs),
                 result: Err(crate::i18n::gettext(
                     self.locale,
                     "This message is not stored on this computer",
@@ -13635,14 +13732,48 @@ impl Worker {
         let participant = (jid.is_group() && !from_me)
             .then(|| target.sender.clone())
             .and_then(|sender| Self::jid_of(&sender));
-        let expires_at = now + PIN_SECS;
+        let expires_at = pin_expiry(now, duration_secs);
         tokio::spawn(async move {
             let target = whatsapp_rust::MessageId::new(&id).and_then(|message_id| {
                 whatsapp_rust::MessageRef::new(&jid, message_id, participant.as_ref(), from_me)
             });
             let result = match target {
+                Ok(target) if pinned && duration_secs == 0 => {
+                    // Permanent: PinForAll with a zero add-on duration,
+                    // which the typed PinDuration cannot express.
+                    let mut key = wa::MessageKey::default();
+                    key.remote_jid = Some(jid.to_non_ad_string());
+                    key.from_me = Some(from_me);
+                    key.id = Some(id.clone());
+                    key.participant = participant.as_ref().map(|jid| jid.to_non_ad_string());
+                    let mut message = wa::Message::default();
+                    message.pin_in_chat_message = MessageField::some({
+                        let mut proto = wa::message::PinInChatMessage::default();
+                        proto.key = MessageField::some(key);
+                        proto.r#type = Some(wa::message::pin_in_chat_message::Type::PinForAll);
+                        proto.sender_timestamp_ms = Some(crate::util::now().saturating_mul(1000));
+                        proto
+                    });
+                    message.message_context_info = MessageField::some({
+                        let mut proto = wa::MessageContextInfo::default();
+                        proto.message_add_on_duration_in_secs = Some(0);
+                        proto
+                    });
+                    client
+                        .send(whatsapp_rust::SendRequest::new(&jid, message))
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                }
                 Ok(target) if pinned => client
-                    .pin_message(&target, PinDuration::Days7)
+                    .pin_message(
+                        &target,
+                        match duration_secs {
+                            86_400 => PinDuration::Hours24,
+                            2_592_000 => PinDuration::Days30,
+                            _ => PinDuration::Days7,
+                        },
+                    )
                     .await
                     .map(|_| ())
                     .map_err(|error| error.to_string()),
@@ -13678,12 +13809,11 @@ impl Worker {
         sender: &str,
         from_me: bool,
     ) {
-        let duration = base
+        let explicit_duration = base
             .message_context_info
             .as_option()
-            .and_then(|context| context.message_add_on_duration_in_secs)
-            .unwrap_or(0);
-        let Some((id, pinned, duration)) = pin_action(pin, duration) else {
+            .and_then(|context| context.message_add_on_duration_in_secs);
+        let Some((id, pinned, _duration)) = pin_action(pin, explicit_duration.unwrap_or(0)) else {
             return;
         };
         self.next_pin_generation(chat, &id);
@@ -13692,13 +13822,14 @@ impl Worker {
             sender: sender.to_owned(),
         };
         let written = if pinned {
-            let secs = if duration == 0 {
-                PIN_SECS
-            } else {
-                i64::from(duration)
+            // An explicit zero duration is the permanent pin; a pin
+            // with no duration at all is an older one, kept a week.
+            let expires_at = match explicit_duration {
+                Some(0) => PIN_FOREVER,
+                Some(secs) => at.saturating_add(i64::from(secs)),
+                None => at.saturating_add(PIN_SECS),
             };
-            self.archive
-                .pin_from(chat, &id, at, at.saturating_add(secs), &by)
+            self.archive.pin_from(chat, &id, at, expires_at, &by)
         } else {
             // The notice names whoever made it, so an unpin keeps it too.
             self.archive.set_pin(chat, &id, false, at, 0, &by)
@@ -14207,6 +14338,34 @@ fn non_empty(text: &Option<String>) -> Option<String> {
 ///
 /// [`crate::mentions::ALL_ID`] in `mentions` sets the everyone bit and is not
 /// written as a participant JID.
+/// Wraps a composed text as WhatsApp's view-once text: the inline
+/// `viewOnce` flag on the extended text, inside the
+/// `viewOnceMessageV2Extension` wrapper the phone itself writes.
+/// Recipients on a build without view-once text see WhatsApp's
+/// "not supported" placeholder until the feature reaches them.
+fn view_once_text(message: wa::Message) -> wa::Message {
+    let mut inner = message;
+    let mut extended = inner.extended_text_message.take().unwrap_or_default();
+    if let Some(text) = inner.conversation.take() {
+        extended.text = Some(text);
+    }
+    extended.view_once = Some(true);
+    // A view-once text carries no link preview card.
+    extended.matched_text = None;
+    extended.title = None;
+    extended.description = None;
+    extended.jpeg_thumbnail = None;
+    inner.extended_text_message = MessageField::some(extended);
+    let mut outer = wa::Message::default();
+    outer.message_context_info = inner.message_context_info.take();
+    outer.view_once_message_v2_extension = MessageField::some({
+        let mut wrapper = wa::message::FutureProofMessage::default();
+        wrapper.message = MessageField::some(inner);
+        wrapper
+    });
+    outer
+}
+
 fn outgoing_text(
     text: String,
     mut context: Option<wa::ContextInfo>,
@@ -15309,6 +15468,7 @@ async fn prepare_media(
     mime: &str,
     file_name: Option<&str>,
     gif: bool,
+    original_quality: bool,
     uploading: Option<&Uploading>,
 ) -> Result<Prepared, String> {
     let is_picture = matches!(
@@ -15323,15 +15483,21 @@ async fn prepare_media(
         .await
         .map_err(|error| error.to_string())??;
         let (width, height) = (decoded.width(), decoded.height());
-        let jpeg = if mime == "image/jpeg" {
-            bytes
+        // Original quality keeps the file's own bytes and format (a PNG
+        // stays a PNG); standard recompresses non-JPEG to JPEG. A JPEG
+        // already goes as-is either way, and video/audio/document bytes
+        // are never recompressed below.
+        let keep_original =
+            original_quality && matches!(mime, "image/jpeg" | "image/png" | "image/webp");
+        let (sent, sent_mime) = if keep_original || mime == "image/jpeg" {
+            (bytes, mime.to_owned())
         } else {
-            encode_jpeg(&decoded, 88)?
+            (encode_jpeg(&decoded, 88)?, "image/jpeg".to_owned())
         };
         let thumbnail = thumbnail_jpeg(&decoded);
-        let upload = upload_media(client, jpeg.clone(), MediaType::Image, uploading).await?;
+        let upload = upload_media(client, sent.clone(), MediaType::Image, uploading).await?;
         let mut message = image_message(upload, {
-            let mut options = ImageOptions::default().with_mimetype("image/jpeg");
+            let mut options = ImageOptions::default().with_mimetype(sent_mime.clone());
             options.jpeg_thumbnail = thumbnail.clone();
             options
         });
@@ -15345,15 +15511,15 @@ async fn prepare_media(
                 motion: None,
                 caption: None,
                 media: media(
-                    Some(&"image/jpeg".to_owned()),
-                    Some(jpeg.len() as u64),
+                    Some(&sent_mime),
+                    Some(sent.len() as u64),
                     Some(width),
                     Some(height),
                 ),
             },
             thumbnail,
-            bytes: jpeg,
-            mime: "image/jpeg".to_owned(),
+            bytes: sent,
+            mime: sent_mime,
             file_name: None,
         });
     }
@@ -19003,6 +19169,7 @@ mod tests {
                 quoting: None,
                 mentions: Vec::new(),
                 preview: None,
+                view_once: false,
             })
             .await;
         assert!(matches!(events.try_recv().unwrap(), Event::Error(_)));
@@ -27170,6 +27337,7 @@ mod receipt_tests {
                     caption: caption.clone(),
                     mentions: vec![],
                     quoting: None,
+                    original_quality: false,
                 })
                 .await;
             let refused: Vec<_> = events
@@ -27196,6 +27364,7 @@ mod receipt_tests {
                 caption: Some("Pasted fixture".into()),
                 mentions: vec![],
                 quoting: None,
+                original_quality: false,
             })
             .await;
         assert!(events.try_iter().any(|event| matches!(event,
@@ -27224,6 +27393,7 @@ mod receipt_tests {
                     quoting: quoting.clone(),
                     mentions: Vec::new(),
                     preview: None,
+                    view_once: false,
                 },
                 Unsent::Text("Reply fixture".into()),
             ),
@@ -27244,6 +27414,7 @@ mod receipt_tests {
                     caption: Some("Caption fixture".into()),
                     mentions: Vec::new(),
                     quoting: quoting.clone(),
+                    original_quality: false,
                 },
                 Unsent::Files {
                     paths: vec!["/fixture/a.pdf".into(), "/fixture/b.png".into()],
@@ -27261,6 +27432,7 @@ mod receipt_tests {
                     caption: None,
                     mentions: Vec::new(),
                     quoting: quoting.clone(),
+                    original_quality: false,
                 },
                 Unsent::Files {
                     paths: vec!["/fixture/c.png".into()],
@@ -27279,6 +27451,7 @@ mod receipt_tests {
                     caption: Some("Picture fixture".into()),
                     mentions: Vec::new(),
                     quoting: quoting.clone(),
+                    original_quality: false,
                 },
                 Unsent::Image {
                     width: 1,

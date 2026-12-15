@@ -2191,6 +2191,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             let view_once = app.editing.is_none()
                 && (app.pending_supports_view_once() || app.pending_view_once);
             let view_once_width = if view_once { COMPOSER_CONTROL + ui.spacing().item_spacing.x } else { 0.0 };
+            // The clock (schedule / view-once text) or, with media
+            // staged, the original-quality toggle sits beside send.
+            let extra_width = if app.editing.is_none() {
+                button_width + ui.spacing().item_spacing.x
+            } else {
+                0.0
+            };
             let field_margin = ((line - line_height) / 2.0).round().max(0.0);
             // The text edit is at least one unrounded font row tall, a
             // fraction above the galley's rounded line. Measured in those rows,
@@ -2271,7 +2278,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }
                 // The send button closes the row, flush with the field's end.
                 let field_width =
-                    (ui.available_width() - button_width - view_once_width - ui.spacing().item_spacing.x).max(0.0);
+                    (ui.available_width() - button_width - view_once_width - extra_width - ui.spacing().item_spacing.x).max(0.0);
                 // The ink is centred on the controls, not the line box: the
                 // span from a capital's top to a descender's bottom sits as far
                 // from the field's top as from its bottom. Inter's box leaves
@@ -2611,6 +2618,141 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 {
                     app.actions.push(Action::SetPendingViewOnce(!app.pending_view_once));
                 }
+                // Original quality: staged media goes without
+                // recompression (WhatsApp's HD/Original choice).
+                if !app.pending.is_empty() {
+                    let (fill, hover, ink) = if app.pending_original_quality {
+                        (palette.accent, palette.accent_hover, palette.on_accent)
+                    } else {
+                        (palette.surface, palette.surface_hover, palette.secondary)
+                    };
+                    if last_line(ui, line, |ui| {
+                        theme::circle_button(
+                            ui,
+                            Icon::Image,
+                            button_width,
+                            fill,
+                            hover,
+                            ink,
+                            crate::i18n::gettext(
+                                app.locale,
+                                "Original quality (no compression)",
+                            )
+                            .as_ref(),
+                        )
+                    })
+                    .clicked()
+                    {
+                        app.actions.push(Action::SetPendingOriginalQuality(
+                            !app.pending_original_quality,
+                        ));
+                    }
+                }
+                // Schedule / view-once text, beside send like the
+                // phone's long-press on the send button.
+                if app.editing.is_none() && app.pending.is_empty() {
+                    let clock = last_line(ui, line, |ui| {
+                        theme::circle_button(
+                            ui,
+                            Icon::Clock,
+                            button_width,
+                            palette.surface,
+                            palette.surface_hover,
+                            palette.secondary,
+                            crate::i18n::gettext(
+                                app.locale,
+                                "Schedule message or send view once",
+                            )
+                            .as_ref(),
+                        )
+                    });
+                    let scheduled_here = app
+                        .account()
+                        .settings
+                        .scheduled_messages
+                        .iter()
+                        .filter(|item| item.chat == chat.id)
+                        .count();
+                    let has_text = !app.composer.trim().is_empty();
+                    egui::Popup::menu(&clock)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                        .width(230.0)
+                        .frame(widgets::menu_frame(&palette))
+                        .show(|ui| {
+                            if has_text {
+                                let label = crate::i18n::gettext(
+                                    app.locale,
+                                    "Send as view once text",
+                                );
+                                if widgets::menu_item(
+                                    ui,
+                                    &palette,
+                                    Some(Icon::EyeOff),
+                                    &label,
+                                ) {
+                                    let text = std::mem::take(&mut app.composer);
+                                    app.actions.push(Action::SendText {
+                                        chat: chat.id.clone(),
+                                        text,
+                                        quoting: app.reply_to.clone(),
+                                        view_once: true,
+                                    });
+                                }
+                                for (label, delay_secs) in [
+                                    ("Schedule in 10 minutes", 600_i64),
+                                    ("Schedule in 1 hour", 3_600),
+                                    ("Schedule tomorrow", 24 * 3_600),
+                                    ("Schedule in 3 days", 3 * 24 * 3_600),
+                                    ("Schedule in 7 days", 7 * 24 * 3_600),
+                                    ("Schedule in 14 days", 14 * 24 * 3_600),
+                                ] {
+                                    let label =
+                                        crate::i18n::gettext(app.locale, label);
+                                    if widgets::menu_item(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Clock),
+                                        &label,
+                                    ) {
+                                        app.actions.push(Action::ScheduleText {
+                                            chat: chat.id.clone(),
+                                            text: app.composer.clone(),
+                                            delay_secs,
+                                        });
+                                        app.composer.clear();
+                                    }
+                                }
+                            }
+                            if scheduled_here > 0 {
+                                let label = crate::i18n::gettext(
+                                    app.locale,
+                                    "Cancel scheduled ({count})",
+                                )
+                                .replace("{count}", &scheduled_here.to_string());
+                                if widgets::menu_item(
+                                    ui,
+                                    &palette,
+                                    Some(Icon::X),
+                                    &label,
+                                ) {
+                                    app.actions
+                                        .push(Action::CancelScheduled(chat.id.clone()));
+                                }
+                            }
+                            if !has_text && scheduled_here == 0 {
+                                let label = crate::i18n::gettext(
+                                    app.locale,
+                                    "Write a message first",
+                                );
+                                let _ = widgets::menu_item(
+                                    ui,
+                                    &palette,
+                                    Some(Icon::Clock),
+                                    &label,
+                                );
+                            }
+                        });
+                }
                 let ready = !app.composer.trim().is_empty()
                     || !app.pending.is_empty()
                     || (unsent_voice.is_some() && app.editing.is_none());
@@ -2673,7 +2815,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         chat: chat.id.clone(),
                         text,
                         quoting: app.reply_to.clone(),
-                    });
+                    view_once: false,
+                });
                 } else {
                     app.actions.push(Action::SendPending {
                         account: app.account().id.clone(),
@@ -2876,6 +3019,17 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                 if widgets::menu_item(ui, &app.palette, Some(Icon::MapPin), &send_location) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::SendLocation(chat.id.clone())));
+                }
+                if chat.is_group() {
+                    let group_status =
+                        crate::i18n::gettext(app.locale, "Group status (from message box)");
+                    if widgets::menu_item(ui, &app.palette, Some(Icon::CircleDashed), &group_status)
+                    {
+                        app.actions.push(Action::SendGroupStatus {
+                            chat: chat.id.clone(),
+                            text: app.composer.clone(),
+                        });
+                    }
                 }
                 let create_poll = crate::i18n::gettext(app.locale, "Create poll");
                 if widgets::menu_item(ui, &app.palette, Some(Icon::ListChecks), &create_poll) {
@@ -8631,17 +8785,38 @@ fn context_menu(
         ui.close();
     }
     let pinned = view.pins.is_some_and(|ids| ids.contains(&message.id));
-    let pin_label = if pinned {
-        crate::i18n::gettext(view.locale, "Unpin message")
-    } else {
-        crate::i18n::gettext(view.locale, "Pin message")
-    };
-    if !matches!(message.content, Content::Revoked) && item(ui, Icon::Pin, &pin_label) {
-        actions.push(Action::SetMessagePinned {
-            chat: chat.clone(),
-            message: message.id.clone(),
-            pinned: !pinned,
-        });
+    if !matches!(message.content, Content::Revoked) {
+        if pinned {
+            let label = crate::i18n::gettext(view.locale, "Unpin message");
+            if item(ui, Icon::Pin, &label) {
+                actions.push(Action::SetMessagePinned {
+                    chat: chat.clone(),
+                    message: message.id.clone(),
+                    pinned: false,
+                    duration_secs: 0,
+                });
+                ui.close();
+            }
+        } else {
+            // WhatsApp's choices, permanent first.
+            for (label, duration_secs) in [
+                ("Pin forever", 0_u32),
+                ("Pin for 24 hours", 86_400),
+                ("Pin for 7 days", 604_800),
+                ("Pin for 30 days", 2_592_000),
+            ] {
+                let label = crate::i18n::gettext(view.locale, label);
+                if item(ui, Icon::Pin, &label) {
+                    actions.push(Action::SetMessagePinned {
+                        chat: chat.clone(),
+                        message: message.id.clone(),
+                        pinned: true,
+                        duration_secs,
+                    });
+                    ui.close();
+                }
+            }
+        }
     }
     if crate::app::can_select(&message.content)
         && item(

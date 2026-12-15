@@ -3142,6 +3142,22 @@ pub enum Action {
         text: String,
         /// Quoted message id.
         quoting: Option<crate::model::ReplyTarget>,
+        /// Send as a view-once text (WhatsApp's newest view-once kind).
+        view_once: bool,
+    },
+    /// Schedules the composer's text for `delay_secs` from now
+    /// (10 minutes to 14 days, as WhatsApp allows).
+    ScheduleText {
+        chat: ChatId,
+        text: String,
+        delay_secs: i64,
+    },
+    /// Cancels every scheduled message waiting for one chat.
+    CancelScheduled(ChatId),
+    /// Posts the composer's text as a status only this group sees.
+    SendGroupStatus {
+        chat: ChatId,
+        text: String,
     },
     /// Sends a spot as a location message.
     SendLocation {
@@ -3559,6 +3575,9 @@ pub enum Action {
         chat: ChatId,
         message: String,
         pinned: bool,
+        /// How long the pin lasts, in seconds; 0 keeps it pinned
+        /// forever (WhatsApp's no-limit pin). Ignored when unpinning.
+        duration_secs: u32,
     },
     /// Marks a chat as a favorite, or removes the mark, here and on the phone.
     SetFavorite(ChatId, bool),
@@ -3851,6 +3870,8 @@ pub enum Action {
     RemovePending(usize),
     /// Sends the one eligible staged photo as a WhatsApp view-once message.
     SetPendingViewOnce(bool),
+    /// Sends staged media at original quality (no recompression).
+    SetPendingOriginalQuality(bool),
     /// Opens the cropper on a staged picture.
     EditPicture(crate::app::AttachmentId),
     /// Keeps the crop and the turn, replacing the staged picture.

@@ -5774,3 +5774,84 @@ msgstr "Ambil foto (Enter)"
 
 msgid "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris"
 msgstr "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris"
+
+msgid "Message scheduled — it sends from We-App at that time"
+msgstr "Pesan terjadwal — dikirim dari We-App pas waktunya"
+
+msgid "Scheduled messages for this chat cancelled"
+msgstr "Pesan terjadwal di chat ini dibatalkan"
+
+msgid "Write the group status in the message box first"
+msgstr "Tulis status grupnya di kotak pesan dulu ya"
+
+msgid "Group status posted — only this group sees it"
+msgstr "Status grup terkirim — cuma grup ini yang lihat"
+
+msgid "Group status needs a group chat"
+msgstr "Status grup cuma bisa di chat grup"
+
+msgid "Could not post the group status: {error}"
+msgstr "Status grup gagal terkirim: {error}"
+
+msgid "Schedule message or send view once"
+msgstr "Jadwalkan pesan atau kirim sekali lihat"
+
+msgid "Send as view once text"
+msgstr "Kirim sebagai teks sekali lihat"
+
+msgid "Schedule in 10 minutes"
+msgstr "Jadwalkan 10 menit lagi"
+
+msgid "Schedule in 1 hour"
+msgstr "Jadwalkan 1 jam lagi"
+
+msgid "Schedule tomorrow"
+msgstr "Jadwalkan besok"
+
+msgid "Schedule in 3 days"
+msgstr "Jadwalkan 3 hari lagi"
+
+msgid "Schedule in 7 days"
+msgstr "Jadwalkan 7 hari lagi"
+
+msgid "Schedule in 14 days"
+msgstr "Jadwalkan 14 hari lagi"
+
+msgid "Cancel scheduled ({count})"
+msgstr "Batalkan terjadwal ({count})"
+
+msgid "Write a message first"
+msgstr "Tulis pesannya dulu ya"
+
+msgid "Group status (from message box)"
+msgstr "Status grup (dari kotak pesan)"
+
+msgid "Pin forever"
+msgstr "Pin selamanya"
+
+msgid "Pin for 24 hours"
+msgstr "Pin 24 jam"
+
+msgid "Pin for 7 days"
+msgstr "Pin 7 hari"
+
+msgid "Pin for 30 days"
+msgstr "Pin 30 hari"
+
+msgid "Original quality (no compression)"
+msgstr "Kualitas original (tanpa kompres)"
+
+msgid "Pesan terjadwal: tombol jam di samping kirim, 10 menit sampai 14 hari"
+msgstr "Pesan terjadwal: tombol jam di samping kirim, 10 menit sampai 14 hari"
+
+msgid "Pin pesan bisa selamanya, atau 24 jam / 7 hari / 30 hari"
+msgstr "Pin pesan bisa selamanya, atau 24 jam / 7 hari / 30 hari"
+
+msgid "Status grup: cuma anggota grup itu yang bisa lihat"
+msgstr "Status grup: cuma anggota grup itu yang bisa lihat"
+
+msgid "Kualitas original buat foto, tanpa kompres"
+msgstr "Kualitas original buat foto, tanpa kompres"
+
+msgid "Kirim teks sekali lihat dari tombol jam"
+msgstr "Kirim teks sekali lihat dari tombol jam"

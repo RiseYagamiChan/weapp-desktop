@@ -223,6 +223,18 @@ pub enum Command {
         mentions: Vec<String>,
         /// A preview built here for the first link in `text`.
         preview: Option<crate::model::ComposedPreview>,
+        /// Send as a view-once text.
+        view_once: bool,
+    },
+    /// Posts a text status only the members of this group see
+    /// (`groupStatusMessageV2` to the group itself).
+    SendGroupStatus {
+        chat: ChatId,
+        text: String,
+    },
+    /// Internal: a group status post WhatsApp refused.
+    GroupStatusFailed {
+        error: String,
     },
     /// Reads the page behind a link in the composer; answered by
     /// [`Event::LinkPreview`]. A newer request replaces an unfinished one.
@@ -503,6 +515,9 @@ pub enum Command {
         documents: bool,
         /// Sends the one supported photo as a WhatsApp view-once message.
         view_once: bool,
+        /// Keeps the files' original bytes (WhatsApp's original
+        /// quality) instead of recompressing pictures.
+        original_quality: bool,
         caption: Option<String>,
         mentions: Vec<String>,
         /// The message the first file replies to.
@@ -516,6 +531,8 @@ pub enum Command {
         rgba: Vec<u8>,
         /// Sends this pasted picture as a WhatsApp view-once message.
         view_once: bool,
+        /// Encodes the pasted picture losslessly (original quality).
+        original_quality: bool,
         caption: Option<String>,
         mentions: Vec<String>,
         quoting: Option<crate::model::ReplyTarget>,
@@ -1069,6 +1086,8 @@ pub enum Command {
         chat: ChatId,
         message: String,
         pinned: bool,
+        /// Pin lifetime in seconds; 0 is WhatsApp's permanent pin.
+        duration_secs: u32,
     },
     /// Result of a pin or unpin request.
     MessagePinned {

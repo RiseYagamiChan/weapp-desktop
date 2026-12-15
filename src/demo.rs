@@ -5478,6 +5478,7 @@ mod tests {
                 chat: last.expect("sample chats"),
                 text: "Fixture".into(),
                 quoting: None,
+                view_once: false,
             });
             render(app);
         };
@@ -27699,6 +27700,7 @@ mod tests {
             chat: sample_ids()[0].into(),
             text: "hello".into(),
             quoting: None,
+            view_once: false,
         });
         render(&mut app, &ctx);
         assert!(app.reply_to.is_none());
