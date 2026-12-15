@@ -3756,3 +3756,1774 @@ msgstr "diputer"
 #: src/a11y.rs:362
 msgid "not sent"
 msgstr "teu kakirim"
+
+# Added 2026-12-16: complete Indonesian coverage (fallback where Sunda/Jawa not yet translated).
+
+msgid "About We-App"
+msgstr "Tentang We-App"
+
+msgid "Settings…"
+msgstr "Pengaturan…"
+
+msgid "Hide We-App"
+msgstr "Sembunyikan We-App"
+
+msgid "Quit We-App"
+msgstr "Keluar dari We-App"
+
+msgid "File"
+msgstr "Berkas"
+
+msgid "New Chat…"
+msgstr "Chat baru…"
+
+msgid "Close Window"
+msgstr "Tutup jendela"
+
+msgctxt "application menu"
+msgid "Edit"
+msgstr "Edit"
+
+msgid "Undo"
+msgstr "Urungkan"
+
+msgid "Redo"
+msgstr "Ulangi"
+
+msgid "Cut"
+msgstr "Potong"
+
+msgid "Copy"
+msgstr "Salin"
+
+msgid "Paste"
+msgstr "Tempel"
+
+msgid "Select All"
+msgstr "Pilih semua"
+
+msgid "Find…"
+msgstr "Cari…"
+
+msgid "View"
+msgstr "Tampilan"
+
+msgid "Toggle Sidebar"
+msgstr "Tampilkan/sembunyikan bilah samping"
+
+msgid "Zoom In"
+msgstr "Perbesar"
+
+msgid "Zoom Out"
+msgstr "Perkecil"
+
+msgid "Actual Size"
+msgstr "Ukuran sebenarnya"
+
+msgid "Window"
+msgstr "Jendela"
+
+msgctxt "application menu"
+msgid "Zoom"
+msgstr "Zoom"
+
+msgid "Show We-App"
+msgstr "Tampilkan We-App"
+
+msgid "Help"
+msgstr "Bantuan"
+
+msgid "Keyboard Shortcuts"
+msgstr "Pintasan keyboard"
+
+msgid "We-App Help"
+msgstr "Bantuan We-App"
+
+msgid "Enter a question of up to 255 characters."
+msgstr "Masukkan pertanyaan hingga 255 karakter."
+
+msgid "Add 2–12 answers, each with 1–100 characters."
+msgstr "Tambahkan 2–12 jawaban, masing-masing 1–100 karakter."
+
+msgid "Each answer must be different."
+msgstr "Setiap jawaban harus berbeda."
+
+msgctxt "unsupported message"
+msgid "group invite"
+msgstr "undangan grup"
+
+msgctxt "unsupported message"
+msgid "event"
+msgstr "acara"
+
+msgctxt "unsupported message"
+msgid "product"
+msgstr "produk"
+
+msgctxt "unsupported message"
+msgid "payment"
+msgstr "pembayaran"
+
+msgctxt "unsupported message"
+msgid "call"
+msgstr "panggilan"
+
+msgctxt "unsupported message"
+msgid "message"
+msgstr "pesan"
+
+msgid "Waiting for this message. Open WhatsApp on your phone"
+msgstr "Menunggu pesan ini. Buka WhatsApp di HP kamu"
+
+msgid "edited message"
+msgstr "pesan diedit"
+
+msgctxt "month in a date"
+msgid "January"
+msgstr "Januari"
+
+msgctxt "month in a date"
+msgid "February"
+msgstr "Februari"
+
+msgctxt "month in a date"
+msgid "March"
+msgstr "Maret"
+
+msgctxt "month in a date"
+msgid "April"
+msgstr "April"
+
+msgctxt "month in a date"
+msgid "May"
+msgstr "Mei"
+
+msgctxt "month in a date"
+msgid "June"
+msgstr "Juni"
+
+msgctxt "month in a date"
+msgid "July"
+msgstr "Juli"
+
+msgctxt "month in a date"
+msgid "August"
+msgstr "Agustus"
+
+msgctxt "month in a date"
+msgid "September"
+msgstr "September"
+
+msgctxt "month in a date"
+msgid "October"
+msgstr "Oktober"
+
+msgctxt "month in a date"
+msgid "November"
+msgstr "November"
+
+msgctxt "month in a date"
+msgid "December"
+msgstr "Desember"
+
+msgid "All accounts"
+msgstr "Semua akun"
+
+msgid "Back to chats"
+msgstr "Kembali ke chat"
+
+msgid "Updates"
+msgstr "Pembaruan"
+
+msgid "Communities"
+msgstr "Komunitas"
+
+msgid "Search communities or groups"
+msgstr "Cari komunitas atau grup"
+
+msgid "New status"
+msgstr "Status baru"
+
+msgid "Refresh communities"
+msgstr "Muat ulang komunitas"
+
+msgid "Hide the chat list (⌘B)"
+msgstr "Sembunyikan daftar chat (⌘B)"
+
+msgid "Hide the chat list (Ctrl+B)"
+msgstr "Sembunyikan daftar chat (Ctrl+B)"
+
+msgid "Unmute all channels"
+msgstr "Bunyikan semua saluran"
+
+msgid "Mute all channels"
+msgstr "Bisukan semua saluran"
+
+msgid "No unread chats"
+msgstr "Tidak ada chat belum dibaca"
+
+msgid "New messages from every account appear here."
+msgstr "Pesan baru dari semua akun muncul di sini."
+
+msgid "Nothing archived"
+msgstr "Tidak ada yang diarsipkan"
+
+msgid "Archived chats appear here."
+msgstr "Chat yang diarsipkan muncul di sini."
+
+msgid "No private chats"
+msgstr "Tidak ada chat pribadi"
+
+msgid "No channels"
+msgstr "Tidak ada saluran"
+
+msgid "No groups"
+msgstr "Tidak ada grup"
+
+msgid "Choose All to see every chat."
+msgstr "Pilih Semua untuk melihat semua chat."
+
+msgid "Loading your chats"
+msgstr "Memuat chat kamu"
+
+msgid "Receiving history from your phone."
+msgstr "Menerima riwayat dari HP kamu."
+
+msgid "No chats yet"
+msgstr "Belum ada chat"
+
+msgid "Use New chat to message a contact or yourself."
+msgstr "Pakai Chat baru untuk mengirim pesan ke kontak atau ke dirimu sendiri."
+
+msgid "No locked chats"
+msgstr "Tidak ada chat terkunci"
+
+msgid "Lock a chat from its context menu to hide it here."
+msgstr "Kunci chat dari menu konteksnya untuk menyembunyikannya di sini."
+
+msgid "No results"
+msgstr "Tidak ada hasil"
+
+msgid "Try another name, number, or message text."
+msgstr "Coba nama, nomor, atau teks pesan lain."
+
+msgid "Messages"
+msgstr "Pesan"
+
+msgid "Contacts"
+msgstr "Kontak"
+
+msgid "{name} is typing…"
+msgstr "{name} sedang mengetik…"
+
+msgid "typing…"
+msgstr "sedang mengetik…"
+
+msgid "Close preview"
+msgstr "Tutup pratinjau"
+
+msgid "Open in new window"
+msgstr "Buka di jendela baru"
+
+msgid "unread"
+msgstr "belum dibaca"
+
+msgid "{} unread message, mentioned you"
+msgid_plural "{} unread messages, mentioned you"
+msgstr[0] "{} pesan belum dibaca, menyebut kamu"
+msgstr[1] "{} pesan belum dibaca, menyebut kamu"
+
+msgid "Default ({})"
+msgstr "Default ({})"
+
+msgid "Voice message speed"
+msgstr "Kecepatan pesan suara"
+
+msgid "View community"
+msgstr "Lihat komunitas"
+
+msgid "Community: {name}"
+msgstr "Komunitas: {name}"
+
+msgid "{names} and {last} are typing…"
+msgstr "{names} dan {last} sedang mengetik…"
+
+msgid "Announcements"
+msgstr "Pengumuman"
+
+msgid "Group"
+msgstr "Grup"
+
+msgid "Only {admins} can send messages"
+msgstr "Hanya {admins} yang bisa mengirim pesan"
+
+msgid "admins"
+msgstr "admin"
+
+msgid "Cancel reply (Esc)"
+msgstr "Batalkan balasan (Esc)"
+
+msgid "Emoji, GIFs, and stickers"
+msgstr "Emoji, GIF, dan stiker"
+
+msgid "Select all"
+msgstr "Pilih semua"
+
+msgid "Record a voice message"
+msgstr "Rekam pesan suara"
+
+msgid "Take photo"
+msgstr "Ambil foto"
+
+msgid "Editing message"
+msgstr "Mengedit pesan"
+
+msgid "Stop editing (Esc)"
+msgstr "Berhenti mengedit (Esc)"
+
+msgid "Replying to {who}"
+msgstr "Membalas {who}"
+
+msgid "Newest message"
+msgstr "Pesan terbaru"
+
+msgid "Loading older messages from your phone…"
+msgstr "Memuat pesan lama dari HP kamu…"
+
+msgid "Loading messages from your phone…"
+msgstr "Memuat pesan dari HP kamu…"
+
+msgid "No messages here yet"
+msgstr "Belum ada pesan di sini"
+
+msgid "Playback speed {label}"
+msgstr "Kecepatan putar {label}"
+
+msgid "Forwarded"
+msgstr "Diteruskan"
+
+msgid "Not sent"
+msgstr "Tidak terkirim"
+
+msgid "This message could not be sent, and We-App will not retry it. Send it again yourself."
+msgstr "Pesan ini tidak bisa terkirim, dan We-App tidak akan mencobanya lagi. Kirim ulang sendiri ya."
+
+msgid "React with {emoji}"
+msgstr "Beri reaksi {emoji}"
+
+msgid "Interactive message"
+msgstr "Pesan interaktif"
+
+msgid "Unsupported: {what}"
+msgstr "Tidak didukung: {what}"
+
+msgid "Previous card"
+msgstr "Kartu sebelumnya"
+
+msgid "Next card"
+msgstr "Kartu berikutnya"
+
+msgid "Download all"
+msgstr "Unduh semua"
+
+msgid "Downloading"
+msgstr "Mengunduh"
+
+msgid "Failed: {error}"
+msgstr "Gagal: {error}"
+
+msgid "{error} · Click to retry."
+msgstr "{error} · Klik untuk coba lagi."
+
+msgid "Open card image"
+msgstr "Buka gambar kartu"
+
+msgid "Retry card image download"
+msgstr "Coba lagi unduh gambar kartu"
+
+msgid "Downloading card image"
+msgstr "Mengunduh gambar kartu"
+
+msgid "Download card image"
+msgstr "Unduh gambar kartu"
+
+msgid "Could not display this picture. Click to open it."
+msgstr "Gambar ini tidak bisa ditampilkan. Klik untuk membukanya."
+
+msgid "More content in WhatsApp Web or on your phone"
+msgstr "Konten lain ada di WhatsApp Web atau HP kamu"
+
+msgid "Stop the sticker's sound"
+msgstr "Matikan suara stiker"
+
+msgid "Play the sticker's sound"
+msgstr "Putar suara stiker"
+
+msgid "{error}. Click to retry."
+msgstr "{error}. Klik untuk coba lagi."
+
+msgid "Preparing playback speed"
+msgstr "Menyiapkan kecepatan putar"
+
+msgid "Playback speed. Right-click for every speed."
+msgstr "Kecepatan putar. Klik kanan untuk semua kecepatan."
+
+msgid "Discard"
+msgstr "Buang"
+
+msgid "Search chats"
+msgstr "Cari chat"
+
+msgid "No writable chats found"
+msgstr "Tidak ada chat yang bisa ditulis"
+
+msgid "A native WhatsApp client built with Rust, egui, fastframe and whatsapp-rust. Messages are end-to-end encrypted on this device."
+msgstr "Klien WhatsApp native yang dibuat dengan Rust, egui, fastframe, dan whatsapp-rust. Pesan terenkripsi end-to-end di perangkat ini."
+
+msgid "Join the call?"
+msgstr "Gabung panggilan?"
+
+msgid "This link joins a video call. Your microphone and camera turn on as you join."
+msgstr "Tautan ini bergabung ke panggilan video. Mikrofon dan kameramu menyala saat bergabung."
+
+msgid "This link joins a voice call. Your microphone turns on as you join."
+msgstr "Tautan ini bergabung ke panggilan suara. Mikrofonmu menyala saat bergabung."
+
+msgid "Join"
+msgstr "Gabung"
+
+msgid "Back (Esc)"
+msgstr "Kembali (Esc)"
+
+msgid "Back to settings"
+msgstr "Kembali ke pengaturan"
+
+msgid "Set chat wallpaper"
+msgstr "Atur wallpaper chat"
+
+msgid "Wallpaper preview"
+msgstr "Pratinjau wallpaper"
+
+msgid "not connected"
+msgstr "tidak terhubung"
+
+msgid "Loading local themes…"
+msgstr "Memuat tema lokal…"
+
+msgid "Green"
+msgstr "Hijau"
+
+msgid "Blue"
+msgstr "Biru"
+
+msgid "Purple"
+msgstr "Ungu"
+
+msgid "Red"
+msgstr "Merah"
+
+msgid "Olive"
+msgstr "Zaitun"
+
+msgid "Gray"
+msgstr "Abu-abu"
+
+msgid "Color"
+msgstr "Warna"
+
+msgid "My status"
+msgstr "Status saya"
+
+msgid "No updates"
+msgstr "Tidak ada pembaruan"
+
+msgid "Status updates from your contacts, and the ones you post, appear here for 24 hours."
+msgstr "Pembaruan status dari kontakmu, dan yang kamu posting, muncul di sini selama 24 jam."
+
+msgid "Reading this account's status updates."
+msgstr "Membaca pembaruan status akun ini."
+
+msgid "1 update"
+msgstr "1 pembaruan"
+
+msgid "{count} updates"
+msgstr "{count} pembaruan"
+
+msgid "{count} new"
+msgstr "{count} baru"
+
+msgid "Click a person to see their status. Updates disappear after 24 hours."
+msgstr "Klik seseorang untuk melihat statusnya. Pembaruan hilang setelah 24 jam."
+
+msgid "Previous"
+msgstr "Sebelumnya"
+
+msgid "Downloading the picture…"
+msgstr "Mengunduh gambar…"
+
+msgid "Could not download the picture"
+msgstr "Tidak bisa mengunduh gambar"
+
+msgid "Downloading the video…"
+msgstr "Mengunduh video…"
+
+msgid "Could not download the video"
+msgstr "Tidak bisa mengunduh video"
+
+msgid "Remove the picture"
+msgstr "Hapus gambar"
+
+msgid "Post"
+msgstr "Posting"
+
+msgid "Caption"
+msgstr "Keterangan"
+
+msgid "Type a status"
+msgstr "Ketik status"
+
+msgid "Add a picture"
+msgstr "Tambah gambar"
+
+msgid "Turn the speaker on"
+msgstr "Nyalakan speaker"
+
+msgid "Turn the speaker off"
+msgstr "Matikan speaker"
+
+msgid "Choose a microphone"
+msgstr "Pilih mikrofon"
+
+msgid "Choose a speaker"
+msgstr "Pilih speaker"
+
+msgid "Choose a camera"
+msgstr "Pilih kamera"
+
+msgid "{} unread chat"
+msgid_plural "{} unread chats"
+msgstr[0] "{} chat belum dibaca"
+msgstr[1] "{} chat belum dibaca"
+
+msgid "No longer available on WhatsApp's servers"
+msgstr "Tidak lagi tersedia di server WhatsApp"
+
+msgid "Show or hide We-App"
+msgstr "Tampilkan atau sembunyikan We-App"
+
+msgid "Lock We-App"
+msgstr "Kunci We-App"
+
+msgid "Quit"
+msgstr "Keluar"
+
+msgid "Could not add an account: {error}"
+msgstr "Tidak bisa menambah akun: {error}"
+
+msgid "AI assistant"
+msgstr "Asisten AI"
+
+msgid "Unknown"
+msgstr "Tidak diketahui"
+
+msgid "Could not refresh communities: {error}"
+msgstr "Tidak bisa memuat ulang komunitas: {error}"
+
+msgid "Joined community group."
+msgstr "Bergabung ke grup komunitas."
+
+msgid "History loaded"
+msgstr "Riwayat dimuat"
+
+msgid "Request sent. An admin must approve it before you join."
+msgstr "Permintaan terkirim. Admin harus menyetujuinya sebelum kamu bergabung."
+
+msgid "We-App {} is available"
+msgstr "We-App {} tersedia"
+
+msgid "Back online"
+msgstr "Kembali online"
+
+msgid "This device was unlinked from your phone"
+msgstr "Perangkat ini dilepas dari HP kamu"
+
+msgid "Open a chat first"
+msgstr "Buka chat dulu"
+
+msgid "Sending {} file…"
+msgid_plural "Sending {} files…"
+msgstr[0] "Mengirim {} berkas…"
+msgstr[1] "Mengirim {} berkas…"
+
+msgid "History is already being requested for this chat"
+msgstr "Riwayat sudah diminta untuk chat ini"
+
+msgid "Requesting earlier messages from your phone"
+msgstr "Meminta pesan lama dari HP kamu"
+
+msgid "This attachment is larger than the 64 MiB automatic download limit"
+msgstr "Lampiran ini lebih besar dari batas unduh otomatis 64 MiB"
+
+msgid "We-App could not display this file"
+msgstr "We-App tidak bisa menampilkan berkas ini"
+
+msgid "The folder is unavailable"
+msgstr "Folder tidak tersedia"
+
+msgid "This link type cannot be opened from We-App"
+msgstr "Jenis tautan ini tidak bisa dibuka dari We-App"
+
+msgid "Copied"
+msgstr "Disalin"
+
+msgid "Sending GIF…"
+msgstr "Mengirim GIF…"
+
+msgid "Enter the phone number with its country code, using digits only"
+msgstr "Masukkan nomor telepon dengan kode negara, hanya angka"
+
+msgid "For safety, open this file yourself from its folder"
+msgstr "Demi keamanan, buka berkas ini sendiri dari foldernya"
+
+msgid "Allow We-App in System Settings, under Login Items."
+msgstr "Izinkan We-App di Pengaturan Sistem, di Item Login."
+
+msgid "Could not change the login item: {error}"
+msgstr "Tidak bisa mengubah item login: {error}"
+
+msgid "Frequently Used"
+msgstr "Sering dipakai"
+
+msgid "Nothing matches"
+msgstr "Tidak ada yang cocok"
+
+msgid "Smileys & Emotion"
+msgstr "Senyum & Emosi"
+
+msgid "People & Body"
+msgstr "Orang & Tubuh"
+
+msgid "Animals & Nature"
+msgstr "Hewan & Alam"
+
+msgid "Food & Drink"
+msgstr "Makanan & Minuman"
+
+msgid "Travel & Places"
+msgstr "Perjalanan & Tempat"
+
+msgid "Activities"
+msgstr "Aktivitas"
+
+msgid "Objects"
+msgstr "Benda"
+
+msgid "Symbols"
+msgstr "Simbol"
+
+msgid "Flags"
+msgstr "Bendera"
+
+msgid "Search the open chat or the settings"
+msgstr "Cari chat yang terbuka atau pengaturan"
+
+msgid "Walk the open chat's search results and jump to one"
+msgstr "Telusuri hasil pencarian chat yang terbuka dan lompat ke salah satunya"
+
+msgid "Focus the message input"
+msgstr "Fokus ke kolom pesan"
+
+msgid "Previous / next chat"
+msgstr "Chat sebelumnya / berikutnya"
+
+msgid "Previous / next chat, as in WhatsApp"
+msgstr "Chat sebelumnya / berikutnya, seperti di WhatsApp"
+
+msgid "Open a chat by its position in the chat list"
+msgstr "Buka chat menurut posisinya di daftar chat"
+
+msgid "Edit the previous message (when the input is empty)"
+msgstr "Edit pesan sebelumnya (saat kolom kosong)"
+
+msgid "Send (Shift+Enter for a new line)"
+msgstr "Kirim (Shift+Enter untuk baris baru)"
+
+msgid "Dismiss the current action, close the chat, or return from search, Calls, Starred or Archived"
+msgstr "Batalkan aksi saat ini, tutup chat, atau kembali dari pencarian, Panggilan, Berbintang, atau Arsip"
+
+msgid "New chat or message yourself"
+msgstr "Chat baru atau kirim pesan ke diri sendiri"
+
+msgid "Archive or unarchive the open chat"
+msgstr "Arsipkan atau batal arsip chat yang terbuka"
+
+msgid "Switch to the next linked number"
+msgstr "Pindah ke nomor tertaut berikutnya"
+
+msgid "Paste text, or stage a picture from the clipboard"
+msgstr "Tempel teks, atau siapkan gambar dari clipboard"
+
+msgid "Copy the selected messages"
+msgstr "Salin pesan yang dipilih"
+
+msgid "Collapse or expand the chat list"
+msgstr "Ciutkan atau lebarkan daftar chat"
+
+msgid "Jump to the newest message (when the input is empty)"
+msgstr "Lompat ke pesan terbaru (saat kolom kosong)"
+
+msgid "Go to the message list"
+msgstr "Ke daftar pesan"
+
+msgid "Move through messages (in the message list)"
+msgstr "Bergerak antar pesan (di daftar pesan)"
+
+msgid "Message menu (in the message list)"
+msgstr "Menu pesan (di daftar pesan)"
+
+msgid "Reply to the message (in the message list)"
+msgstr "Balas pesan (di daftar pesan)"
+
+msgid "React to the message (in the message list)"
+msgstr "Beri reaksi pesan (di daftar pesan)"
+
+msgid "Copy the message (in the message list)"
+msgstr "Salin pesan (di daftar pesan)"
+
+msgid "Forward the message (in the message list)"
+msgstr "Teruskan pesan (di daftar pesan)"
+
+msgid "Delete the message for me (in the message list)"
+msgstr "Hapus pesan untuk saya (di daftar pesan)"
+
+msgid "Delete the message for everyone (in the message list)"
+msgstr "Hapus pesan untuk semua orang (di daftar pesan)"
+
+msgid "Go to the replied message (in the message list)"
+msgstr "Ke pesan yang dibalas (di daftar pesan)"
+
+msgid "Scroll the open chat by a page"
+msgstr "Gulir chat yang terbuka satu halaman"
+
+msgid "Top / bottom of the open chat (when the input is empty)"
+msgstr "Atas / bawah chat yang terbuka (saat kolom kosong)"
+
+msgid "Zoom in / out"
+msgstr "Perbesar / perkecil"
+
+msgid "Reset zoom"
+msgstr "Atur ulang zoom"
+
+msgid "Previous / next item in the media viewer"
+msgstr "Item sebelumnya / berikutnya di penampil media"
+
+msgid "Keyboard shortcuts (? when not typing)"
+msgstr "Pintasan keyboard (? saat tidak mengetik)"
+
+msgid "Lock We-App (with an app lock password)"
+msgstr "Kunci We-App (dengan kata sandi kunci aplikasi)"
+
+msgid "Close the window (We-App remains in the tray)"
+msgstr "Tutup jendela (We-App tetap di tray)"
+
+msgid "{sender}: {summary}"
+msgstr "{sender}: {summary}"
+
+msgid "{chat_name} · {account}"
+msgstr "{chat_name} · {account}"
+
+msgid "Follow system"
+msgstr "Ikuti sistem"
+
+msgid "We-App could not start because the graphics driver does not offer OpenGL 2.1 or newer, which We-App needs to draw its window.\n\nInstall the current driver from the maker of the graphics chip (Intel, AMD or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and some remote desktop sessions offer no usable OpenGL."
+msgstr "We-App tidak bisa mulai karena driver grafis tidak menyediakan OpenGL 2.1 atau lebih baru, yang dibutuhkan We-App untuk menggambar jendelanya.\n\nPasang driver terbaru dari pembuat chip grafis (Intel, AMD, atau NVIDIA). Microsoft Basic Display Adapter, beberapa mesin virtual, dan beberapa sesi desktop jarak jauh tidak menyediakan OpenGL yang bisa dipakai."
+
+msgid "We-App could not start."
+msgstr "We-App tidak bisa mulai."
+
+msgid "{summary}\n\nDetails: {details}\n\nThe log may say more: {log}"
+msgstr "{summary}\n\nDetail: {details}\n\nLog mungkin menjelaskan lebih banyak: {log}"
+
+msgid "Could not encode the sticker"
+msgstr "Tidak bisa mengenkode stiker"
+
+msgid "This picture could not be read"
+msgstr "Gambar ini tidak bisa dibaca"
+
+msgid "A pack needs a name"
+msgstr "Paket butuh nama"
+
+msgid "Missing pack_id. Copy the full signal.art link"
+msgstr "pack_id hilang. Salin tautan signal.art lengkapnya"
+
+msgid "Missing or invalid pack_key. Copy the full signal.art link"
+msgstr "pack_key hilang atau tidak valid. Salin tautan signal.art lengkapnya"
+
+msgid "The sticker data is incomplete"
+msgstr "Data stiker tidak lengkap"
+
+msgid "Could not derive the sticker key"
+msgstr "Tidak bisa menurunkan kunci stiker"
+
+msgid "The key does not match this pack"
+msgstr "Kunci tidak cocok dengan paket ini"
+
+msgid "Could not decrypt the sticker pack"
+msgstr "Tidak bisa mendekripsi paket stiker"
+
+msgid "The sticker manifest is incomplete"
+msgstr "Manifes stiker tidak lengkap"
+
+msgid "The sticker manifest contains an invalid number"
+msgstr "Manifes stiker berisi angka tidak valid"
+
+msgid "The sticker manifest contains an unknown field"
+msgstr "Manifes stiker berisi kolom tidak dikenal"
+
+msgid "This pack contains no stickers"
+msgstr "Paket ini tidak berisi stiker"
+
+msgid "No stickers could be read from this pack"
+msgstr "Tidak ada stiker yang bisa dibaca dari paket ini"
+
+msgid "Too many sticker packs have this name"
+msgstr "Terlalu banyak paket stiker bernama ini"
+
+msgid "This picture could not be read: {error}"
+msgstr "Gambar ini tidak bisa dibaca: {error}"
+
+msgid "Could not write the picture: {error}"
+msgstr "Tidak bisa menulis gambar: {error}"
+
+msgid "Could not open the file: {error}"
+msgstr "Tidak bisa membuka berkas: {error}"
+
+msgid "This file is not a sticker archive: {error}"
+msgstr "Berkas ini bukan arsip stiker: {error}"
+
+msgid "This is not a sticker pack: {error}"
+msgstr "Ini bukan paket stiker: {error}"
+
+msgid "Could not write the sticker pack: {error}"
+msgstr "Tidak bisa menulis paket stiker: {error}"
+
+msgid "Could not create the pack folder: {error}"
+msgstr "Tidak bisa membuat folder paket: {error}"
+
+msgid "Could not read the Signal certificate: {error}"
+msgstr "Tidak bisa membaca sertifikat Signal: {error}"
+
+msgid "signal.art request failed: {error}"
+msgstr "Permintaan signal.art gagal: {error}"
+
+msgid "Could not read the signal.art response: {error}"
+msgstr "Tidak bisa membaca respons signal.art: {error}"
+
+msgid "Archive has no parent directory"
+msgstr "Arsip tidak punya direktori induk"
+
+msgid "The OS keyring could not open We-App's archive key"
+msgstr "Keyring OS tidak bisa membuka kunci arsip We-App"
+
+msgid "Unlock your OS keyring and restart We-App"
+msgstr "Buka kunci keyring OS dan mulai ulang We-App"
+
+msgid "The archive key in the OS keyring is invalid"
+msgstr "Kunci arsip di keyring OS tidak valid"
+
+msgid "The archive is encrypted but its OS keyring key is missing. Restore the original keyring; the archive has not been changed"
+msgstr "Arsip terenkripsi tapi kunci keyring OS-nya hilang. Pulihkan keyring aslinya; arsip belum diubah"
+
+msgid "Windows Credential Manager is full. Remove entries you no longer need in Credential Manager and try again"
+msgstr "Windows Credential Manager penuh. Hapus entri yang tidak kamu butuhkan di Credential Manager lalu coba lagi"
+
+msgid "Could not generate an archive key"
+msgstr "Tidak bisa membuat kunci arsip"
+
+msgid "Could not save the archive key in the OS keyring"
+msgstr "Tidak bisa menyimpan kunci arsip di keyring OS"
+
+msgid "Could not verify the saved archive key"
+msgstr "Tidak bisa memverifikasi kunci arsip yang disimpan"
+
+msgid "The OS keyring did not retain the archive key"
+msgstr "Keyring OS tidak menyimpan kunci arsip"
+
+msgid "This build does not support encrypted archives"
+msgstr "Build ini tidak mendukung arsip terenkripsi"
+
+msgid "The archive could not be unlocked with its OS keyring key"
+msgstr "Arsip tidak bisa dibuka dengan kunci keyring OS-nya"
+
+msgid "Close other programs using the archive before migrating it"
+msgstr "Tutup program lain yang memakai arsip sebelum memigrasikannya"
+
+msgid "Archive path is not UTF-8"
+msgstr "Jalur arsip bukan UTF-8"
+
+msgid "The encrypted archive failed its integrity check"
+msgstr "Arsip terenkripsi gagal pemeriksaan integritasnya"
+
+msgid "Could not replace the archive with its encrypted copy"
+msgstr "Tidak bisa mengganti arsip dengan salinan terenkripsinya"
+
+msgid "Could not verify the copied archive key"
+msgstr "Tidak bisa memverifikasi kunci arsip yang disalin"
+
+msgid "The OS keyring did not retain the copied archive key"
+msgstr "Keyring OS tidak menyimpan kunci arsip yang disalin"
+
+msgid "Download timed out"
+msgstr "Unduhan habis waktu"
+
+msgid "This attachment is no longer in the archive"
+msgstr "Lampiran ini tidak lagi ada di arsip"
+
+msgid "Could not record the downloaded file in the archive. The file has been kept"
+msgstr "Tidak bisa mencatat berkas yang diunduh di arsip. Berkasnya tetap disimpan"
+
+msgid "Could not create a unique attachment staging file"
+msgstr "Tidak bisa membuat berkas penampung lampiran yang unik"
+
+msgid "Still fetching from your phone. Try again in a moment"
+msgstr "Masih mengambil dari HP kamu. Coba lagi sebentar lagi"
+
+msgid "Upload cancelled"
+msgstr "Unggahan dibatalkan"
+
+msgid "The application is shutting down"
+msgstr "Aplikasi sedang ditutup"
+
+msgid "Could not save the group message recipients"
+msgstr "Tidak bisa menyimpan penerima pesan grup"
+
+msgid "Clipboard image data is invalid"
+msgstr "Data gambar clipboard tidak valid"
+
+msgid "View once is only available for photos"
+msgstr "Sekali lihat hanya tersedia untuk foto"
+
+msgid "Could not attach the reply context"
+msgstr "Tidak bisa melampirkan konteks balasan"
+
+msgid "Archive unlock worker failed"
+msgstr "Pekerja pembuka arsip gagal"
+
+msgid "Could not set the old archive aside: {error}"
+msgstr "Tidak bisa menyisihkan arsip lama: {error}"
+
+msgid "This link was reset or you are not allowed to join."
+msgstr "Tautan ini sudah direset atau kamu tidak diizinkan bergabung."
+
+msgid "This invite link is invalid or has been reset."
+msgstr "Tautan undangan ini tidak valid atau sudah direset."
+
+msgid "This invite link has expired."
+msgstr "Tautan undangan ini sudah kedaluwarsa."
+
+msgid "You are already in this group."
+msgstr "Kamu sudah ada di grup ini."
+
+msgid "This group is full."
+msgstr "Grup ini penuh."
+
+msgid "WhatsApp could not open this invite link. Try again later."
+msgstr "WhatsApp tidak bisa membuka tautan undangan ini. Coba lagi nanti."
+
+msgid "This message is not on this computer"
+msgstr "Pesan ini tidak ada di komputer ini"
+
+msgid "Could not open the device store: {error}"
+msgstr "Tidak bisa membuka penyimpanan perangkat: {error}"
+
+msgid "Could not start WhatsApp: {error}"
+msgstr "Tidak bisa memulai WhatsApp: {error}"
+
+msgid "Couldn't confirm which chats are locked on your phone yet. Chats locked there may appear until they sync."
+msgstr "Belum bisa memastikan chat mana yang terkunci di HP kamu. Chat yang terkunci di sana mungkin muncul sampai tersinkron."
+
+msgid "Could not refresh deleted messages"
+msgstr "Tidak bisa memuat ulang pesan yang dihapus"
+
+msgid "Could not link by phone number: {}"
+msgstr "Tidak bisa menautkan lewat nomor telepon: {}"
+
+msgid "WhatsApp connection failed ({:?}){detail}"
+msgstr "Koneksi WhatsApp gagal ({:?}){detail}"
+
+msgid "Another WhatsApp Web session replaced this one"
+msgstr "Sesi WhatsApp Web lain menggantikan sesi ini"
+
+msgid "WhatsApp has temporarily blocked this account ({:?})"
+msgstr "WhatsApp sementara memblokir akun ini ({:?})"
+
+msgid "WhatsApp rejected this version of We-App. Update the app"
+msgstr "WhatsApp menolak versi We-App ini. Perbarui aplikasinya"
+
+msgid "Connect to WhatsApp to change your profile."
+msgstr "Hubungkan ke WhatsApp untuk mengubah profilmu."
+
+msgid "Could not change your name: {error}"
+msgstr "Tidak bisa mengubah namamu: {error}"
+
+msgid "Could not change your About: {error}"
+msgstr "Tidak bisa mengubah Info kamu: {error}"
+
+msgid "Could not read part of the chat history: {error}"
+msgstr "Tidak bisa membaca sebagian riwayat chat: {error}"
+
+msgid "Your phone did not send older messages. Check that it is online"
+msgstr "HP kamu tidak mengirim pesan lama. Pastikan HP online"
+
+msgid "This message is no longer in the archive"
+msgstr "Pesan ini tidak lagi ada di arsip"
+
+msgid "Could not request older messages from your phone: {error}"
+msgstr "Tidak bisa meminta pesan lama dari HP kamu: {error}"
+
+msgid "This conversation is read-only in We-App"
+msgstr "Percakapan ini hanya bisa dibaca di We-App"
+
+msgid "Could not confirm the deletion. It will be retried after reconnecting"
+msgstr "Tidak bisa memastikan penghapusan. Akan dicoba lagi setelah tersambung kembali"
+
+msgid "Send to WhatsApp"
+msgstr "Kirim ke WhatsApp"
+
+msgid "Choose a notification sound"
+msgstr "Pilih suara notifikasi"
+
+msgid "Choose a folder for downloads"
+msgstr "Pilih folder untuk unduhan"
+
+msgid "Choose a wallpaper image"
+msgstr "Pilih gambar wallpaper"
+
+msgid "Choose a profile picture"
+msgstr "Pilih foto profil"
+
+msgid "Could not use this picture: {error}"
+msgstr "Tidak bisa memakai gambar ini: {error}"
+
+msgid "Connect to WhatsApp to change your profile picture."
+msgstr "Hubungkan ke WhatsApp untuk mengubah foto profilmu."
+
+msgid "Could not change your profile picture: {error}"
+msgstr "Tidak bisa mengubah foto profilmu: {error}"
+
+msgid "Choose a group photo"
+msgstr "Pilih foto grup"
+
+msgid "Save attachment"
+msgstr "Simpan lampiran"
+
+msgid "Saved {}"
+msgstr "Tersimpan {}"
+
+msgid "Could not save the attachment: {error}"
+msgstr "Tidak bisa menyimpan lampiran: {error}"
+
+msgid "Save album"
+msgstr "Simpan album"
+
+msgid "Saved {saved} album attachments"
+msgstr "Tersimpan {saved} lampiran album"
+
+msgid "{saved} saved; {failed} could not be saved: {names}"
+msgstr "{saved} tersimpan; {failed} tidak bisa disimpan: {names}"
+
+msgid "Pictures"
+msgstr "Gambar"
+
+msgid "Could not make the sticker: {error}"
+msgstr "Tidak bisa membuat stiker: {error}"
+
+msgid "Add a sticker pack"
+msgstr "Tambah paket stiker"
+
+msgid "Sticker packs"
+msgstr "Paket stiker"
+
+msgid "Could not save contact: {error}"
+msgstr "Tidak bisa menyimpan kontak: {error}"
+
+msgid "Added {name} to contacts"
+msgstr "Menambahkan {name} ke kontak"
+
+msgid "Added sticker pack \"{name}\""
+msgstr "Menambahkan paket stiker \"{name}\""
+
+msgid "Could not add sticker pack: {error}"
+msgstr "Tidak bisa menambah paket stiker: {error}"
+
+msgid "Could not update privacy settings."
+msgstr "Tidak bisa memperbarui pengaturan privasi."
+
+msgid "We-App is not connected to WhatsApp"
+msgstr "We-App tidak terhubung ke WhatsApp"
+
+msgid "Could not create the pack: {error}"
+msgstr "Tidak bisa membuat paket: {error}"
+
+msgid "Connect to WhatsApp to delete this chat"
+msgstr "Hubungkan ke WhatsApp untuk menghapus chat ini"
+
+msgid "The phone did not delete this chat. Try again when connected"
+msgstr "HP tidak menghapus chat ini. Coba lagi saat terhubung"
+
+msgid "Connect to WhatsApp to clear this chat"
+msgstr "Hubungkan ke WhatsApp untuk membersihkan chat ini"
+
+msgid "Could not read this chat's messages. Try again"
+msgstr "Tidak bisa membaca pesan chat ini. Coba lagi"
+
+msgid "The phone cleared this chat, but We-App could not clear it here"
+msgstr "HP membersihkan chat ini, tapi We-App tidak bisa membersihkannya di sini"
+
+msgid "The phone did not clear this chat. Try again when connected"
+msgstr "HP tidak membersihkan chat ini. Coba lagi saat terhubung"
+
+msgid "Not connected to WhatsApp yet"
+msgstr "Belum terhubung ke WhatsApp"
+
+msgid "Could not link by phone number: {error}"
+msgstr "Tidak bisa menautkan lewat nomor telepon: {error}"
+
+msgid "Message not sent: {error}"
+msgstr "Pesan tidak terkirim: {error}"
+
+msgid "A group name can have at most {} characters."
+msgstr "Nama grup maksimal {} karakter."
+
+msgid "Connect to WhatsApp to change the group's name."
+msgstr "Hubungkan ke WhatsApp untuk mengubah nama grup."
+
+msgid "A group description can have at most {} characters."
+msgstr "Deskripsi grup maksimal {} karakter."
+
+msgid "Connect to WhatsApp to change the group's description."
+msgstr "Hubungkan ke WhatsApp untuk mengubah deskripsi grup."
+
+msgid "Connect to WhatsApp to change the group's photo."
+msgstr "Hubungkan ke WhatsApp untuk mengubah foto grup."
+
+msgid "Could not rename the group."
+msgstr "Tidak bisa mengganti nama grup."
+
+msgid "Could not change the group's description."
+msgstr "Tidak bisa mengubah deskripsi grup."
+
+msgid "Could not change the group's photo."
+msgstr "Tidak bisa mengubah foto grup."
+
+msgid "Could not remove the group's photo."
+msgstr "Tidak bisa menghapus foto grup."
+
+msgid "Could not leave the channel."
+msgstr "Tidak bisa keluar dari saluran."
+
+msgid "Could not leave the group."
+msgstr "Tidak bisa keluar dari grup."
+
+msgid "Messages forwarded many times can be forwarded to only one chat"
+msgstr "Pesan yang diteruskan berkali-kali hanya bisa diteruskan ke satu chat"
+
+msgid "Messages can be forwarded to up to {limit} chats at once"
+msgstr "Pesan bisa diteruskan ke maksimal {limit} chat sekaligus"
+
+msgid "Not connected to WhatsApp: the rest of the forwarded messages were not sent"
+msgstr "Tidak terhubung ke WhatsApp: sisa pesan yang diteruskan tidak terkirim"
+
+msgid "This message is not stored on this computer"
+msgstr "Pesan ini tidak tersimpan di komputer ini"
+
+msgid "This message cannot be forwarded"
+msgstr "Pesan ini tidak bisa diteruskan"
+
+msgid "The original message data is not available to forward"
+msgstr "Data pesan asli tidak tersedia untuk diteruskan"
+
+msgid "The original message data could not be read"
+msgstr "Data pesan asli tidak bisa dibaca"
+
+msgid "Attachment download keys are missing"
+msgstr "Kunci unduh lampiran hilang"
+
+msgid "This card has no downloadable image"
+msgstr "Kartu ini tidak punya gambar yang bisa diunduh"
+
+msgid "This message has no downloadable file"
+msgstr "Pesan ini tidak punya berkas yang bisa diunduh"
+
+msgid "The clip has not arrived"
+msgstr "Klipnya belum tiba"
+
+msgid "Could not search: {error}"
+msgstr "Tidak bisa mencari: {error}"
+
+msgid "Could not read the chat: {error}"
+msgstr "Tidak bisa membaca chat: {error}"
+
+msgid "Could not prepare the message edit"
+msgstr "Tidak bisa menyiapkan edit pesan"
+
+msgid "Could not send the edit: {error}"
+msgstr "Tidak bisa mengirim edit: {error}"
+
+msgid "Could not read the message's deletion state"
+msgstr "Tidak bisa membaca status penghapusan pesan"
+
+msgid "Connect to WhatsApp to delete this message"
+msgstr "Hubungkan ke WhatsApp untuk menghapus pesan ini"
+
+msgid "Could not clear the pending deletion"
+msgstr "Tidak bisa membersihkan penghapusan yang tertunda"
+
+msgid "Could not read the message to delete"
+msgstr "Tidak bisa membaca pesan yang akan dihapus"
+
+msgid "Could not identify the message to delete"
+msgstr "Tidak bisa mengidentifikasi pesan yang akan dihapus"
+
+msgid "Could not identify the account for this deletion"
+msgstr "Tidak bisa mengidentifikasi akun untuk penghapusan ini"
+
+msgid "Could not save the pending deletion"
+msgstr "Tidak bisa menyimpan penghapusan tertunda"
+
+msgid "Could not recover pending deletions"
+msgstr "Tidak bisa memulihkan penghapusan tertunda"
+
+msgid "Could not recover confirmed deletions"
+msgstr "Tidak bisa memulihkan penghapusan yang terkonfirmasi"
+
+msgid "Could not identify the account for the confirmed deletion"
+msgstr "Tidak bisa mengidentifikasi akun untuk penghapusan terkonfirmasi"
+
+msgid "Could not save the confirmed deletion for local recovery"
+msgstr "Tidak bisa menyimpan penghapusan terkonfirmasi untuk pemulihan lokal"
+
+msgid "WhatsApp accepted the deletion, but We-App could not remove its copy. Local cleanup is saved for restart or reconnect"
+msgstr "WhatsApp menerima penghapusan, tapi We-App tidak bisa menghapus salinannya. Pembersihan lokal disimpan untuk mulai ulang atau sambung kembali"
+
+msgid "Could not delete the message for everyone: {error}"
+msgstr "Tidak bisa menghapus pesan untuk semua orang: {error}"
+
+msgid "Could not send the file: {error}"
+msgstr "Tidak bisa mengirim berkas: {error}"
+
+msgid "Could not send the picture: {error}"
+msgstr "Tidak bisa mengirim gambar: {error}"
+
+msgid "Could not send the voice message: {error}"
+msgstr "Tidak bisa mengirim pesan suara: {error}"
+
+msgid "Could not send the sticker: {error}"
+msgstr "Tidak bisa mengirim stiker: {error}"
+
+msgid "Could not send the GIF: {error}"
+msgstr "Tidak bisa mengirim GIF: {error}"
+
+msgid "Could not encode the attachment"
+msgstr "Tidak bisa mengenkode lampiran"
+
+msgid "Only admins can change this group's name and photo."
+msgstr "Hanya admin yang bisa mengubah nama dan foto grup ini."
+
+msgid "GIF search needs a GIPHY API key."
+msgstr "Pencarian GIF butuh kunci API GIPHY."
+
+msgid "GIPHY request failed: {error}"
+msgstr "Permintaan GIPHY gagal: {error}"
+
+msgid "GIPHY rejected the API key (error {code})."
+msgstr "GIPHY menolak kunci API (error {code})."
+
+msgid "Invalid GIPHY response: {error}"
+msgstr "Respons GIPHY tidak valid: {error}"
+
+msgid "GIPHY: {message}"
+msgstr "GIPHY: {message}"
+
+msgid "Calls are one to one only"
+msgstr "Panggilan hanya satu lawan satu"
+
+msgid "The call could not be started: {error}"
+msgstr "Panggilan tidak bisa dimulai: {error}"
+
+msgid "The call link could not be joined: {error}"
+msgstr "Tautan panggilan tidak bisa digabungi: {error}"
+
+msgid "The call could not be answered: {error}"
+msgstr "Panggilan tidak bisa dijawab: {error}"
+
+msgid "The call could not be started: {detail}"
+msgstr "Panggilan tidak bisa dimulai: {detail}"
+
+msgid "The archive is unavailable"
+msgstr "Arsip tidak tersedia"
+
+msgid "This chat is no longer available"
+msgstr "Chat ini tidak lagi tersedia"
+
+msgid "Locked chats cannot be exported"
+msgstr "Chat terkunci tidak bisa diekspor"
+
+msgid "Choose an export folder"
+msgstr "Pilih folder ekspor"
+
+msgid "This chat is no longer available for export"
+msgstr "Chat ini tidak lagi tersedia untuk ekspor"
+
+msgid "An archived message could not be read"
+msgstr "Pesan arsip tidak bisa dibaca"
+
+msgid "An attachment could not be read; try exporting without attachments"
+msgstr "Lampiran tidak bisa dibaca; coba ekspor tanpa lampiran"
+
+msgid "An attachment is not a regular file"
+msgstr "Lampiran bukan berkas biasa"
+
+msgid "Export cancelled"
+msgstr "Ekspor dibatalkan"
+
+msgid "The export stopped unexpectedly"
+msgstr "Ekspor berhenti tiba-tiba"
+
+msgid "Export cancellation is pending while storage finishes responding"
+msgstr "Pembatalan ekspor tertunda selagi penyimpanan selesai merespons"
+
+msgid "This chat is not available for export"
+msgstr "Chat ini tidak tersedia untuk ekspor"
+
+msgid "Export chat"
+msgstr "Ekspor chat"
+
+msgid "Chat with attachments"
+msgstr "Chat dengan lampiran"
+
+msgid "Text file"
+msgstr "Berkas teks"
+
+msgid "Choose a folder outside We-App's application data"
+msgstr "Pilih folder di luar data aplikasi We-App"
+
+msgid "Device store compatibility task failed"
+msgstr "Tugas kompatibilitas penyimpanan perangkat gagal"
+
+msgid "Could not open the device store"
+msgstr "Tidak bisa membuka penyimpanan perangkat"
+
+msgid "This option is unavailable in We-App. Open the message in WhatsApp Web or on your phone."
+msgstr "Opsi ini tidak tersedia di We-App. Buka pesan di WhatsApp Web atau HP kamu."
+
+msgid "Polls cannot be sent to this chat."
+msgstr "Jajak pendapat tidak bisa dikirim ke chat ini."
+
+msgid "Poll creation in disappearing-message chats is not supported yet."
+msgstr "Membuat jajak pendapat di chat pesan sementara belum didukung."
+
+msgid "Could not load the group recipients"
+msgstr "Tidak bisa memuat penerima grup"
+
+msgid "Could not send the poll. Please try again."
+msgstr "Tidak bisa mengirim jajak pendapat. Coba lagi ya."
+
+msgid "The account changed while the poll was being sent."
+msgstr "Akun berubah selagi jajak pendapat dikirim."
+
+msgid "The poll was sent, but its voting key could not be saved."
+msgstr "Jajak pendapat terkirim, tapi kunci pemilihannya tidak bisa disimpan."
+
+msgid "This poll is not ready for voting. Reconnect and try again."
+msgstr "Jajak pendapat ini belum siap dipilih. Sambungkan kembali lalu coba lagi."
+
+msgid "Could not send your vote. Please try again."
+msgstr "Tidak bisa mengirim pilihanmu. Coba lagi ya."
+
+msgid "Your vote was sent, but could not be saved locally."
+msgstr "Pilihanmu terkirim, tapi tidak bisa disimpan secara lokal."
+
+msgid "Your status audience has not reached this device yet"
+msgstr "Audiens statusmu belum sampai ke perangkat ini"
+
+msgid "No contacts to share the status with"
+msgstr "Tidak ada kontak untuk berbagi status"
+
+msgid "Your status audience names someone this device does not know yet"
+msgstr "Audiens statusmu menyebut seseorang yang belum dikenal perangkat ini"
+
+msgid "Choose a picture for your status"
+msgstr "Pilih gambar untuk statusmu"
+
+msgid "This pack has no stickers"
+msgstr "Paket ini tidak punya stiker"
+
+msgid "Could not draw the pack's cover"
+msgstr "Tidak bisa menggambar sampul paket"
+
+msgid "Could not build the pack message"
+msgstr "Tidak bisa membuat pesan paket"
+
+msgid "Could not add to favorites: {error}"
+msgstr "Tidak bisa menambah ke favorit: {error}"
+
+msgid "This sticker pack is no longer available"
+msgstr "Paket stiker ini tidak lagi tersedia"
+
+msgid "Connect to WhatsApp to open this sticker pack"
+msgstr "Hubungkan ke WhatsApp untuk membuka paket stiker ini"
+
+msgid "Could not download the sticker pack: {error}"
+msgstr "Tidak bisa mengunduh paket stiker: {error}"
+
+msgid "Could not send the sticker pack: {error}"
+msgstr "Tidak bisa mengirim paket stiker: {error}"
+
+msgid "Could not open {path}: {error}. Open it from its folder instead."
+msgstr "Tidak bisa membuka {path}: {error}. Buka dari foldernya saja."
+
+msgid "Community info"
+msgstr "Info komunitas"
+
+msgid "Muted"
+msgstr "Dibisukan"
+
+msgid "Muted until {}"
+msgstr "Dibisukan sampai {}"
+
+msgid "Read more"
+msgstr "Baca selengkapnya"
+
+msgid "Rename"
+msgstr "Ganti nama"
+
+msgid "Add to contacts"
+msgstr "Tambah ke kontak"
+
+msgid "Pin"
+msgstr "Sematkan"
+
+msgid "Members ({})"
+msgstr "Anggota ({})"
+
+msgid "View all ({} more)"
+msgid_plural "View all ({} more)"
+msgstr[0] "Lihat semua ({} lagi)"
+msgstr[1] "Lihat semua ({} lagi)"
+
+msgid "Members"
+msgstr "Anggota"
+
+msgid "{} group in common"
+msgid_plural "{} groups in common"
+msgstr[0] "{} grup yang sama"
+msgstr[1] "{} grup yang sama"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Show the chat list (Ctrl+B)"
+msgstr "Tampilkan daftar chat (Ctrl+B)"
+
+msgid "Unread in every account"
+msgstr "Belum dibaca di semua akun"
+
+msgid "Close settings (Ctrl+,)"
+msgstr "Tutup pengaturan (Ctrl+,)"
+
+msgid "Settings (Ctrl+,)"
+msgstr "Pengaturan (Ctrl+,)"
+
+msgid "Connect to WhatsApp to block or unblock contacts."
+msgstr "Hubungkan ke WhatsApp untuk memblokir atau membuka blokir kontak."
+
+msgid "Could not change this contact's block. Try again, or use WhatsApp on your phone."
+msgstr "Tidak bisa mengubah blokir kontak ini. Coba lagi, atau pakai WhatsApp di HP kamu."
+
+msgid "Add attachments"
+msgstr "Tambah lampiran"
+
+msgid "Photo {}"
+msgstr "Foto {}"
+
+msgid "Attachment {}"
+msgstr "Lampiran {}"
+
+msgid "Remove attachment"
+msgstr "Hapus lampiran"
+
+msgid "Discard attachments"
+msgstr "Buang lampiran"
+
+msgid "Edit picture"
+msgstr "Edit gambar"
+
+msgid "Unblock contact"
+msgstr "Buka blokir kontak"
+
+msgid "Block contact"
+msgstr "Blokir kontak"
+
+msgid "Block contact?"
+msgstr "Blokir kontak?"
+
+msgid "Unblock contact?"
+msgstr "Buka blokir kontak?"
+
+msgid "Block {name}? You will no longer receive their direct messages or calls. This keeps your chat history."
+msgstr "Blokir {name}? Kamu tidak akan lagi menerima pesan langsung atau panggilan darinya. Riwayat chatmu tetap ada."
+
+msgid "Unblock {name}? You will be able to exchange messages and calls again."
+msgstr "Buka blokir {name}? Kamu bisa bertukar pesan dan panggilan lagi."
+
+msgid "Block"
+msgstr "Blokir"
+
+msgid "Unblock"
+msgstr "Buka blokir"
+
+msgid "Could not load blocked contacts."
+msgstr "Tidak bisa memuat kontak yang diblokir."
+
+msgid "No blocked contacts"
+msgstr "Tidak ada kontak yang diblokir"
+
+msgid "Save all messages stored on this computer. Missing history and attachments will not be downloaded."
+msgstr "Simpan semua pesan yang tersimpan di komputer ini. Riwayat dan lampiran yang hilang tidak akan diunduh."
+
+msgid "Exported files are not encrypted. Locked chats cannot be exported."
+msgstr "Berkas hasil ekspor tidak terenkripsi. Chat terkunci tidak bisa diekspor."
+
+msgid "Include downloaded attachments (ZIP)"
+msgstr "Sertakan lampiran yang sudah diunduh (ZIP)"
+
+msgid "Exporting…"
+msgstr "Mengekspor…"
+
+msgid "{messages} messages, {files} attachments; {missing} unavailable"
+msgstr "{messages} pesan, {files} lampiran; {missing} tidak tersedia"
+
+msgid "Export…"
+msgstr "Ekspor…"
+
+msgid "{} group"
+msgid_plural "{} groups"
+msgstr[0] "{} grup"
+msgstr[1] "{} grup"
+
+msgid "Loading communities"
+msgstr "Memuat komunitas"
+
+msgid "Fetching your WhatsApp Communities and subgroups…"
+msgstr "Mengambil Komunitas WhatsApp dan subgrupmu…"
+
+msgid "No communities yet"
+msgstr "Belum ada komunitas"
+
+msgid "Communities you participate in on WhatsApp appear here."
+msgstr "Komunitas yang kamu ikuti di WhatsApp muncul di sini."
+
+msgid "No matching communities"
+msgstr "Tidak ada komunitas yang cocok"
+
+msgid "Try another community or group name."
+msgstr "Coba nama komunitas atau grup lain."
+
+msgid "Community"
+msgstr "Komunitas"
+
+msgid "View all"
+msgstr "Lihat semua"
+
+msgid "Not joined"
+msgstr "Belum bergabung"
+
+msgid "Back to communities"
+msgstr "Kembali ke komunitas"
+
+msgid "Choose a community on the left to inspect its announcements and groups."
+msgstr "Pilih komunitas di kiri untuk melihat pengumuman dan grupnya."
+
+msgid "Open Announcements"
+msgstr "Buka Pengumuman"
+
+msgid "Refreshing…"
+msgstr "Memuat ulang…"
+
+msgid "Refresh"
+msgstr "Muat ulang"
+
+msgid "Groups you're in"
+msgstr "Grup yang kamu ikuti"
+
+msgid "Groups you can join"
+msgstr "Grup yang bisa kamu gabungi"
+
+msgid "Other groups"
+msgstr "Grup lain"
+
+msgid "Stop"
+msgstr "Berhenti"
+
+msgid "Voice message playing in {chat}"
+msgstr "Pesan suara diputar di {chat}"
+
+msgid "The camera could not open"
+msgstr "Kamera tidak bisa dibuka"
+
+msgid "Opening the camera…"
+msgstr "Membuka kamera…"
+
+msgid "Close (Esc)"
+msgstr "Tutup (Esc)"
+
+msgid "Take photo (Enter)"
+msgstr "Ambil foto (Enter)"
+
+msgid "What's new"
+msgstr "Yang baru"
+
+msgid "Fixed"
+msgstr "Yang dibenerin"
+
+msgid "Anti-delete: messages the sender retracts stay readable, marked as retracted"
+msgstr "Anti-hapus: pesan yang ditarik pengirim tetap bisa dibaca, ada tandanya"
+
+msgid "View-once photos, videos and voice messages can be opened again"
+msgstr "Foto, video, dan voice note sekali-lihat bisa dibuka lagi"
+
+msgid "Bold, italic and strikethrough buttons in the composer"
+msgstr "Tombol bold, italic, dan coret di kolom ketik"
+
+msgid "Long-press a profile in the chat list to preview the chat"
+msgstr "Klik tahan profil di daftar chat buat preview chat"
+
+msgid "Choose the app logo in Settings, under Appearance"
+msgstr "Pilih logo aplikasi di Pengaturan, bagian Tampilan"
+
+msgid "The QR login screen and empty-chat screen now match We-App web"
+msgstr "Layar login QR dan layar kosong sekarang sama kayak We-App web"
+
+msgid "The taskbar and app icon are the green We-App logo, full-bleed"
+msgstr "Ikon taskbar dan aplikasi logo hijau We-App penuh"
+
+msgid "Remaining ZapFast names in the interface now say We-App"
+msgstr "Sisa nama ZapFast di tampilan sekarang jadi We-App"
+
+msgid "Retracted by sender"
+msgstr "Ditarik pengirim"
+
+msgid "WhatsApp Web with a new face — scan the QR, then chat from your computer in a different style."
+msgstr "WhatsApp Web dengan wajah baru — scan QR, lalu chat dari komputer dengan gaya yang beda."
+
+msgid "Chats & groups"
+msgstr "Chat & grup"
+
+msgid "Send text, photos, videos, voice notes"
+msgstr "Kirim teks, foto, video, voice note"
+
+msgid "View and create status updates"
+msgstr "Lihat dan buat SW"
+
+msgid "Session on your computer"
+msgstr "Sesi di komputermu"
+
+msgid "Log in once, stored safely"
+msgstr "Login sekali, tersimpan aman"
+
+msgid "Logo"
+msgstr "Logo"
+
+msgid "The logo shown in the interface. Your choice is saved."
+msgstr "Logo yang tampil di aplikasi. Pilihanmu tersimpan."
+
+msgid "We-App green"
+msgstr "Hijau We-App"
+
+msgid "Light"
+msgstr "Terang"
+
+msgid "Dark"
+msgstr "Gelap"
+
+msgid "{count} unread"
+msgstr "{count} belum dibaca"
+
+msgid "Inline code"
+msgstr "Kode sebaris"
+
+msgid "Quote"
+msgstr "Kutip"
+
+msgid "Bulleted list"
+msgstr "List titik"
+
+msgid "Numbered list"
+msgstr "List nomor"
+
+msgid "Preview — not marked as read"
+msgstr "Preview — tidak ditandai sudah dibaca"
+
+msgid "Loading messages…"
+msgstr "Memuat pesan…"
+
+msgid "Long-press a profile to preview the whole room without marking it read"
+msgstr "Klik tahan profil buat intip isi chat, tanpa ketahuan udah dibaca"
+
+msgid "All WhatsApp formats in the composer: bold, italic, strikethrough, monospace, inline code, quote and lists, shown while text is selected"
+msgstr "Format teks lengkap kayak WA: bold, italic, coret, monospace, kode, kutip, list — muncul pas teks dipilih"
+
+msgid "The empty-chat screen now matches We-App web with a dark green gradient"
+msgstr "Layar kosong sekarang kayak We-App web, gradasi hijau gelap"
+
+msgid "The taskbar icon is the green We-App logo for real"
+msgstr "Ikon taskbar sekarang logo We-App hijau beneran"
+
+msgid "The app is named We-App everywhere, including the executable"
+msgstr "Nama aplikasi sekarang We-App di semuanya, termasuk file exe-nya"
+
+msgid "The logo is the black ribbon W, zoomed, everywhere"
+msgstr "Logo W pita hitam, dizoom, di semua tempat"
+
+msgid "The QR box corners are rounded"
+msgstr "Sudut kotak QR sekarang tumpul"
+
+msgid "The source-code button is gone"
+msgstr "Tombol kode sumber sudah dihapus"
+
+msgid "Design"
+msgstr "Desain"
+
+msgid "Web design"
+msgstr "Desain web"
+
+msgid "Classic design"
+msgstr "Desain klasik"
+
+msgid "Web design is the bento glass look with pill chat rows. Classic keeps the original look."
+msgstr "Desain web adalah tampilan bento glass dengan baris chat pill. Klasik mempertahankan tampilan asli."
+
+msgid "Pinned in We-App only (WhatsApp limit reached)"
+msgstr "Disematkan di We-App saja (batas WhatsApp tercapai)"
+
+msgid "Pin more than three chats, extra pins stay in We-App"
+msgstr "Pin chat bisa lebih dari 3, lebihnya cuma di We-App"
+
+msgid "Channels (Saluran) in the navigation"
+msgstr "Ada tombol Saluran di navigasi"
+
+msgid "Choose Web or Classic design in Settings"
+msgstr "Bisa pilih desain Web atau Klasik di Pengaturan"
+
+msgid "Drag the filter chips to reorder them, the order is saved"
+msgstr "Chip filter bisa digeser buat atur urutan, kesimpen otomatis"
+
+msgid "Videos play inside the app, with a volume slider and full screen"
+msgstr "Video diputar di dalam aplikasi, ada slider volume sama layar penuh"
+
+msgid "Volume"
+msgstr "Volume"
+
+msgid "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris"
+msgstr "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris"
