@@ -1,0 +1,296 @@
+# Shared CLI: gem install native-packages --version 0.16.1
+---
+schema: 1
+tool:
+  version: 0.16.1
+  nfpm: 2.47.0
+# Ubuntu 24.04 and Debian 13 use the t64 package names; older releases the
+# plain ones. Sound goes to PipeWire itself, else PulseAudio, else ALSA.
+# The RPM requires the library itself, as rpmbuild's automatic requires do,
+# not a package: Fedora and openSUSE name their packages differently
+# (alsa-lib and libasound2), and only the library's name is the same in both.
+# Both release targets are 64-bit, so every one carries the (64bit) mark.
+libraries:
+  libasound.so.2:
+    deb: libasound2t64 | libasound2
+    rpm: libasound.so.2()(64bit)
+  libpipewire-0.3.so.0:
+    deb: libpipewire-0.3-0t64 | libpipewire-0.3-0
+    rpm: libpipewire-0.3.so.0()(64bit)
+  libgcc_s.so.1:
+    deb: libgcc-s1
+    rpm: libgcc_s.so.1()(64bit)
+  libstdc++.so.6:
+    deb: libstdc++6
+    rpm: libstdc++.so.6()(64bit)
+nfpm:
+  name: zapfast
+  maintainer: Carmine Paolino <carmine@paolino.me>
+  homepage: https://zapfast.rocks
+  description: Fast native WhatsApp client
+  license: MIT
+  provides: [fastsapp]
+  conflicts: [fastsapp]
+  replaces: [fastsapp]
+  contents:
+  - src: "@PAYLOAD@/zapfast-v@VERSION@-@TARGET@/zapfast"
+    dst: "/usr/bin/zapfast"
+    file_info:
+      mode: 493
+  - src: "@PAYLOAD@/zapfast-v@VERSION@-@TARGET@/LICENSE"
+    dst: "/usr/share/licenses/zapfast/LICENSE"
+    file_info:
+      mode: 420
+  - src: "@PAYLOAD@/zapfast-v@VERSION@-@TARGET@/README.md"
+    dst: "/usr/share/doc/zapfast/README.md"
+    file_info:
+      mode: 420
+  - src: "@PAYLOAD@/zapfast-v@VERSION@-@TARGET@/packaging/applications/zapfast.desktop"
+    dst: "/usr/share/applications/zapfast.desktop"
+    file_info:
+      mode: 420
+  - src: "@PAYLOAD@/zapfast-v@VERSION@-@TARGET@/packaging/icons/zapfast.svg"
+    dst: "/usr/share/icons/hicolor/scalable/apps/zapfast.svg"
+    file_info:
+      mode: 420
+  - src: contrib/omarchy/zapfast.json.tpl
+    dst: /usr/share/zapfast/omarchy/zapfast.json.tpl
+    file_info:
+      mode: 420
+  - src: contrib/omarchy/zapfast-theme
+    dst: /usr/share/zapfast/omarchy/zapfast-theme
+    file_info:
+      mode: 493
+  # native-packages adds the C library (libc6, glibc) at the version the
+  # binary needs: 2.35, the newest symbol the Debian 12 build uses.
+  overrides:
+    deb:
+      depends:
+      - libgl1
+      - libegl1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+      - libasound2t64 | libasound2
+      - libpipewire-0.3-0t64 | libpipewire-0.3-0
+      - libgcc-s1
+      - libstdc++6
+    # The libraries ZapFast opens while running (OpenGL, the window system
+    # and the keyboard), by library name as above. native-packages adds the
+    # ones the binary links (sound, the C++ runtime) from libraries.
+    rpm:
+      depends:
+      - libGL.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-cursor.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXrandr.so.2()(64bit)
+    # The Arch package, for the pacman repository below; the AUR recipes
+    # (templates) are separate and unchanged. native-packages adds nothing
+    # to an Arch package's dependencies, so they are all named here: the
+    # AUR zapfast-bin's, plus the C library and the C++ runtime (gcc-libs).
+    archlinux:
+      depends:
+      - glibc
+      - gcc-libs
+      - alsa-lib
+      - libpipewire
+      - libglvnd
+      - libxkbcommon
+      - libxkbcommon-x11
+      - wayland
+      - libx11
+      - libxcb
+      - libxcursor
+      - libxi
+      - libxrandr
+  rpm:
+    buildhost: github-actions
+# Windows code and installers are signed through Azure Artifact Signing as
+# PlentyLabs when the windows-signing environment provides the account
+# (PACKAGING.md, "Windows signing").
+windows:
+  signing:
+    provider: azure-artifact-signing
+    description: ZapFast
+    publisher: PlentyLabs UG (haftungsbeschränkt) & Co. KG
+targets:
+  macos-universal:
+    platform: macos
+    arch: universal
+    formats: [dmg]
+    input:
+      kind: directory
+      local: dist/macos-input
+    native:
+      command: [ruby, packaging/macos/dmg.rb, '@PAYLOAD@', '@PACKAGE@']
+      output: 'zapfast-@TAG@-macos-universal.dmg'
+  windows-amd64:
+    platform: windows
+    arch: amd64
+    formats: [msi]
+    input:
+      kind: directory
+      local: dist/windows-input-x86_64-pc-windows-msvc
+    native:
+      command: [ruby, packaging/windows/msi.rb, '@PAYLOAD@', '@PACKAGE@', '@VERSION@']
+      output: 'zapfast-@TAG@-x86_64-pc-windows-msvc.msi'
+  windows-arm64:
+    platform: windows
+    arch: arm64
+    formats: [msi]
+    input:
+      kind: directory
+      local: dist/windows-input-aarch64-pc-windows-msvc
+    native:
+      command: [ruby, packaging/windows/msi.rb, '@PAYLOAD@', '@PACKAGE@', '@VERSION@']
+      output: 'zapfast-@TAG@-aarch64-pc-windows-msvc.msi'
+  linux-amd64:
+    platform: linux
+    arch: amd64
+    libc: glibc
+    compiler_target: x86_64-unknown-linux-gnu
+    formats:
+    - deb
+    - rpm
+    - archlinux
+    - appimage
+    input:
+      local: dist/zapfast-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz
+      release_asset: zapfast-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz
+  linux-arm64:
+    platform: linux
+    arch: arm64
+    libc: glibc
+    compiler_target: aarch64-unknown-linux-gnu
+    formats:
+    - deb
+    - rpm
+    - archlinux
+    - appimage
+    input:
+      local: dist/zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
+      release_asset: zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
+release:
+  repository: crmne/zapfast
+  checksums: checksums.txt
+  prereleases: true
+assets:
+  AMD64:
+    file: zapfast-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz
+    local: dist/zapfast-v@VERSION@-x86_64-unknown-linux-gnu.tar.gz
+  ARM64:
+    file: zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
+    local: dist/zapfast-v@VERSION@-aarch64-unknown-linux-gnu.tar.gz
+  MACOS:
+    file: zapfast-v@VERSION@-macos-universal.dmg
+    local: dist/zapfast-v@VERSION@-macos-universal.dmg
+  SOURCE:
+    file: zapfast-@VERSION@.tar.gz
+    url: https://github.com/crmne/zapfast/archive/refs/tags/v@VERSION@.tar.gz
+    checksummed: false
+    local: dist/zapfast-@VERSION@.tar.gz
+templates:
+  homebrew/zapfast.rb: packaging/homebrew/zapfast.rb.in
+  arch/zapfast/PKGBUILD: packaging/arch/zapfast/PKGBUILD.in
+  arch/zapfast/zapfast.install: packaging/arch/zapfast.install
+  arch/zapfast-bin/PKGBUILD: packaging/arch/zapfast-bin/PKGBUILD.in
+  arch/zapfast-bin/zapfast-bin.install: packaging/arch/zapfast.install
+  arch/zapfast-git/PKGBUILD: packaging/arch/zapfast-git/PKGBUILD.in
+  arch/zapfast-git/zapfast-git.install: packaging/arch/zapfast.install
+repositories:
+  homebrew:
+    url: https://github.com/crmne/homebrew-tap.git
+    push_url: https://github.com/crmne/homebrew-tap.git
+    branch: main
+    package_path: Casks
+    files:
+      homebrew/zapfast.rb: Casks/zapfast.rb
+    version_file: Casks/zapfast.rb
+    version_pattern: 'version "([^"]+)"'
+    publish: push
+  aur-source:
+    group: aur
+    url: https://aur.archlinux.org/zapfast.git
+    push_url: ssh://aur@aur.archlinux.org/zapfast.git
+    branch: master
+    package_path: "."
+    files:
+      arch/zapfast: "."
+    version_file: ".SRCINFO"
+    version_pattern: "^\\s*pkgver = (\\S+)"
+    publish: push
+  aur-bin:
+    group: aur
+    url: https://aur.archlinux.org/zapfast-bin.git
+    push_url: ssh://aur@aur.archlinux.org/zapfast-bin.git
+    branch: master
+    package_path: "."
+    files:
+      arch/zapfast-bin: "."
+    version_file: ".SRCINFO"
+    version_pattern: "^\\s*pkgver = (\\S+)"
+    publish: push
+  aur-git:
+    group: aur
+    url: https://aur.archlinux.org/zapfast-git.git
+    push_url: ssh://aur@aur.archlinux.org/zapfast-git.git
+    branch: master
+    package_path: "."
+    files:
+      arch/zapfast-git: "."
+    version_file: ".SRCINFO"
+    version_pattern: "^\\s*pkgver = (\\S+)"
+    publish: push
+# The signed repositories at https://pkgs.plenty.is that Linux machines
+# install and update ZapFast from, shared with Takt and the other apps
+# published there under one name, "plenty": the DEB in apt, the RPM in dnf
+# and the Arch package in pacman. Stable releases only: native-packages
+# never publishes a prerelease here, and packaging.yml publishes only when
+# the repository variable PUBLISH_HOSTED is true. keep: the versions of
+# each package a repository holds, so a bad release can be rolled back.
+apt:
+  url: https://pkgs.plenty.is/apt
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: apt
+    region: auto
+dnf:
+  url: https://pkgs.plenty.is/rpm
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: rpm
+    region: auto
+pacman:
+  url: https://pkgs.plenty.is/arch
+  name: plenty
+  signing_key: B0B95BF2B3E883399AD408210F7B5D50F63E25E8
+  keep: 5
+  bucket:
+    endpoint: https://7750c5bde5546d783eb87779b06ea410.r2.cloudflarestorage.com
+    name: pkgs
+    prefix: arch
+    region: auto
+version_file: Cargo.toml
