@@ -78,6 +78,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Saluran pindah ke paling bawah, dan admin bisa kirim pesan di salurannya sendiri",
                 "Logo We-App yang asli di semua tempat",
                 "Video diputar di dalam aplikasi, ada volume + layar penuh",
+                "Ikon nav baru: yang aktif jadi solid di lingkaran, badge ngikutin tema",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);
