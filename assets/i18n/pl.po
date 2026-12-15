@@ -1,8 +1,8 @@
-# Polish translation of ZapFast.
-# Distributed under the same MIT license as ZapFast.
+# Polish translation of We-App.
+# Distributed under the same MIT license as We-App.
 msgid ""
 msgstr ""
-"Project-Id-Version: ZapFast\n"
+"Project-Id-Version: We-App\n"
 "Report-Msgid-Bugs-To: https://github.com/crmne/zapfast/issues/new?template=translation.yml\n"
 "POT-Creation-Date: 2026-11-01 20:11+0100\n"
 "PO-Revision-Date: 2026-12-05 14:09+0100\n"
@@ -598,8 +598,8 @@ msgid "You left this channel"
 msgstr "Nie należysz już do tego kanału"
 
 #: src/ui/conversation.rs:1530
-msgid "Channels are read-only in ZapFast"
-msgstr "Kanały są w ZapFast tylko do odczytu"
+msgid "Channels are read-only in We-App"
+msgstr "Kanały są w We-App tylko do odczytu"
 
 #: src/ui/conversation.rs:1553
 msgid "You left this group"
@@ -1053,18 +1053,18 @@ msgstr "Skonfiguruj czaty chronione"
 #: src/ui/dialogs.rs:358
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in We-App, it does not add another encryption layer."
 msgstr ""
 "Ustaw lokalny kod do otwierania karty Chronione. Jest niezależny od kodu na "
-"telefonie. Ukrywa czaty w ZapFast, ale nie dodaje kolejnej warstwy "
+"telefonie. Ukrywa czaty w We-App, ale nie dodaje kolejnej warstwy "
 "szyfrowania."
 
 #: src/ui/dialogs.rs:363
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local We-App code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
-"Wpisz swój lokalny kod ZapFast. Opuszczenie karty Chronione lub zamknięcie "
+"Wpisz swój lokalny kod We-App. Opuszczenie karty Chronione lub zamknięcie "
 "okna ponownie ją zamyka."
 
 #: src/ui/dialogs.rs:374
@@ -1099,12 +1099,12 @@ msgstr "Chronić ten czat?"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local We-App code to read it."
 msgstr ""
 "Czat zostanie przeniesiony do karty Chronione i zniknie ze zwykłej listy "
 "czatów, wyszukiwania, liczników nieprzeczytanych i powiadomień. Stan ochrony "
 "synchronizuje się też z telefonem. Aby go czytać, otwórz kartę Chronione "
-"osobnym lokalnym kodem ZapFast."
+"osobnym lokalnym kodem We-App."
 
 #: src/ui/dialogs.rs:489
 msgid "New chat"
@@ -1323,15 +1323,15 @@ msgstr "Zacząć od nowa?"
 
 #: src/ui/dialogs.rs:1446
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"We-App keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old We-App entry under Linked devices on "
 "your phone."
 msgstr ""
-"ZapFast zachowa nieczytelne archiwum jako osobny plik, utworzy nowe i "
+"We-App zachowa nieczytelne archiwum jako osobny plik, utworzy nowe i "
 "poprosi o ponowne połączenie komputera z telefonem. Po ponownym połączeniu "
 "wróci niedawna historia z telefonu. Potem usuń na telefonie stary wpis "
-"ZapFast na liście Połączone urządzenia."
+"We-App na liście Połączone urządzenia."
 
 #: src/ui/dialogs.rs:1450
 msgid ""
@@ -1667,9 +1667,9 @@ msgstr "Własny pasek tytułu"
 
 #: src/ui/settings.rs:422
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
+"Draw We-App's own title bar and window buttons instead of the desktop's."
 msgstr ""
-"Rysuj własny pasek tytułu i przyciski okna ZapFast zamiast tych pulpitu."
+"Rysuj własny pasek tytułu i przyciski okna We-App zamiast tych pulpitu."
 
 #: src/ui/settings.rs:428 src/ui/rail.rs:293
 msgid "Chats"
@@ -1807,9 +1807,9 @@ msgstr "Zarządzaj"
 
 #: src/ui/settings.rs:615
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
+"Could not load your account privacy. Trying again when We-App reconnects."
 msgstr ""
-"Nie udało się wczytać prywatności konta. Nowa próba, gdy ZapFast znów się "
+"Nie udało się wczytać prywatności konta. Nowa próba, gdy We-App znów się "
 "połączy."
 
 #: src/ui/settings.rs:620
@@ -1849,8 +1849,8 @@ msgid "Check for updates"
 msgstr "Sprawdzaj aktualizacje"
 
 #: src/ui/settings.rs:703
-msgid "Asks GitHub once a day, sending only the ZapFast version."
-msgstr "Raz dziennie odpytuje GitHub, wysyłając tylko wersję ZapFast."
+msgid "Asks GitHub once a day, sending only the We-App version."
+msgstr "Raz dziennie odpytuje GitHub, wysyłając tylko wersję We-App."
 
 #: src/ui/settings.rs:708
 msgid "Download updates automatically"
@@ -1859,10 +1859,10 @@ msgstr "Pobieraj aktualizacje automatycznie"
 #: src/ui/settings.rs:711
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"We-App themselves."
 msgstr ""
 "Nadal Ty decydujesz, kiedy uruchomić ponownie. Menedżery pakietów i Flatpak "
-"aktualizują ZapFast samodzielnie."
+"aktualizują We-App samodzielnie."
 
 #: src/ui/settings.rs:724
 #, rust-format
@@ -2012,10 +2012,10 @@ msgstr "Blokuj po"
 
 #: src/ui/settings.rs:952
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using We-App, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"Czas bez korzystania z ZapFast, liczony też wtedy, gdy jest w zasobniku. "
+"Czas bez korzystania z We-App, liczony też wtedy, gdy jest w zasobniku. "
 "Ctrl+Shift+L blokuje natychmiast."
 
 #: src/ui/settings.rs:994
@@ -2435,19 +2435,19 @@ msgstr "Przychodzące połączenie"
 #: src/app/calls.rs:620
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. We-App can't join group calls yet: answer on "
 "your phone."
 msgstr ""
-"{caller} dzwoni do grupy {group}. ZapFast nie obsługuje jeszcze połączeń "
+"{caller} dzwoni do grupy {group}. We-App nie obsługuje jeszcze połączeń "
 "grupowych: odbierz na telefonie."
 
 #: src/app/calls.rs:628
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. We-App can't join group calls yet: "
 "answer on your phone."
 msgstr ""
-"{caller} dzwoni do Ciebie i innych. ZapFast nie obsługuje jeszcze połączeń "
+"{caller} dzwoni do Ciebie i innych. We-App nie obsługuje jeszcze połączeń "
 "grupowych: odbierz na telefonie."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
@@ -2596,9 +2596,9 @@ msgstr ""
 "komputera. Poproś kogoś z grupy, aby do niej zadzwonił, i odbierz tutaj."
 
 #: src/app.rs:4907 src/app.rs:8029
-msgid "ZapFast can't join group calls yet: open the link on your phone."
+msgid "We-App can't join group calls yet: open the link on your phone."
 msgstr ""
-"ZapFast nie obsługuje jeszcze połączeń grupowych: otwórz link na telefonie."
+"We-App nie obsługuje jeszcze połączeń grupowych: otwórz link na telefonie."
 
 #: src/app.rs:4913
 msgid "Connect to WhatsApp to change disappearing messages."
@@ -2635,8 +2635,8 @@ msgstr ""
 "ponownie"
 
 #: src/app.rs:4980
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
-msgstr "WhatsApp zaktualizował ten czat, ale ZapFast nie mógł zapisać zmiany"
+msgid "WhatsApp updated this chat, but We-App could not save the change"
+msgstr "WhatsApp zaktualizował ten czat, ale We-App nie mógł zapisać zmiany"
 
 #: src/app.rs:5068
 msgid "Connecting"
@@ -2647,8 +2647,8 @@ msgid "Unblock this contact to send messages."
 msgstr "Odblokuj ten kontakt, aby wysyłać wiadomości."
 
 #: src/app.rs:5740
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "Nie wysłano: ZapFast nie jest połączony z WhatsApp."
+msgid "Not sent: We-App is not connected to WhatsApp."
+msgstr "Nie wysłano: We-App nie jest połączony z WhatsApp."
 
 #: src/app.rs:5744
 msgid ""
@@ -2678,8 +2678,8 @@ msgstr "Wysyłanie pakietu naklejek…"
 
 #: src/app.rs:9279 src/ui/labels.rs:257
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "Masz {limit} etykiet, czyli maksimum, jakie ZapFast przechowuje."
+msgid "You have {limit} labels, the most We-App keeps."
+msgstr "Masz {limit} etykiet, czyli maksimum, jakie We-App przechowuje."
 
 #: src/app.rs:9446
 msgid "No chat open"
@@ -3166,8 +3166,8 @@ msgid "Play motion photo"
 msgstr "Odtwórz zdjęcie ruchome"
 
 #: src/ui/image_preview.rs:738
-msgid "This image could not be displayed in ZapFast."
-msgstr "Nie udało się wyświetlić tego obrazu w ZapFast."
+msgid "This image could not be displayed in We-App."
+msgstr "Nie udało się wyświetlić tego obrazu w We-App."
 
 #: src/ui/image_preview.rs:741
 msgid "Open externally"
@@ -3178,8 +3178,8 @@ msgid "Play or pause the video"
 msgstr "Odtwórz lub wstrzymaj wideo"
 
 #: src/ui/lock.rs:17
-msgid "ZapFast is locked"
-msgstr "ZapFast jest zablokowany"
+msgid "We-App is locked"
+msgstr "We-App jest zablokowany"
 
 #: src/ui/lock.rs:23
 msgid "Unlinking this computer…"
@@ -3567,8 +3567,8 @@ msgstr "Wczytywanie historii czatu…"
 
 #: src/ui/mod.rs:579
 #, rust-format
-msgid "ZapFast {version} is available"
-msgstr "ZapFast {version} jest dostępny"
+msgid "We-App {version} is available"
+msgstr "We-App {version} jest dostępny"
 
 #: src/ui/mod.rs:596
 #, rust-format
@@ -3858,8 +3858,8 @@ msgid "Participant details are not available yet"
 msgstr "Szczegóły uczestników nie są jeszcze dostępne"
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
-msgstr "Zaktualizuj ZapFast"
+msgid "Update We-App"
+msgstr "Zaktualizuj We-App"
 
 #: src/ui/update.rs:49
 msgid "Close update"
@@ -3888,11 +3888,11 @@ msgstr "Gotowe do instalacji"
 
 #: src/ui/update.rs:113
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. We-App will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
 "Dokończ pisanie wiadomości i nagrywanie przed ponownym uruchomieniem. "
-"ZapFast na chwilę się rozłączy, a potem automatycznie połączy ponownie."
+"We-App na chwilę się rozłączy, a potem automatycznie połączy ponownie."
 
 #: src/ui/update.rs:121
 msgid "Restart to update"
@@ -4022,8 +4022,8 @@ msgstr "Pokazuj na pasku menu"
 
 # Translated ahead of the template
 #: src/ui/settings.rs:676
-msgid "Closing the window keeps ZapFast in the Dock. Quit with Ctrl+Q."
-msgstr "Zamknięcie okna pozostawia ZapFast w Docku. Zakończ przez Ctrl+Q."
+msgid "Closing the window keeps We-App in the Dock. Quit with Ctrl+Q."
+msgstr "Zamknięcie okna pozostawia We-App w Docku. Zakończ przez Ctrl+Q."
 
 # Translated ahead of the template
 #: src/ui/info.rs:1160
@@ -4265,8 +4265,8 @@ msgstr "grudnia"
 
 # Translated ahead of the template
 #: src/macos.rs:54
-msgid "About ZapFast"
-msgstr "O ZapFast"
+msgid "About We-App"
+msgstr "O We-App"
 
 # Translated ahead of the template
 #: src/macos.rs:58
@@ -4275,13 +4275,13 @@ msgstr "Ustawienia…"
 
 # Translated ahead of the template
 #: src/macos.rs:64
-msgid "Hide ZapFast"
-msgstr "Ukryj ZapFast"
+msgid "Hide We-App"
+msgstr "Ukryj We-App"
 
 # Translated ahead of the template
 #: src/macos.rs:70
-msgid "Quit ZapFast"
-msgstr "Zakończ ZapFast"
+msgid "Quit We-App"
+msgstr "Zakończ We-App"
 
 # Translated ahead of the template
 #: src/macos.rs:74
@@ -4377,8 +4377,8 @@ msgstr "Powiększ"
 
 # Translated ahead of the template
 #: src/macos.rs:154
-msgid "Show ZapFast"
-msgstr "Pokaż ZapFast"
+msgid "Show We-App"
+msgstr "Pokaż We-App"
 
 # Translated ahead of the template
 #: src/macos.rs:158
@@ -4392,8 +4392,8 @@ msgstr "Skróty klawiaturowe"
 
 # Translated ahead of the template
 #: src/macos.rs:165
-msgid "ZapFast Help"
-msgstr "Pomoc ZapFast"
+msgid "We-App Help"
+msgstr "Pomoc We-App"
 
 # Translated ahead of the template
 #: src/model.rs:1137
@@ -4706,9 +4706,9 @@ msgstr "Nie wysłano"
 # Translated ahead of the template
 #: src/ui/conversation.rs:7035 src/ui/conversation.rs:7228
 msgid ""
-"This message could not be sent, and ZapFast will not retry it. Send it again "
+"This message could not be sent, and We-App will not retry it. Send it again "
 "yourself."
-msgstr "Tej wiadomości nie udało się wysłać i ZapFast nie spróbuje ponownie. Wyślij ją jeszcze raz."
+msgstr "Tej wiadomości nie udało się wysłać i We-App nie spróbuje ponownie. Wyślij ją jeszcze raz."
 
 # Translated ahead of the template
 #: src/ui/conversation.rs:7479
@@ -4925,13 +4925,13 @@ msgstr "Niedostępne na serwerach WhatsApp"
 
 # Translated ahead of the template
 #: src/app.rs:1361 src/app.rs:2454 src/app.rs:19684
-msgid "Show or hide ZapFast"
-msgstr "Pokaż lub ukryj ZapFast"
+msgid "Show or hide We-App"
+msgstr "Pokaż lub ukryj We-App"
 
 # Translated ahead of the template
 #: src/app.rs:1362 src/app.rs:2456 src/app.rs:19688
-msgid "Lock ZapFast"
-msgstr "Zablokuj ZapFast"
+msgid "Lock We-App"
+msgstr "Zablokuj We-App"
 
 # Translated ahead of the template
 #: src/app.rs:1364 src/app.rs:2457 src/app.rs:19694 src/ui/keys.rs:1268
@@ -4967,8 +4967,8 @@ msgstr "Prośba wysłana. Administrator musi ją zatwierdzić, zanim dołączysz
 # Translated ahead of the template
 #: src/app.rs:5000
 #, rust-format
-msgid "ZapFast {} is available"
-msgstr "ZapFast {} jest dostępny"
+msgid "We-App {} is available"
+msgstr "We-App {} jest dostępny"
 
 # Translated ahead of the template
 #: src/app.rs:5246
@@ -5011,8 +5011,8 @@ msgstr "Ten załącznik przekracza limit 64 MiB automatycznego pobierania"
 
 # Translated ahead of the template
 #: src/app.rs:8024
-msgid "ZapFast could not display this file"
-msgstr "ZapFast nie może wyświetlić tego pliku"
+msgid "We-App could not display this file"
+msgstr "We-App nie może wyświetlić tego pliku"
 
 # Translated ahead of the template
 #: src/app.rs:8232
@@ -5021,8 +5021,8 @@ msgstr "Folder jest niedostępny"
 
 # Translated ahead of the template
 #: src/app.rs:8258
-msgid "This link type cannot be opened from ZapFast"
-msgstr "Tego typu linku nie można otworzyć z ZapFast"
+msgid "This link type cannot be opened from We-App"
+msgstr "Tego typu linku nie można otworzyć z We-App"
 
 # Translated ahead of the template
 #: src/app.rs:8274
@@ -5046,8 +5046,8 @@ msgstr "Dla bezpieczeństwa otwórz ten plik samodzielnie z jego folderu"
 
 # Translated ahead of the template
 #: src/app.rs:10794
-msgid "Allow ZapFast in System Settings, under Login Items."
-msgstr "Zezwól ZapFast w Ustawieniach systemowych, w sekcji Elementy logowania."
+msgid "Allow We-App in System Settings, under Login Items."
+msgstr "Zezwól We-App w Ustawieniach systemowych, w sekcji Elementy logowania."
 
 # Translated ahead of the template
 #: src/app.rs:10803
@@ -5276,13 +5276,13 @@ msgstr "Skróty klawiaturowe (? gdy nie piszesz)"
 
 # Translated ahead of the template
 #: src/ui/keys.rs:1263
-msgid "Lock ZapFast (with an app lock password)"
-msgstr "Zablokuj ZapFast (hasłem blokady aplikacji)"
+msgid "Lock We-App (with an app lock password)"
+msgstr "Zablokuj We-App (hasłem blokady aplikacji)"
 
 # Translated ahead of the template
 #: src/ui/keys.rs:1266
-msgid "Close the window (ZapFast remains in the tray)"
-msgstr "Zamknij okno (ZapFast pozostaje w zasobniku)"
+msgid "Close the window (We-App remains in the tray)"
+msgstr "Zamknij okno (We-App pozostaje w zasobniku)"
 
 # Translated ahead of the template
 #: src/notify.rs:486
@@ -5314,18 +5314,18 @@ msgstr "Zgodnie z systemem"
 # Translated ahead of the template
 #: src/main.rs:566
 msgid ""
-"ZapFast could not start because the graphics driver does not offer OpenGL "
-"2.1 or newer, which ZapFast needs to draw its window.\n"
+"We-App could not start because the graphics driver does not offer OpenGL "
+"2.1 or newer, which We-App needs to draw its window.\n"
 "\n"
 "Install the current driver from the maker of the graphics chip (Intel, AMD "
 "or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and "
 "some remote desktop sessions offer no usable OpenGL."
-msgstr "ZapFast nie mógł się uruchomić, ponieważ sterownik graficzny nie oferuje OpenGL 2.1 lub nowszego, którego ZapFast potrzebuje do narysowania okna.\n\nZainstaluj aktualny sterownik od producenta układu graficznego (Intel, AMD lub NVIDIA). Podstawowy adapter ekranu (Microsoft Basic Display Adapter), niektóre maszyny wirtualne i niektóre sesje pulpitu zdalnego nie oferują nadającego się do użycia OpenGL."
+msgstr "We-App nie mógł się uruchomić, ponieważ sterownik graficzny nie oferuje OpenGL 2.1 lub nowszego, którego We-App potrzebuje do narysowania okna.\n\nZainstaluj aktualny sterownik od producenta układu graficznego (Intel, AMD lub NVIDIA). Podstawowy adapter ekranu (Microsoft Basic Display Adapter), niektóre maszyny wirtualne i niektóre sesje pulpitu zdalnego nie oferują nadającego się do użycia OpenGL."
 
 # Translated ahead of the template
 #: src/main.rs:570
-msgid "ZapFast could not start."
-msgstr "ZapFast nie mógł się uruchomić."
+msgid "We-App could not start."
+msgstr "We-App nie mógł się uruchomić."
 
 # Translated ahead of the template
 #: src/main.rs:577
@@ -5480,13 +5480,13 @@ msgstr "Archiwum nie ma folderu nadrzędnego"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:255 src/backend/worker.rs:19116
-msgid "The OS keyring could not open ZapFast's archive key"
-msgstr "Schowek kluczy systemu nie mógł otworzyć klucza archiwum ZapFast"
+msgid "The OS keyring could not open We-App's archive key"
+msgstr "Schowek kluczy systemu nie mógł otworzyć klucza archiwum We-App"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:259 src/backend/worker.rs:19119
-msgid "Unlock your OS keyring and restart ZapFast"
-msgstr "Odblokuj schowek kluczy systemu i uruchom ZapFast ponownie"
+msgid "Unlock your OS keyring and restart We-App"
+msgstr "Odblokuj schowek kluczy systemu i uruchom We-App ponownie"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:263
@@ -5713,8 +5713,8 @@ msgstr "WhatsApp tymczasowo zablokował to konto ({:?})"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:4721
-msgid "WhatsApp rejected this version of ZapFast. Update the app"
-msgstr "WhatsApp odrzucił tę wersję ZapFast. Zaktualizuj aplikację"
+msgid "WhatsApp rejected this version of We-App. Update the app"
+msgstr "WhatsApp odrzucił tę wersję We-App. Zaktualizuj aplikację"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:5080
@@ -5757,8 +5757,8 @@ msgstr "Nie udało się poprosić telefonu o starsze wiadomości: {error}"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:7812 src/backend/worker.rs:10725
-msgid "This conversation is read-only in ZapFast"
-msgstr "Ta rozmowa jest w ZapFast tylko do odczytu"
+msgid "This conversation is read-only in We-App"
+msgstr "Ta rozmowa jest w We-App tylko do odczytu"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:8163
@@ -5900,8 +5900,8 @@ msgstr "Nie udało się zaktualizować ustawień prywatności."
 #: src/backend/worker.rs:9114 src/backend/worker.rs:9148
 #: src/backend/worker/calls.rs:267 src/backend/worker/calls.rs:342
 #: src/backend/worker/calls.rs:427
-msgid "ZapFast is not connected to WhatsApp"
-msgstr "ZapFast nie jest połączony z WhatsApp"
+msgid "We-App is not connected to WhatsApp"
+msgstr "We-App nie jest połączony z WhatsApp"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:9273
@@ -5931,8 +5931,8 @@ msgstr "Nie udało się odczytać wiadomości tego czatu. Spróbuj ponownie"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:9460
-msgid "The phone cleared this chat, but ZapFast could not clear it here"
-msgstr "Telefon wyczyścił ten czat, ale w ZapFast nie udało się go wyczyścić"
+msgid "The phone cleared this chat, but We-App could not clear it here"
+msgstr "Telefon wyczyścił ten czat, ale w We-App nie udało się go wyczyścić"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:9470
@@ -6152,9 +6152,9 @@ msgstr "Nie udało się zapisać potwierdzonego usunięcia do lokalnego odzyskan
 # Translated ahead of the template
 #: src/backend/worker.rs:12315
 msgid ""
-"WhatsApp accepted the deletion, but ZapFast could not remove its copy. Local "
+"WhatsApp accepted the deletion, but We-App could not remove its copy. Local "
 "cleanup is saved for restart or reconnect"
-msgstr "WhatsApp przyjął usunięcie, ale w ZapFast nie udało się usunąć jego kopii. Lokalne posprzątanie nastąpi po ponownym uruchomieniu lub połączeniu"
+msgstr "WhatsApp przyjął usunięcie, ale w We-App nie udało się usunąć jego kopii. Lokalne posprzątanie nastąpi po ponownym uruchomieniu lub połączeniu"
 
 # Translated ahead of the template
 #: src/backend/worker.rs:12343
@@ -6333,8 +6333,8 @@ msgstr "Plik tekstowy"
 
 # Translated ahead of the template
 #: src/backend/worker/chat_export.rs:233
-msgid "Choose a folder outside ZapFast's application data"
-msgstr "Wybierz folder poza danymi aplikacji ZapFast"
+msgid "Choose a folder outside We-App's application data"
+msgstr "Wybierz folder poza danymi aplikacji We-App"
 
 # Translated ahead of the template
 #: src/backend/worker/device_store.rs:21
@@ -6349,9 +6349,9 @@ msgstr "Nie udało się otworzyć magazynu urządzenia"
 # Translated ahead of the template
 #: src/backend/worker/interactive/replies.rs:254
 msgid ""
-"This option is unavailable in ZapFast. Open the message in WhatsApp Web or "
+"This option is unavailable in We-App. Open the message in WhatsApp Web or "
 "on your phone."
-msgstr "Ta opcja jest niedostępna w ZapFast. Otwórz wiadomość w WhatsApp Web lub na telefonie."
+msgstr "Ta opcja jest niedostępna w We-App. Otwórz wiadomość w WhatsApp Web lub na telefonie."
 
 # Translated ahead of the template
 #: src/backend/worker/polls.rs:420

@@ -1931,7 +1931,7 @@ impl Archive {
             .iter()
             .any(|copy| matches!(copy.content, Some(Content::Revoked)))
         {
-            if !matches!(kept, Content::Revoked) {
+            if !matches!(kept, Content::Revoked | Content::RevokedKept { .. }) {
                 self.set_content(chat, id, &Content::Revoked, false)?;
             }
             return Ok(());
@@ -3242,6 +3242,37 @@ impl Archive {
         content: &Content,
         edited: bool,
     ) -> Result<bool> {
+        // Anti-delete (We-App only): a message the sender retracts keeps
+        // the copy already on this device, marked retracted, with its raw
+        // protobuf, preview, pin and files intact. Our own messages deleted
+        // for everyone still go through `mark_revoking`/`forget_revoked`.
+        if matches!(content, Content::Revoked)
+            && let Ok(Some(existing)) = self.message(chat, id)
+            && !existing.from_me
+        {
+            return match &existing.content {
+                Content::RevokedKept { .. } => Ok(true),
+                Content::Revoked
+                | Content::PhoneOnly { .. }
+                | Content::Unsupported { .. }
+                | Content::DisappearingTimer { .. }
+                | Content::Call { .. } => {
+                    let batch = Batch::begin(&self.connection)?;
+                    let changed = self.write_content(chat, id, content, edited)?;
+                    self.forget_revoked(chat, id)?;
+                    batch.commit()?;
+                    Ok(changed)
+                }
+                original => self.write_content(
+                    chat,
+                    id,
+                    &Content::RevokedKept {
+                        original: Box::new(original.clone()),
+                    },
+                    existing.edited,
+                ),
+            };
+        }
         // A revoke's writes land together, or a failed one leaves the row
         // as it was for a retry.
         let batch = Batch::begin(&self.connection)?;
@@ -4476,12 +4507,12 @@ pub(crate) mod tests {
             "the line shows the pins left"
         );
 
-        // Deleted for everyone: the same, for the stub that stays behind.
+        // Retracted by the sender: anti-delete keeps the message and its pin.
         archive
             .set_content("1@s.whatsapp.net", "b", &Content::Revoked, false)
             .unwrap();
         assert!(!archive.pin_full("1@s.whatsapp.net", "d", 50).unwrap());
-        assert_eq!(archive.chat_pins("1@s.whatsapp.net", 50).unwrap().len(), 1);
+        assert_eq!(archive.chat_pins("1@s.whatsapp.net", 50).unwrap().len(), 2);
     }
 
     /// History and reconnects replay old pins. A message deleted here keeps a
@@ -5605,7 +5636,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_revoked_message_lets_go_of_its_protobuf_and_its_own_files() {
+    fn a_retracted_message_is_kept_with_its_protobuf_and_files() {
         let archive = Archive::in_memory().expect("archive");
         let chat = "peer@s.whatsapp.net";
         archive.ensure_chat(chat, "Somebody").expect("chat");
@@ -5649,12 +5680,22 @@ pub(crate) mod tests {
                 .set_content(chat, "own", &Content::Revoked, false)
                 .unwrap()
         );
-        assert_eq!(archive.raw(chat, "own").unwrap(), None);
-        assert_eq!(archive.motion_clip(chat, "own").unwrap(), None);
+        // Anti-delete: the retracted copy stays, marked, with everything.
+        assert_eq!(
+            archive.raw(chat, "own").unwrap().as_deref(),
+            Some(&b"raw"[..])
+        );
+        assert!(archive.motion_clip(chat, "own").unwrap().is_some());
         let revoked = archive.message(chat, "own").unwrap().unwrap();
-        assert!(matches!(revoked.content, Content::Revoked));
-        assert_eq!(revoked.thumbnail, None);
-        assert!(archive.files_only_in(&here, "own").unwrap().is_empty());
+        assert!(matches!(
+            revoked.content,
+            Content::RevokedKept { ref original } if matches!(**original, Content::Image { .. })
+        ));
+        assert_eq!(revoked.thumbnail, Some(vec![1, 2, 3]));
+        assert_eq!(
+            archive.files_only_in(&here, "own").unwrap(),
+            vec![PathBuf::from("own.jpg")]
+        );
         // An edit keeps them.
         let edited = Content::text("edited".to_owned());
         assert!(archive.set_content(chat, "forward", &edited, true).unwrap());
@@ -7346,9 +7387,12 @@ pub(crate) mod tests {
                 .and_then(|media| media.path.as_deref()),
             Some(Path::new("C:/fixture/lid.jpg"))
         );
+        // Anti-delete: the retracted text is kept, marked as retracted.
         assert_eq!(
             archive.message(phone, "gone").unwrap().unwrap().content,
-            Content::Revoked
+            Content::RevokedKept {
+                original: Box::new(Content::text("Hello fixture")),
+            }
         );
     }
     /// A privacy-id chat and its phone-number chat, each holding message

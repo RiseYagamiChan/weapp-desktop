@@ -281,12 +281,15 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
     let center = rect.center() - vec2(0.0, 30.0);
-    theme::logo(
+    // The big green W from We-App web, gently floating.
+    let time = ui.input(|input| input.time);
+    let float = (time * 1.4).sin() as f32 * 4.0;
+    ui.ctx().request_repaint();
+    theme::mark_choice(
         ui,
-        center - vec2(0.0, 60.0),
-        72.0,
-        palette.surface,
-        palette.dim,
+        center - vec2(0.0, 78.0 - float),
+        112.0,
+        app.settings.logo_choice,
     );
     ui.painter().text(
         center,
@@ -1551,6 +1554,112 @@ fn attachment_review(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Option<bo
     reviewing_attachments(app, chat).then(|| super::attachment_preview::bar(app, ui))
 }
 
+/// Bold / italic / strikethrough for the draft: wraps the selection in
+/// WhatsApp's `*…*`, `_…_`, `~…~` markers (the bubble renders them), or
+/// inserts an empty pair at the caret. Ctrl+B / Ctrl+I / Ctrl+Shift+X too.
+fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
+    let palette = app.palette;
+    let shortcut = ui.input_mut(|input| {
+        let mut hit = None;
+        input.events.retain(|event| {
+            let marker = match event {
+                egui::Event::Key {
+                    key: Key::B,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command || modifiers.ctrl => Some("*"),
+                egui::Event::Key {
+                    key: Key::I,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command || modifiers.ctrl => Some("_"),
+                egui::Event::Key {
+                    key: Key::X,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if (modifiers.command || modifiers.ctrl) && modifiers.shift => Some("~"),
+                _ => None,
+            };
+            if marker.is_some() && hit.is_none() {
+                hit = marker;
+                false
+            } else {
+                true
+            }
+        });
+        hit
+    });
+    if let Some(marker) = shortcut {
+        wrap_composer(app, ui, id, marker);
+    }
+    if app.composer.is_empty() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        for (label, marker, hint) in [
+            ("B", "*", "Bold"),
+            ("I", "_", "Italic"),
+            ("S", "~", "Strikethrough"),
+        ] {
+            let button = egui::Button::new(
+                egui::RichText::new(label)
+                    .font(if label == "B" {
+                        theme::bold(13.0)
+                    } else {
+                        theme::regular(13.0)
+                    })
+                    .italics(label == "I")
+                    .strikethrough(label == "S")
+                    .color(palette.secondary),
+            )
+            .frame(false);
+            if ui
+                .add(button)
+                .on_hover_text(crate::i18n::gettext(app.locale, hint))
+                .clicked()
+            {
+                wrap_composer(app, ui, id, marker);
+            }
+        }
+    });
+}
+
+fn wrap_composer(app: &mut App, ui: &mut egui::Ui, id: egui::Id, marker: &str) {
+    let range = egui::TextEdit::load_state(ui.ctx(), id)
+        .and_then(|state| state.cursor.char_range());
+    let chars: Vec<char> = app.composer.chars().collect();
+    let (start, end) = match range {
+        Some(range) => {
+            let (a, b) = (range.primary.index, range.secondary.index);
+            (a.min(b), a.max(b))
+        }
+        None => (chars.len(), chars.len()),
+    };
+    let selected: String = chars[start..end].iter().collect();
+    let wrapped = if selected.is_empty() {
+        format!("{marker}{marker}")
+    } else {
+        format!("{marker}{selected}{marker}")
+    };
+    let mut next: String = chars[..start].iter().collect();
+    next.push_str(&wrapped);
+    next.extend(&chars[end..]);
+    app.composer = next;
+    app.focus_composer = true;
+    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+        let caret = start + marker.len() + selected.chars().count();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(caret),
+            )));
+        egui::TextEdit::store_state(ui.ctx(), id, state);
+    }
+}
+
 /// Draws the composer and queues sends with the originating account and selected mentions.
 fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<bool>) {
     let palette = app.palette;
@@ -1597,7 +1706,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                             } else {
                                 crate::i18n::gettext(
                                     app.locale,
-                                    "Channels are read-only in ZapFast",
+                                    "Channels are read-only in We-App",
                                 )
                             }
                             .as_ref(),
@@ -1729,6 +1838,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             }
             emoji_suggestions(app, ui, id);
             mention_picker(app, ui, chat, id);
+            format_strip(app, ui, id);
             // `consume_key(NONE, Enter)` also matches Shift+Enter. Check the
             // event modifiers directly. An active suggestion list consumes
             // plain Enter first when it has a selection.
@@ -7316,7 +7426,7 @@ fn footer_over_picture(
         );
         let hint = crate::i18n::gettext(
             view.locale,
-            "This message could not be sent, and ZapFast will not retry it. Send it again yourself.",
+            "This message could not be sent, and We-App will not retry it. Send it again yourself.",
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, hint.as_ref()));
         response.on_hover_text(hint);
@@ -7509,7 +7619,7 @@ fn footer(
         );
         let hint = crate::i18n::gettext(
             view.locale,
-            "This message could not be sent, and ZapFast will not retry it. Send it again yourself.",
+            "This message could not be sent, and We-App will not retry it. Send it again yourself.",
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, hint.as_ref()));
         response.on_hover_text(hint);
@@ -8754,7 +8864,7 @@ pub(crate) fn revoke_refusal_said(locale: crate::i18n::Locale, blocker: RevokeBl
 /// What the menu's "Copy text" copies, before mentions are resolved: the
 /// text or caption, a location's coordinates or a contact's card.
 fn copyable_text(content: &Content) -> Option<String> {
-    match content {
+    match content.effective() {
         Content::Text { text, .. } | Content::Interactive { text, .. } => Some(text.clone()),
         Content::Image { caption, .. }
         | Content::Video { caption, .. }
@@ -9015,6 +9125,24 @@ fn content(
 ) -> Option<Rect> {
     let palette = view.palette;
     let own = message.from_me;
+    // Anti-delete: draw the kept original, then the small retracted marker
+    // under it inside the bubble.
+    if let Content::RevokedKept { original } = &message.content {
+        let mut kept = message.clone();
+        kept.content = (**original).clone();
+        let rect = content(ui, view, &kept, width, reserve, actions);
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            theme::icon(ui, Icon::Ban, 11.0, palette.dim);
+            theme::text(
+                ui,
+                crate::i18n::gettext(view.locale, "Retracted by sender"),
+                theme::regular(11.0),
+                palette.dim,
+            );
+        });
+        return rect;
+    }
     // Add non-text messages to cross-message transcript copies.
     let has_body = match &message.content {
         Content::Text { .. } => true,
@@ -9549,6 +9677,11 @@ fn content(
         Content::DisappearingTimer { .. } => {
             // Drawn as a centred system row by `bubble`, which returns before
             // the bubble is built. This arm only keeps the match exhaustive.
+            None
+        }
+        Content::RevokedKept { .. } => {
+            // Drawn by the early return at the top of `content`, which
+            // renders the kept original plus the retracted marker.
             None
         }
     }

@@ -939,6 +939,13 @@ pub enum Content {
     },
     /// "This message was deleted."
     Revoked,
+    /// Anti-delete (We-App only): the sender retracted this message, but
+    /// the copy already on this device is kept and shown with a small
+    /// "retracted by sender" marker under it.
+    #[serde(rename = "revoked_kept")]
+    RevokedKept {
+        original: Box<Content>,
+    },
     /// A disappearing-message timer change, drawn as a centred system row
     /// rather than a bubble. The message's `from_me` and `sender` say who
     /// changed it.
@@ -1384,6 +1391,19 @@ impl Content {
         }
     }
 
+    /// The content to show: a kept retracted message shows its original.
+    pub fn effective(&self) -> &Content {
+        match self {
+            Self::RevokedKept { original } => original.effective(),
+            other => other,
+        }
+    }
+
+    /// Whether the sender retracted this message and We-App kept it.
+    pub fn is_revoked_kept(&self) -> bool {
+        matches!(self, Self::RevokedKept { .. })
+    }
+
     /// The first line of the text the archive search looks at that contains
     /// `query`, trimmed, or `None` when no line has it. Case and accents do
     /// not matter, as in the archive's search.
@@ -1402,7 +1422,7 @@ impl Content {
     /// The text fields the archive search matches (its `SEARCHED_TEXT`), so
     /// a preview is built from the same set.
     fn searchable_fields(&self) -> Vec<&str> {
-        match self {
+        match self.effective() {
             Self::Text { text, .. } | Self::Interactive { text, .. } => vec![text],
             Self::Image { caption, .. } | Self::Video { caption, .. } => {
                 caption.as_deref().into_iter().collect()
@@ -1430,7 +1450,7 @@ impl Content {
             Some(caption) if !caption.trim().is_empty() => format!("{label}: {caption}"),
             _ => label.to_owned(),
         };
-        match self {
+        match self.effective() {
             Self::Text { text, .. } | Self::Interactive { text, .. } => text.clone(),
             Self::Image { caption, .. } => captioned("Photo", caption),
             Self::Video {
@@ -1481,7 +1501,10 @@ impl Content {
     /// Whether [`Self::summary`] starts with a content label such as "Photo"
     /// rather than the message's own text.
     pub fn labelled(&self) -> bool {
-        !matches!(self, Self::Text { .. } | Self::Interactive { .. })
+        !matches!(
+            self.effective(),
+            Self::Text { .. } | Self::Interactive { .. }
+        )
     }
 
     /// [`Self::summary`] with its content label in `locale`.
@@ -1564,6 +1587,7 @@ impl Content {
                     .unwrap_or_else(|| "Disappearing messages changed".to_owned())
             }
             Self::Revoked => "This message was deleted".to_owned(),
+            Self::RevokedKept { original } => original.summary(),
             Self::Unsupported { what } => format!("Unsupported message ({what})"),
             Self::PhoneOnly {
                 live_location: true,
@@ -1613,7 +1637,7 @@ impl Content {
     }
 
     pub fn media(&self) -> Option<&Media> {
-        match self {
+        match self.effective() {
             Self::Image { media, .. }
             | Self::Video { media, .. }
             | Self::Audio { media, .. }
@@ -1662,7 +1686,7 @@ impl Content {
     /// A GIF is not a video here: it plays inline as an animation, so it is
     /// left out.
     pub fn gallery_kind(&self) -> Option<GalleryKind> {
-        match self {
+        match self.effective() {
             Self::Image { .. } => Some(GalleryKind::Photo),
             Self::Video { gif: false, .. } => Some(GalleryKind::Video),
             _ => None,
@@ -1671,7 +1695,7 @@ impl Content {
 
     /// An audio sticker's sound, when this is one.
     pub fn sticker_audio(&self) -> Option<&Motion> {
-        match self {
+        match self.effective() {
             Self::Sticker { audio, .. } => audio.as_ref(),
             _ => None,
         }
@@ -1804,6 +1828,9 @@ impl Content {
     }
 
     pub fn media_mut(&mut self) -> Option<&mut Media> {
+        if let Self::RevokedKept { original } = self {
+            return original.media_mut();
+        }
         match self {
             Self::Image { media, .. }
             | Self::Video { media, .. }
