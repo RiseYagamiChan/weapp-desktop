@@ -900,8 +900,8 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
 /// steps past the window buttons where the desktop puts them on the
 /// left (macOS traffic lights, GNOME caption buttons).
 fn brand_bar(app: &App, ui: &mut egui::Ui) {
-    const HEIGHT: f32 = 36.0;
-    const LOGO: f32 = 22.0;
+    const HEIGHT: f32 = 28.0;
+    const LOGO: f32 = 16.0;
     let palette = app.palette;
     egui::Panel::top("weapp-brand-bar")
         .exact_size(HEIGHT)
@@ -910,14 +910,14 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             titlebar_drag(ui, rect);
-            let left = rect.left() + theme::traffic_light_inset(ui.ctx()) + 12.0;
+            let left = rect.left() + theme::traffic_light_inset(ui.ctx()) + 10.0;
             let center = egui::pos2(left + LOGO / 2.0, rect.center().y);
             theme::mark_choice(ui, center, LOGO, app.settings.logo_choice);
             ui.painter().text(
-                egui::pos2(left + LOGO + 8.0, rect.center().y),
+                egui::pos2(left + LOGO + 6.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 "We-App",
-                theme::semibold(15.0),
+                theme::semibold(12.0),
                 palette.text,
             );
             ui.painter().rect_filled(
