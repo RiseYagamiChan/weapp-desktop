@@ -60,9 +60,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             );
             ui.add_space(12.0);
             // What this release brings, in the popup itself: Wynne asked
-            // every update to say what is new and what was fixed here, not
-            // only behind the release-notes link. Update these lists with
-            // each release.
+            // every update to say what is new here (only "Yang baru", no
+            // fixed list in the app), not only behind the release-notes
+            // link. Update this list with each release.
             theme::text(
                 ui,
                 crate::i18n::gettext(locale, "What's new"),
@@ -77,32 +77,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Channels (Saluran) in the navigation",
                 "Choose Web or Classic design in Settings",
                 "Drag the filter chips to reorder them, the order is saved",
-            ] {
-                ui.horizontal(|ui| {
-                    theme::text(ui, "•", theme::regular(13.0), palette.accent);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(crate::i18n::gettext(locale, line))
-                                .font(theme::regular(13.0))
-                                .color(palette.secondary),
-                        )
-                        .wrap(),
-                    );
-                });
-            }
-            ui.add_space(8.0);
-            theme::text(
-                ui,
-                crate::i18n::gettext(locale, "Fixed"),
-                theme::semibold(14.0),
-                palette.text,
-            );
-            for line in [
-                "The taskbar icon is the green We-App logo for real",
-                "The logo is the black ribbon W, zoomed, everywhere",
-                "The QR box corners are rounded",
-                "The source-code button is gone",
-                "The app is named We-App everywhere, including the executable",
             ] {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);

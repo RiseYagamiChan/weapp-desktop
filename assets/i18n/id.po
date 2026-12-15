@@ -4092,13 +4092,13 @@ msgid "Loading messages…"
 msgstr "Memuat pesan…"
 
 msgid "Long-press a profile to preview the whole room without marking it read"
-msgstr "Klik tahan profil untuk preview isi room tanpa ditandai sudah dibaca"
+msgstr "Klik tahan profil buat intip isi chat, tanpa ketahuan udah dibaca"
 
 msgid "All WhatsApp formats in the composer: bold, italic, strikethrough, monospace, inline code, quote and lists, shown while text is selected"
-msgstr "Semua format WhatsApp di composer: bold, italic, coret, monospace, kode sebaris, kutip dan list, muncul saat teks dipilih"
+msgstr "Format teks lengkap kayak WA: bold, italic, coret, monospace, kode, kutip, list — muncul pas teks dipilih"
 
 msgid "The empty-chat screen now matches We-App web with a dark green gradient"
-msgstr "Layar kosong sekarang sama kayak We-App web, gradasi hijau gelap"
+msgstr "Layar kosong sekarang kayak We-App web, gradasi hijau gelap"
 
 msgid "The taskbar icon is the green We-App logo for real"
 msgstr "Ikon taskbar sekarang logo We-App hijau beneran"
@@ -4131,13 +4131,13 @@ msgid "Pinned in We-App only (WhatsApp limit reached)"
 msgstr "Disematkan di We-App saja (batas WhatsApp tercapai)"
 
 msgid "Pin more than three chats, extra pins stay in We-App"
-msgstr "Sematkan lebih dari tiga chat, sematan ekstra hanya di We-App"
+msgstr "Pin chat bisa lebih dari 3, lebihnya cuma di We-App"
 
 msgid "Channels (Saluran) in the navigation"
-msgstr "Saluran di navigasi"
+msgstr "Ada tombol Saluran di navigasi"
 
 msgid "Choose Web or Classic design in Settings"
-msgstr "Pilih desain Web atau Klasik di Pengaturan"
+msgstr "Bisa pilih desain Web atau Klasik di Pengaturan"
 
 msgid "Drag the filter chips to reorder them, the order is saved"
-msgstr "Geser chip filter untuk mengubah urutan, urutannya tersimpan"
+msgstr "Chip filter bisa digeser buat atur urutan, kesimpen otomatis"
