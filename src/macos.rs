@@ -51,7 +51,7 @@ fn build_menu(locale: crate::i18n::Locale) -> tray_icon::menu::Result<Menu> {
     let menu = Menu::new();
     let app = Submenu::new("We-App", true);
     app.append_items(&[
-        &item("about", gettext(locale, "About ZapFast").as_ref(), None),
+        &item("about", gettext(locale, "About We-App").as_ref(), None),
         &Native::separator(),
         &item(
             "settings",
@@ -61,13 +61,13 @@ fn build_menu(locale: crate::i18n::Locale) -> tray_icon::menu::Result<Menu> {
         &Native::separator(),
         &Native::services(None),
         &Native::separator(),
-        &Native::hide(Some(gettext(locale, "Hide ZapFast").as_ref())),
+        &Native::hide(Some(gettext(locale, "Hide We-App").as_ref())),
         &Native::hide_others(None),
         &Native::show_all(None),
         &Native::separator(),
         &item(
             "quit",
-            gettext(locale, "Quit ZapFast").as_ref(),
+            gettext(locale, "Quit We-App").as_ref(),
             Some("Super+KeyQ"),
         ),
     ])?;
@@ -151,7 +151,7 @@ fn build_menu(locale: crate::i18n::Locale) -> tray_icon::menu::Result<Menu> {
         &Native::separator(),
         &item(
             "show-window",
-            gettext(locale, "Show ZapFast").as_ref(),
+            gettext(locale, "Show We-App").as_ref(),
             None,
         ),
     ])?;
@@ -162,7 +162,7 @@ fn build_menu(locale: crate::i18n::Locale) -> tray_icon::menu::Result<Menu> {
             gettext(locale, "Keyboard Shortcuts").as_ref(),
             Some("Super+Slash"),
         ),
-        &item("help", gettext(locale, "ZapFast Help").as_ref(), None),
+        &item("help", gettext(locale, "We-App Help").as_ref(), None),
     ])?;
     menu.append_items(&[&app, &file, &edit, &view, &window, &help])?;
     window.set_as_windows_menu_for_nsapp();

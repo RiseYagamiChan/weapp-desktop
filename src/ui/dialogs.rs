@@ -363,12 +363,12 @@ fn unlock_locked_chats(app: &mut App, ui: &mut egui::Ui) {
     let desc_text = if setup {
         crate::i18n::gettext(
             app.locale,
-            "Choose a local code to open the Locked tab. It is separate from your phone's code. This hides chats in ZapFast, it does not add another encryption layer.",
+            "Choose a local code to open the Locked tab. It is separate from your phone's code. This hides chats in We-App, it does not add another encryption layer.",
         )
     } else {
         crate::i18n::gettext(
             app.locale,
-            "Enter your local ZapFast code. Leaving the Locked tab or closing the window locks it again.",
+            "Enter your local We-App code. Leaving the Locked tab or closing the window locks it again.",
         )
     };
     theme::paragraph(ui, desc_text, theme::regular(13.0), palette.secondary);
@@ -454,7 +454,7 @@ fn confirm_lock_chat(app: &mut App, ui: &mut egui::Ui, id: &str) {
         ui,
         crate::i18n::gettext(
             app.locale,
-            "This moves the chat to the Locked tab, hiding it from the normal chat list, search, unread badges, and notifications. The lock status also syncs to your phone. Open Locked with a separate local ZapFast code to read it.",
+            "This moves the chat to the Locked tab, hiding it from the normal chat list, search, unread badges, and notifications. The lock status also syncs to your phone. Open Locked with a separate local We-App code to read it.",
         ),
         theme::regular(13.0),
         palette.secondary,
@@ -1511,7 +1511,7 @@ fn confirm_start_over(app: &mut App, ui: &mut egui::Ui) {
         &[
             &crate::i18n::gettext(
                 locale,
-                "ZapFast keeps your unreadable archive as a separate file, creates a new one, and asks you to link again. Linking again brings back recent history from your phone. Afterwards, remove the old ZapFast entry under Linked devices on your phone.",
+                "We-App keeps your unreadable archive as a separate file, creates a new one, and asks you to link again. Linking again brings back recent history from your phone. Afterwards, remove the old We-App entry under Linked devices on your phone.",
             ),
             &crate::i18n::gettext(
                 locale,
