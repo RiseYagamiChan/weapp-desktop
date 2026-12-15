@@ -1546,7 +1546,7 @@ impl App {
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
-            "zapfast",
+            "weapp",
         )));
         app.custom_themes
             .enable_desktop_themes(crate::theme::DESKTOP_THEMES);
@@ -3813,10 +3813,20 @@ impl App {
             .collect();
         // The Favorites chip keeps the phone's order below the pinned chats.
         let favorites_order = self.favorites_order();
+        let local_pins = self.settings.local_pins.clone();
+        let is_pinned =
+            |chat: &crate::model::Chat| chat.pinned || local_pins.iter().any(|id| id == &chat.id);
         chats.sort_by(|(_, a), (_, b)| {
-            b.pinned.cmp(&a.pinned).then_with(|| {
-                if a.pinned && b.pinned {
-                    b.pinned_at.cmp(&a.pinned_at).then(a.id.cmp(&b.id))
+            is_pinned(b).cmp(&is_pinned(a)).then_with(|| {
+                if is_pinned(a) && is_pinned(b) {
+                    let rank = |chat: &crate::model::Chat| {
+                        local_pins
+                            .iter()
+                            .position(|id| id == &chat.id)
+                            .map(|pos| i64::MAX - pos as i64)
+                            .unwrap_or(chat.pinned_at)
+                    };
+                    rank(b).cmp(&rank(a)).then(a.id.cmp(&b.id))
                 } else if favorites_order {
                     a.favorite_position
                         .cmp(&b.favorite_position)
@@ -6845,6 +6855,12 @@ impl App {
         }
     }
 
+    /// Loads a chat's history for the long-press preview. Read-only:
+    /// never marks the chat read, so the sender sees nothing.
+    pub fn preview_load(&mut self, chat: &str) {
+        self.ensure_loaded(chat);
+    }
+
     fn ensure_loaded(&mut self, chat: &str) {
         let request = {
             let conversation = self.conversations.entry(chat.to_owned()).or_default();
@@ -8107,7 +8123,7 @@ impl App {
                     == egui::Theme::Dark
             }
         };
-        let palette = self.settings.cached_palette().unwrap_or_else(|| {
+        let mut palette = self.settings.cached_palette().unwrap_or_else(|| {
             if self.settings.theme == ThemeChoice::Messages {
                 if dark {
                     Palette::messages()
@@ -8120,6 +8136,13 @@ impl App {
                 Palette::light()
             }
         });
+        if self.settings.ui_design == crate::settings::UiDesign::Web {
+            // We-App web green accent, themes otherwise untouched.
+            palette.accent = egui::Color32::from_rgb(1, 200, 80);
+            palette.accent_hover = egui::Color32::from_rgb(1, 248, 93);
+            palette.on_accent = egui::Color32::from_rgb(4, 40, 24);
+            palette.link = egui::Color32::from_rgb(1, 200, 80);
+        }
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
@@ -10109,8 +10132,33 @@ impl App {
             // `Event::ChatCleared`; the chat stays either way.
             Action::ClearChat(chat) => self.backend.send(Command::ClearChat(chat)),
             Action::SetPinned(chat, pinned) => {
+                // Beyond WhatsApp's pin limit, extra pins live only in
+                // We-App: kept in settings, never sent to WhatsApp.
                 if pinned && self.pinned_count() >= self.pin_limit {
-                    self.toast(format!("You can only pin {} chats", self.pin_limit));
+                    if !self.settings.local_pins.contains(&chat) {
+                        self.settings.local_pins.insert(0, chat.clone());
+                        self.mark_settings_dirty();
+                    }
+                    if let Some(known) = self.chat_mut(&chat) {
+                        known.pinned = true;
+                        known.pinned_at = jiff::Timestamp::now().as_millisecond();
+                    }
+                    self.toast(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Pinned in We-App only (WhatsApp limit reached)",
+                        )
+                        .into_owned(),
+                    );
+                    return;
+                }
+                if !pinned && self.settings.local_pins.contains(&chat) {
+                    self.settings.local_pins.retain(|id| id != &chat);
+                    self.mark_settings_dirty();
+                    if let Some(known) = self.chat_mut(&chat) {
+                        known.pinned = false;
+                        known.pinned_at = 0;
+                    }
                     return;
                 }
                 if let Some(known) = self.chat_mut(&chat) {
@@ -22207,7 +22255,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fourth_pin_is_refused_like_on_the_phone() {
+    fn a_fourth_pin_is_local_only() {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
@@ -22221,7 +22269,13 @@ mod tests {
             Action::SetPinned("3@s.whatsapp.net".into(), true),
             &egui::Context::default(),
         );
-        assert!(!app.chat("3@s.whatsapp.net").unwrap().pinned);
+        // Extra pin lives in We-App only: shown pinned, nothing sent.
+        assert!(app.chat("3@s.whatsapp.net").unwrap().pinned);
+        assert!(
+            app.settings
+                .local_pins
+                .contains(&"3@s.whatsapp.net".to_owned())
+        );
         assert!(commands.try_recv().is_err());
         app.apply(
             Action::SetPinned("0@s.whatsapp.net".into(), false),
