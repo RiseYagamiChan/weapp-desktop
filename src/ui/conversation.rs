@@ -280,6 +280,14 @@ fn pin_cursor_id(chat: &str) -> egui::Id {
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
+    // Dark green gradient like We-App web, tidy centred column.
+    let green = egui::Color32::from_rgb(1, 248, 93);
+    super::widgets::paint_vertical_gradient(
+        ui,
+        rect,
+        theme::blend(palette.window, green, 0.16),
+        palette.window,
+    );
     let center = rect.center() - vec2(0.0, 30.0);
     // The big green W from We-App web, gently floating.
     let time = ui.input(|input| input.time);
@@ -1554,9 +1562,10 @@ fn attachment_review(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Option<bo
     reviewing_attachments(app, chat).then(|| super::attachment_preview::bar(app, ui))
 }
 
-/// Bold / italic / strikethrough for the draft: wraps the selection in
-/// WhatsApp's `*…*`, `_…_`, `~…~` markers (the bubble renders them), or
-/// inserts an empty pair at the caret. Ctrl+B / Ctrl+I / Ctrl+Shift+X too.
+/// WhatsApp formatting strip, like WhatsApp Web: it only appears while
+/// text is selected in the composer, with every WA format — bold, italic,
+/// strikethrough, monospace, inline code, quote, bulleted and numbered
+/// lists. Ctrl+B / Ctrl+I / Ctrl+Shift+X keep working too.
 fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
     let palette = app.palette;
     let shortcut = ui.input_mut(|input| {
@@ -1595,14 +1604,24 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
     if let Some(marker) = shortcut {
         wrap_composer(app, ui, id, marker);
     }
-    if app.composer.is_empty() {
+    // Only while a selection exists, as on WhatsApp Web.
+    let selected = egui::TextEdit::load_state(ui.ctx(), id)
+        .and_then(|state| state.cursor.char_range())
+        .is_some_and(|range| range.primary.index != range.secondary.index);
+    if !selected {
         return;
     }
+    // (label, hint, kind) — kind: wrap marker, or line prefix style.
     ui.horizontal(|ui| {
-        for (label, marker, hint) in [
-            ("B", "*", "Bold"),
-            ("I", "_", "Italic"),
-            ("S", "~", "Strikethrough"),
+        for (label, hint, action) in [
+            ("B", "Bold", FormatAction::Wrap("*")),
+            ("I", "Italic", FormatAction::Wrap("_")),
+            ("S", "Strikethrough", FormatAction::Wrap("~")),
+            ("Mono", "Monospace", FormatAction::Wrap("```")),
+            ("</>", "Inline code", FormatAction::Wrap("`")),
+            (">", "Quote", FormatAction::Prefix("> ")),
+            ("•", "Bulleted list", FormatAction::Prefix("- ")),
+            ("1.", "Numbered list", FormatAction::Numbered),
         ] {
             let mut text = egui::RichText::new(label)
                 .font(if label == "B" {
@@ -1617,21 +1636,84 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
             if label == "S" {
                 text = text.strikethrough();
             }
-            let button = egui::Button::new(text).frame(false);
             if ui
-                .add(button)
+                .add(egui::Button::new(text).frame(false))
                 .on_hover_text(crate::i18n::gettext(app.locale, hint))
                 .clicked()
             {
-                wrap_composer(app, ui, id, marker);
+                apply_format(app, ui, id, action);
             }
         }
     });
 }
 
+#[derive(Clone, Copy)]
+enum FormatAction {
+    Wrap(&'static str),
+    Prefix(&'static str),
+    Numbered,
+}
+
+fn apply_format(app: &mut App, ui: &mut egui::Ui, id: egui::Id, action: FormatAction) {
+    match action {
+        FormatAction::Wrap(marker) => wrap_composer(app, ui, id, marker),
+        FormatAction::Prefix(prefix) => prefix_composer_lines(app, ui, id, prefix, false),
+        FormatAction::Numbered => prefix_composer_lines(app, ui, id, "", true),
+    }
+}
+
+/// Prefixes every line touched by the selection (quote / lists).
+fn prefix_composer_lines(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    prefix: &str,
+    numbered: bool,
+) {
+    let range =
+        egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
+    let chars: Vec<char> = app.composer.chars().collect();
+    let (start, end) = match range {
+        Some(range) => {
+            let (a, b) = (range.primary.index.0, range.secondary.index.0);
+            (a.min(b), a.max(b))
+        }
+        None => (chars.len(), chars.len()),
+    };
+    // Expand to whole lines.
+    let mut line_start = start;
+    while line_start > 0 && chars[line_start - 1] != '\n' {
+        line_start -= 1;
+    }
+    let mut line_end = end;
+    while line_end < chars.len() && chars[line_end] != '\n' {
+        line_end += 1;
+    }
+    let block: String = chars[line_start..line_end].iter().collect();
+    let mut out = String::new();
+    for (i, line) in block.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        if numbered {
+            out.push_str(&format!("{}. {}", i + 1, line));
+        } else if line.starts_with(prefix) {
+            out.push_str(line);
+        } else {
+            out.push_str(prefix);
+            out.push_str(line);
+        }
+    }
+    let mut next: String = chars[..line_start].iter().collect();
+    next.push_str(&out);
+    next.extend(&chars[line_end..]);
+    app.composer = next;
+    app.focus_composer = true;
+}
+
 fn wrap_composer(app: &mut App, ui: &mut egui::Ui, id: egui::Id, marker: &str) {
-    let range = egui::TextEdit::load_state(ui.ctx(), id)
-        .and_then(|state| state.cursor.char_range());
+    let range =
+        egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
     let chars: Vec<char> = app.composer.chars().collect();
     let (start, end) = match range {
         Some(range) => {
@@ -1652,7 +1734,7 @@ fn wrap_composer(app: &mut App, ui: &mut egui::Ui, id: egui::Id, marker: &str) {
     app.composer = next;
     app.focus_composer = true;
     if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
-        let caret = start + marker.len() + selected.chars().count();
+        let caret = start + marker.chars().count() + selected.chars().count();
         state
             .cursor
             .set_char_range(Some(egui::text::CCursorRange::one(

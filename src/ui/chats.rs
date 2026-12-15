@@ -744,7 +744,19 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
     let output = widgets::chip_scroll_row(ui, "chat-filters", |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            // Persisted chip order; unknown/missing chips keep default place.
+            let mut ordered: Vec<ChatFilter> = app
+                .settings
+                .chip_order
+                .iter()
+                .filter_map(|key| ChatFilter::from_key(key))
+                .collect();
             for filter in ChatFilter::EVERY {
+                if !ordered.contains(&filter) {
+                    ordered.push(filter);
+                }
+            }
+            for filter in ordered {
                 let count = match filter {
                     ChatFilter::All => 0,
                     _ => app.unread_chats(filter),
@@ -801,7 +813,92 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     chip
                 };
-                if chip.clicked() {
+                // Drag to reorder, like We-App web: press and slide a
+                // chip sideways; the order is saved as it changes.
+                let drag_id = egui::Id::unique("chip-drag");
+                let (pointer_down, pointer_pos) =
+                    ui.input(|input| (input.pointer.primary_down(), input.pointer.hover_pos()));
+                let dragging = ui.ctx().data(|data| data.get_temp::<ChatFilter>(drag_id));
+                if chip.is_pointer_button_down_on()
+                    && dragging.is_none()
+                    && pointer_pos.is_some_and(|pos| chip.rect.contains(pos))
+                {
+                    let start_id = egui::Id::unique("chip-drag-start");
+                    let start = ui.ctx().data(|data| data.get_temp::<f32>(start_id));
+                    match (start, pointer_pos) {
+                        (None, Some(pos)) => {
+                            ui.ctx().data_mut(|data| data.insert_temp(start_id, pos.x));
+                        }
+                        (Some(start_x), Some(pos)) if (pos.x - start_x).abs() > 8.0 => {
+                            ui.ctx().data_mut(|data| data.insert_temp(drag_id, filter));
+                        }
+                        _ => {}
+                    }
+                }
+                if dragging == Some(filter) {
+                    ui.ctx().request_repaint();
+                    if let Some(pos) = pointer_pos {
+                        // Smooth floating copy following the pointer.
+                        let follow = ui.ctx().animate_value_with_time(
+                            egui::Id::unique("chip-drag-x"),
+                            pos.x,
+                            0.08,
+                        );
+                        let ghost = Rect::from_center_size(
+                            pos2(follow, chip.rect.center().y),
+                            chip.rect.size(),
+                        );
+                        ui.painter().rect_filled(
+                            ghost,
+                            ghost.height() / 2.0,
+                            palette.accent.gamma_multiply(0.35),
+                        );
+                        // Live reorder when crossing another chip's centre.
+                        let mut order: Vec<ChatFilter> = app
+                            .settings
+                            .chip_order
+                            .iter()
+                            .filter_map(|key| ChatFilter::from_key(key))
+                            .collect();
+                        for f in ChatFilter::EVERY {
+                            if !order.contains(&f) {
+                                order.push(f);
+                            }
+                        }
+                        if let Some(from) = order.iter().position(|f| *f == filter) {
+                            let mut to = from;
+                            for (index, other) in order.iter().enumerate() {
+                                if let Some(rect) = ui
+                                    .ctx()
+                                    .data(|data| data.get_temp::<Rect>(filter_chip_id(*other)))
+                                    && pos.x > rect.center().x
+                                {
+                                    to = index;
+                                }
+                            }
+                            if to != from {
+                                let item = order.remove(from);
+                                order.insert(to, item);
+                                app.settings.chip_order =
+                                    order.iter().map(|f| f.key().to_owned()).collect();
+                                app.mark_settings_dirty();
+                            }
+                        }
+                    }
+                    if !pointer_down {
+                        ui.ctx().data_mut(|data| {
+                            data.remove::<ChatFilter>(drag_id);
+                            data.remove::<f32>(egui::Id::unique("chip-drag-start"));
+                            data.insert_temp(egui::Id::unique("chip-dragged"), true);
+                        });
+                    }
+                }
+                if chip.clicked()
+                    && !ui
+                        .ctx()
+                        .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique("chip-dragged")))
+                        .unwrap_or(false)
+                {
                     // A second click on the active chip returns to every chat.
                     let next = if selected { ChatFilter::All } else { filter };
                     app.actions.push(Action::SetChatFilter(next));
@@ -2092,17 +2189,35 @@ fn long_press_preview(
         return false;
     }
     ui.ctx().data_mut(|data| data.insert_temp(shown_id, true));
-    let last = chat
-        .last
-        .as_ref()
-        .map(|last| last.full_in(app.locale).into_owned())
+    // Full room contents in preview mode. Loading history only — the
+    // chat is never opened and never marked read.
+    app.preview_load(&chat.id);
+    let messages: Vec<(bool, Option<String>, String)> = app
+        .conversations
+        .get(&chat.id)
+        .map(|conversation| {
+            conversation
+                .messages
+                .iter()
+                .map(|message| {
+                    (
+                        message.from_me,
+                        message.sender_name.clone(),
+                        crate::markup::plain(
+                            &app.resolve_mention_tokens(&message.summary_in(app.locale)),
+                            &[],
+                        ),
+                    )
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let picture = app.avatar(&chat.id);
+    let locale = app.locale;
     egui::Area::new(egui::Id::unique(("chat-preview", &chat.id)))
         .order(egui::Order::Foreground)
-        .fixed_pos(pos2(rect.right() + 10.0, rect.top()))
+        .fixed_pos(pos2(rect.right() + 10.0, rect.top().max(8.0)))
         .show(ui.ctx(), |ui| {
-            // Subtle fade-in as the preview appears.
             let fade = ((time - start - 0.45) / 0.18).clamp(0.0, 1.0) as f32;
             ui.set_opacity(fade);
             if fade < 1.0 {
@@ -2115,7 +2230,7 @@ fn long_press_preview(
                 .inner_margin(Margin::same(14))
                 .shadow(palette.modal_shadow())
                 .show(ui, |ui| {
-                    ui.set_width(280.0);
+                    ui.set_width(360.0);
                     ui.horizontal(|ui| {
                         let (avatar_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
@@ -2130,33 +2245,72 @@ fn long_press_preview(
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             theme::text(ui, title, theme::semibold(15.0), palette.text);
-                            if chat.unread > 0 {
-                                theme::text(
-                                    ui,
-                                    crate::i18n::gettext(app.locale, "{count} unread")
-                                        .replace("{count}", &chat.unread.to_string()),
-                                    theme::regular(12.0),
-                                    palette.accent,
-                                );
-                            }
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(locale, "Preview — not marked as read"),
+                                theme::regular(12.0),
+                                palette.accent,
+                            );
                         });
                     });
-                    if !last.is_empty() {
-                        ui.add_space(8.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(
-                                    crate::markup::plain(
-                                        &app.resolve_mention_tokens(&last),
-                                        &[],
-                                    ),
-                                )
-                                .font(theme::regular(13.5))
-                                .color(palette.secondary),
-                            )
-                            .wrap(),
-                        );
-                    }
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("chat-preview-scroll", &chat.id))
+                        .max_height(440.0)
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            if messages.is_empty() {
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(locale, "Loading messages…"),
+                                    theme::regular(13.0),
+                                    palette.secondary,
+                                );
+                            }
+                            for (from_me, sender, text) in &messages {
+                                if text.is_empty() {
+                                    continue;
+                                }
+                                let align = if *from_me {
+                                    egui::Layout::right_to_left(Align::Min)
+                                } else {
+                                    egui::Layout::left_to_right(Align::Min)
+                                };
+                                ui.with_layout(align, |ui| {
+                                    Frame::new()
+                                        .fill(if *from_me {
+                                            palette.bubble_out
+                                        } else {
+                                            palette.bubble_in
+                                        })
+                                        .corner_radius(egui::CornerRadius::same(10))
+                                        .inner_margin(Margin::symmetric(10, 6))
+                                        .show(ui, |ui| {
+                                            ui.set_max_width(260.0);
+                                            ui.vertical(|ui| {
+                                                ui.spacing_mut().item_spacing.y = 1.0;
+                                                if !from_me && let Some(name) = sender {
+                                                    theme::text(
+                                                        ui,
+                                                        name,
+                                                        theme::semibold(12.0),
+                                                        palette.accent,
+                                                    );
+                                                }
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(text)
+                                                            .font(theme::regular(13.5))
+                                                            .color(palette.text),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            });
+                                        });
+                                });
+                                ui.add_space(4.0);
+                            }
+                        });
                 });
         });
     true
