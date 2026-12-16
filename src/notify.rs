@@ -530,6 +530,58 @@ pub fn mention_lines(
     (title, body)
 }
 
+/// The title and body of a custom toast, under the reader's privacy
+/// choice. The caller folds the app lock and `notification_content` being
+/// off into [`ToastPrivacy::HideAll`] before calling, so this never shows
+/// more than that floor allows. A mention keeps its "@" title and its
+/// wording at every level that names anyone; hiding the message drops the
+/// summary, never who mentioned us.
+///
+/// [`ToastPrivacy::HideMessage`]: crate::settings::ToastPrivacy::HideMessage
+/// [`ToastPrivacy::HideAll`]: crate::settings::ToastPrivacy::HideAll
+#[expect(clippy::too_many_arguments)]
+pub fn toast_lines(
+    locale: crate::i18n::Locale,
+    privacy: crate::settings::ToastPrivacy,
+    chat_name: &str,
+    is_group: bool,
+    sender: &str,
+    summary: &str,
+    account: Option<&str>,
+    mentioned: bool,
+) -> (String, String) {
+    use crate::settings::ToastPrivacy;
+    match privacy {
+        ToastPrivacy::HideAll => locked_lines(locale),
+        ToastPrivacy::Full if mentioned => {
+            mention_lines(locale, chat_name, sender, summary, account)
+        }
+        ToastPrivacy::Full => lines(locale, chat_name, is_group, sender, summary, account),
+        ToastPrivacy::HideMessage => {
+            // The title is the full one's, "@" and account suffix included;
+            // only the body loses the message.
+            let (title, _) = if mentioned {
+                mention_lines(locale, chat_name, sender, summary, account)
+            } else {
+                lines(locale, chat_name, is_group, sender, summary, account)
+            };
+            let body = if mentioned {
+                crate::a11y::fill(
+                    // Translators: the body of a notification that hides the
+                    // message but names who mentioned the reader.
+                    &crate::i18n::gettext(locale, "{sender} mentioned you"),
+                    &[("sender", sender)],
+                )
+            } else if is_group {
+                sender.to_owned()
+            } else {
+                locked_lines(locale).1
+            };
+            (title, body)
+        }
+    }
+}
+
 /// The bundle identifier packaging/macos gives the app.
 const MACOS_BUNDLE_ID: &str = "me.paolino.fastsapp";
 
@@ -1054,6 +1106,85 @@ mod tests {
                 "@ {account} · Work".to_owned(),
                 "{summary} mentioned you: halo".to_owned()
             )
+        );
+    }
+
+    /// The privacy levels take the message, then the names, away; a
+    /// mention keeps its "@" and its wording while anyone is named.
+    #[test]
+    fn toast_privacy_hides_the_message_then_the_names() {
+        use crate::settings::ToastPrivacy;
+        let locale = crate::i18n::Locale::default();
+        let at = |privacy, mentioned| {
+            toast_lines(
+                locale,
+                privacy,
+                "Keluarga",
+                true,
+                "Mira",
+                "besok jadi?",
+                None,
+                mentioned,
+            )
+        };
+        assert_eq!(
+            at(ToastPrivacy::Full, true),
+            (
+                "@ Keluarga".to_owned(),
+                "Mira mentioned you: besok jadi?".to_owned()
+            )
+        );
+        assert_eq!(
+            at(ToastPrivacy::Full, false),
+            ("Keluarga".to_owned(), "Mira: besok jadi?".to_owned())
+        );
+        assert_eq!(
+            at(ToastPrivacy::HideMessage, true),
+            ("@ Keluarga".to_owned(), "Mira mentioned you".to_owned())
+        );
+        assert_eq!(
+            at(ToastPrivacy::HideMessage, false),
+            ("Keluarga".to_owned(), "Mira".to_owned())
+        );
+        assert_eq!(
+            at(ToastPrivacy::HideAll, true),
+            ("We-App".to_owned(), "New message".to_owned())
+        );
+        // The Indonesian catalog carries the new words.
+        let id = crate::i18n::Locale::Indonesian;
+        assert_eq!(
+            crate::settings::ToastPosition::TopCenter.label(id),
+            "Tengah atas"
+        );
+        assert_eq!(ToastPrivacy::HideMessage.label(id), "Tampilkan nama saja");
+        assert_eq!(
+            toast_lines(
+                id,
+                ToastPrivacy::HideMessage,
+                "Keluarga",
+                true,
+                "Mira",
+                "x",
+                None,
+                true
+            )
+            .1,
+            "Mira menyebut kamu"
+        );
+        // A direct chat hiding its message still names the sender in the
+        // title, and says no more than that a message arrived.
+        assert_eq!(
+            toast_lines(
+                locale,
+                ToastPrivacy::HideMessage,
+                "Ada",
+                false,
+                "Ada",
+                "hello",
+                None,
+                false,
+            ),
+            ("Ada".to_owned(), "New message".to_owned())
         );
     }
 

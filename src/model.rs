@@ -3433,6 +3433,24 @@ pub enum Action {
     PreviewSticker(PathBuf),
     CloseStickerPreview,
     OpenFile(PathBuf),
+    /// Opens a downloaded PDF in We-App's own viewer: its pages as text,
+    /// with Save and Open externally beside them.
+    ViewPdf {
+        path: PathBuf,
+        name: String,
+    },
+    ClosePdfViewer,
+    /// Copies a chat's link: `wa.me/<number>` for a person, the group's
+    /// invite link for a group (asked for first when it is not known).
+    CopyChatLink(ChatId),
+    /// Stages the PDF picked from the composer's `@pdf` list as a
+    /// document and takes the `@pdf …` command (bytes `start..end` of
+    /// the composer) out, leaving the rest as the caption.
+    AttachPdf {
+        path: PathBuf,
+        start: usize,
+        end: usize,
+    },
     /// Opens ZapFast's log, or shows it in its folder when no application
     /// takes it, and says so when neither works.
     OpenLog(PathBuf),

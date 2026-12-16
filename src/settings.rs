@@ -493,6 +493,74 @@ impl NotificationLimit {
     }
 }
 
+/// Where We-App's own notification toasts stack on the screen, when custom
+/// notifications are on. The native notifications keep the desktop's place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToastPosition {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    /// Where Windows puts its own toasts, so the custom ones land where a
+    /// reader already looks for them.
+    #[default]
+    BottomRight,
+    TopCenter,
+}
+
+impl ToastPosition {
+    pub const ALL: [ToastPosition; 5] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+        Self::TopCenter,
+    ];
+
+    /// Whether the stack grows downwards from the top of the screen. Bottom
+    /// stacks grow upwards, so the newest toast sits nearest the corner.
+    pub fn from_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopRight | Self::TopCenter)
+    }
+
+    pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::TopLeft => crate::i18n::gettext(locale, "Top left"),
+            Self::TopRight => crate::i18n::gettext(locale, "Top right"),
+            Self::BottomLeft => crate::i18n::gettext(locale, "Bottom left"),
+            Self::BottomRight => crate::i18n::gettext(locale, "Bottom right"),
+            Self::TopCenter => crate::i18n::gettext(locale, "Top center"),
+        }
+    }
+}
+
+/// How much of a message a custom notification toast shows. The app lock and
+/// `notification_content` being off are a floor under this: either one hides
+/// everything, whatever is chosen here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToastPrivacy {
+    /// The chat, the sender, and the message, as a native notification.
+    #[default]
+    Full,
+    /// Who wrote, never what: the name, and no message text.
+    HideMessage,
+    /// Only "New message", naming nobody.
+    HideAll,
+}
+
+impl ToastPrivacy {
+    pub const ALL: [ToastPrivacy; 3] = [Self::Full, Self::HideMessage, Self::HideAll];
+
+    pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Full => crate::i18n::gettext(locale, "Show name and message"),
+            Self::HideMessage => crate::i18n::gettext(locale, "Show name only"),
+            Self::HideAll => crate::i18n::gettext(locale, "Hide name and message"),
+        }
+    }
+}
+
 /// The sound a new-message notification makes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -510,6 +578,16 @@ pub enum NotificationSound {
     None,
     /// An audio file ZapFast plays itself.
     Custom(std::path::PathBuf),
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// How long a custom toast stays by default, in seconds: long enough to
+/// read and start a reply, short enough not to pile up over the desktop.
+fn default_toast_seconds() -> u32 {
+    8
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -532,6 +610,11 @@ pub struct Settings {
     /// Interface design: We-App web (bento glass) or classic.
     #[serde(default)]
     pub ui_design: UiDesign,
+    /// Blur the chat behind a message's right-click menu, iPhone style,
+    /// leaving the message and its menu sharp. Missing in older files,
+    /// which take the default: on.
+    #[serde(default = "default_true")]
+    pub menu_blur: bool,
     /// Extra pinned chats kept only in We-App (beyond WhatsApp's limit),
     /// never synced to WhatsApp. Newest first.
     #[serde(default)]
@@ -611,6 +694,24 @@ pub struct Settings {
     /// Notifications name the chat and sender and show the message. Off,
     /// every one says only "New message", as behind the app lock.
     pub notification_content: bool,
+    /// Show We-App's own notification toasts, which can sit where
+    /// [`Self::toast_position`] says and take a reply, instead of the
+    /// desktop's notifications. While the window is hidden in the tray
+    /// there is no window to hang a toast on, so those still go to the
+    /// desktop. Missing in older files, which take the default: on.
+    #[serde(default = "default_true")]
+    pub custom_notifications: bool,
+    /// Where the custom toasts stack.
+    #[serde(default)]
+    pub toast_position: ToastPosition,
+    /// How much of a message a custom toast shows, under the floor
+    /// `notification_content` and the app lock set.
+    #[serde(default)]
+    pub toast_privacy: ToastPrivacy,
+    /// How long a custom toast stays, in seconds, before it closes itself.
+    /// Hovering it, or typing a reply in it, pauses the count.
+    #[serde(default = "default_toast_seconds")]
+    pub toast_duration_secs: u32,
     /// Sound for new messages, in one-to-one chats and groups alike.
     pub message_sound: NotificationSound,
     /// Sound for group messages that mention us or reply to one of ours, as
@@ -802,6 +903,7 @@ impl Default for Settings {
             font: FontChoice::System,
             logo_choice: LogoChoice::WeApp,
             ui_design: UiDesign::Web,
+            menu_blur: true,
             local_pins: Vec::new(),
             pin_order: Vec::new(),
             chip_order: Vec::new(),
@@ -830,6 +932,10 @@ impl Default for Settings {
             keep_running_in_background: true,
             notifications: true,
             notification_content: true,
+            custom_notifications: true,
+            toast_position: ToastPosition::default(),
+            toast_privacy: ToastPrivacy::default(),
+            toast_duration_secs: default_toast_seconds(),
             message_sound: NotificationSound::Receive,
             mention_sound: NotificationSound::Alert,
             group_sounds: true,
@@ -1274,6 +1380,43 @@ mod tests {
             settings.save(&path).unwrap();
             assert_eq!(Settings::load(&path).theme, theme);
         }
+    }
+
+    /// A settings file from before custom toasts loads with them on, in
+    /// the bottom-right corner, showing everything for eight seconds; a
+    /// chosen corner, privacy, and duration are saved by name and number.
+    #[test]
+    fn custom_toast_settings_default_for_old_files_and_round_trip() {
+        let older: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert!(older.custom_notifications);
+        assert_eq!(older.toast_position, ToastPosition::BottomRight);
+        assert_eq!(older.toast_privacy, ToastPrivacy::Full);
+        assert_eq!(older.toast_duration_secs, 8);
+
+        let chosen: Settings = serde_json::from_str(
+            r#"{"custom_notifications":false,"toast_position":"top_center","toast_privacy":"hide_message","toast_duration_secs":15}"#,
+        )
+        .unwrap();
+        assert!(!chosen.custom_notifications);
+        assert_eq!(chosen.toast_position, ToastPosition::TopCenter);
+        assert_eq!(chosen.toast_privacy, ToastPrivacy::HideMessage);
+        assert_eq!(chosen.toast_duration_secs, 15);
+        let saved = serde_json::to_value(&chosen).unwrap();
+        assert_eq!(saved["toast_position"], "top_center");
+        assert_eq!(saved["toast_privacy"], "hide_message");
+        assert_eq!(saved["toast_duration_secs"], 15);
+    }
+
+    /// A settings file from before the menu blur loads with it on, and
+    /// turning it off is saved.
+    #[test]
+    fn menu_blur_defaults_on_for_old_files_and_round_trips() {
+        let older: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert!(older.menu_blur);
+        let chosen: Settings = serde_json::from_str(r#"{"menu_blur":false}"#).unwrap();
+        assert!(!chosen.menu_blur);
+        let saved = serde_json::to_value(&chosen).unwrap();
+        assert_eq!(saved["menu_blur"], false);
     }
 
     #[test]

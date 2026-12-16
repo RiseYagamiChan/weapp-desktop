@@ -37,6 +37,8 @@ pub struct Text {
     placements: Vec<String>,
     /// Character ranges linked to web addresses.
     pub links: Vec<(Range<usize>, String)>,
+    /// Character ranges set in monospace, with the text a tap copies.
+    pub monos: Vec<(Range<usize>, String)>,
     /// Whether the message is emoji-only and should use a larger size.
     pub big: bool,
     accessible_text: String,
@@ -54,6 +56,14 @@ impl Text {
             .iter()
             .find(|(range, _)| range.contains(&character))
             .map(|(_, url)| url.as_str())
+    }
+
+    /// The monospace text at a character index, as a tap copies it.
+    pub fn mono_at(&self, character: usize) -> Option<&str> {
+        self.monos
+            .iter()
+            .find(|(range, _)| range.contains(&character))
+            .map(|(_, text)| text.as_str())
     }
 }
 
@@ -88,6 +98,7 @@ pub fn layout(
         galley,
         placements: prepared.placements.clone(),
         links: prepared.links.clone(),
+        monos: prepared.monos.clone(),
         big: prepared.big,
         accessible_text: prepared.accessible_text.clone(),
     }
@@ -98,6 +109,7 @@ struct Prepared {
     job: LayoutJob,
     placements: Vec<String>,
     links: Vec<(Range<usize>, String)>,
+    monos: Vec<(Range<usize>, String)>,
     big: bool,
     accessible_text: String,
 }
@@ -180,6 +192,7 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
     let mut job = LayoutJob::default();
     let mut placements = Vec::new();
     let mut links = Vec::new();
+    let mut monos = Vec::new();
     let mut characters = 0;
     for span in parse(text, mentions) {
         let font_id = if span.mono {
@@ -219,6 +232,12 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
         if let Some(url) = span.link {
             links.push((before..after, url));
         }
+        if span.mono && !span.text.trim().is_empty() {
+            // The span's own text, not the galley's: emoji inside code
+            // are placeholder glyphs there, and a copy takes the real
+            // characters.
+            monos.push((before..after, span.text.clone()));
+        }
         characters = after;
     }
     if job.text.is_empty() {
@@ -232,6 +251,7 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
         job,
         placements,
         links,
+        monos,
         big,
         accessible_text: plain(text, mentions),
     }
@@ -1986,6 +2006,32 @@ mod monospace_tests {
                 ("b".into(), false)
             ]
         );
+    }
+
+    /// A tap on monospace copies exactly that span: inline code, the
+    /// triple-backtick form and a fenced block's lines each answer at
+    /// their own characters, and plain text answers nothing.
+    #[test]
+    fn monospace_answers_at_its_characters() {
+        let ctx = egui::Context::default();
+        let mut laid = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            laid = Some(layout(
+                ui,
+                "kode `ABC-123` dan ```XYZ``` biasa",
+                &[],
+                &style(),
+                600.0,
+            ));
+        });
+        output.textures_delta.clear();
+        let laid = laid.unwrap();
+        let text = laid.galley.text().to_owned();
+        let at = |needle: &str| text.find(needle).unwrap();
+        assert_eq!(laid.mono_at(at("ABC")), Some("ABC-123"));
+        assert_eq!(laid.mono_at(at("XYZ")), Some("XYZ"));
+        assert_eq!(laid.mono_at(at("biasa")), None);
+        assert_eq!(laid.mono_at(0), None);
     }
 
     #[test]

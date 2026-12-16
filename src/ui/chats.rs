@@ -3464,6 +3464,16 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
         });
     }
     ui.separator();
+    // A person's wa.me link, or the group's invite link.
+    if (chat.phone().is_some() || chat.can_share_invite_link())
+        && super::menu::item(
+            ui,
+            Some(Icon::Link),
+            &crate::i18n::gettext(locale, "Copy chat link"),
+        )
+    {
+        app.actions.push(Action::CopyChatLink(chat.id.clone()));
+    }
     if let Some(phone) = chat.phone()
         && super::menu::item(
             ui,
