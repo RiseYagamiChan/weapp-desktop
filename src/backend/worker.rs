@@ -2364,6 +2364,7 @@ struct ParsedMessage {
     reactions: Vec<(Option<String>, bool, String)>,
     mentions: Vec<String>,
     forwarded: bool,
+    forwarded_channel: Option<crate::model::ForwardedChannel>,
     thumbnail: Option<Vec<u8>>,
     raw: Vec<u8>,
     poll_secret: Option<Vec<u8>>,
@@ -3407,7 +3408,7 @@ impl Worker {
     }
 
     fn backfill(&mut self) {
-        const VERSION: &str = "4";
+        const VERSION: &str = "5";
         if self.archive.meta("derived").ok().flatten().as_deref() == Some(VERSION) {
             return;
         }
@@ -3437,6 +3438,11 @@ impl Worker {
             ) {
                 continue;
             }
+            // A kept view-once copy is never re-derived back into the
+            // placeholder a masked replay of it carries.
+            if existing.content.is_view_once_kept() && content.is_placeholder() {
+                continue;
+            }
             // Live edits do not replace the original raw protobuf. Its body and
             // mention context are stale, regardless of the content kind.
             if existing.edited {
@@ -3454,6 +3460,7 @@ impl Worker {
                     &mentions,
                     thumbnail.as_deref(),
                     forwarded_of(base),
+                    forwarded_channel_of(base).as_ref(),
                 )
                 .is_ok()
             {
@@ -3526,7 +3533,7 @@ impl Worker {
     /// opened repeatedly here. Runs under a fresh key: the first
     /// backfill only restored media and dropped the marker.
     fn backfill_view_once(&mut self) {
-        const KEY: &str = "view_once_openable_v2";
+        const KEY: &str = "view_once_openable_v3";
         if self.archive.meta(KEY).ok().flatten().as_deref() == Some("1") {
             return;
         }
@@ -3557,10 +3564,8 @@ impl Worker {
             // Text counts too, not only media.
             if !matches!(
                 existing.content,
-                Content::PhoneOnly {
-                    view_once: true,
-                    ..
-                } | Content::Text { .. }
+                Content::PhoneOnly { .. }
+                    | Content::Text { .. }
                     | Content::Image { .. }
                     | Content::Video { .. }
                     | Content::Audio { .. }
@@ -3641,6 +3646,7 @@ impl Worker {
                     &existing.mentions,
                     existing.thumbnail.as_deref(),
                     existing.forwarded,
+                    existing.forwarded_channel.as_ref(),
                 )
                 .is_ok()
             {
@@ -4969,6 +4975,12 @@ impl Worker {
                                         )
                                     })
                                     .collect();
+                                let invites = list
+                                    .iter()
+                                    .map(|channel| {
+                                        (channel.jid.to_string(), channel.invite_code.clone())
+                                    })
+                                    .collect();
                                 let mutes = list
                                     .into_iter()
                                     .filter_map(|channel| {
@@ -4978,6 +4990,7 @@ impl Worker {
                                 let _ = channels.send(Command::ChannelNames { generation, names });
                                 let _ = channels.send(Command::ChannelMutes(mutes));
                                 let _ = channels.send(Command::ChannelAdmins(admins));
+                                let _ = channels.send(Command::ChannelInvites(invites));
                                 let _ = channels.send(Command::ChannelPictures(Some(pictures)));
                             }
                             Err(error) => {
@@ -6178,6 +6191,7 @@ impl Worker {
                                 edited: true,
                                 mentions,
                                 forwarded: forwarded_of(edited.base_message()),
+                                forwarded_channel: forwarded_channel_of(edited.base_message()),
                                 thumbnail: thumbnail_of(edited.base_message()),
                             };
                             self.archive_list_message(
@@ -6268,6 +6282,7 @@ impl Worker {
             edited: false,
             mentions,
             forwarded: forwarded_of(base),
+            forwarded_channel: forwarded_channel_of(base),
             thumbnail: thumbnail_of(base),
         };
         let is_poll = matches!(row.content, Content::Poll { .. });
@@ -6856,6 +6871,7 @@ impl Worker {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         let id = row.id.clone();
@@ -7541,6 +7557,7 @@ impl Worker {
                     edited: message.edited,
                     mentions,
                     forwarded: message.forwarded,
+                    forwarded_channel: message.forwarded_channel,
                     thumbnail: message.thumbnail,
                 };
                 let mut poll_history_received = false;
@@ -10125,6 +10142,21 @@ impl Worker {
                     }
                 }
             }
+            Command::ChannelInvites(invites) => {
+                for (chat, invite) in invites {
+                    let Ok(Some(known)) = self.archive.chat(&chat) else {
+                        continue;
+                    };
+                    if invite != known.channel_invite
+                        && self
+                            .archive
+                            .set_channel_invite(&chat, invite.as_deref())
+                            .is_ok()
+                    {
+                        self.emit_chat(&chat);
+                    }
+                }
+            }
             Command::ChannelPictures(list) => self.channel_pictures_listed(list),
             Command::SetFavorite(chat, favorite) => self.set_favorite_chat(&chat, favorite),
             Command::FavoritesSent {
@@ -11089,6 +11121,7 @@ impl Worker {
             edited: false,
             mentions,
             forwarded: false,
+            forwarded_channel: None,
             thumbnail,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
@@ -11368,6 +11401,7 @@ impl Worker {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
@@ -11680,6 +11714,33 @@ impl Worker {
             thumbnail,
         );
         row.forwarded = !own;
+        // Forwarding a channel's own post names the channel in the
+        // context info, as the phone does, so the chat it lands in heads
+        // it with the channel and offers to open it. A post that was
+        // itself forwarded from a channel already carries that info.
+        if from_chat.ends_with("@newsletter") && row.forwarded_channel.is_none() {
+            let name = self
+                .archive
+                .chat(from_chat)
+                .ok()
+                .flatten()
+                .map(|chat| chat.name)
+                .filter(|name| !name.trim().is_empty());
+            let mut context = context_of(&message).cloned().unwrap_or_default();
+            context.is_forwarded = Some(true);
+            context.forwarded_newsletter_message_info = MessageField::some({
+                let mut info = wa::context_info::ForwardedNewsletterMessageInfo::default();
+                info.newsletter_jid = Some(from_chat.clone());
+                info.newsletter_name = name.clone();
+                info
+            });
+            message.set_context_info(context);
+            row.forwarded = true;
+            row.forwarded_channel = Some(crate::model::ForwardedChannel {
+                jid: from_chat.clone(),
+                name,
+            });
+        }
         self.store_message(row, Some(message.encode_to_vec()), None);
         Some((id, message, expiration))
     }
@@ -14801,6 +14862,28 @@ fn frequently_forwarded(base: &wa::Message) -> bool {
 fn forwarded_of(base: &wa::Message) -> bool {
     context_of(base).is_some_and(|context| {
         context.is_forwarded.unwrap_or(false) || context.forwarding_score.unwrap_or(0) > 0
+    }) || forwarded_channel_of(base).is_some()
+}
+
+/// The channel a forwarded post came from, when WhatsApp named one in the
+/// context info (`forwardedNewsletterMessageInfo`). Only a newsletter JID
+/// counts: anything else there is not a channel this app can open.
+fn forwarded_channel_of(base: &wa::Message) -> Option<crate::model::ForwardedChannel> {
+    let info = context_of(base)?
+        .forwarded_newsletter_message_info
+        .as_option()?;
+    let jid = info.newsletter_jid.as_deref()?.trim();
+    if !jid.ends_with("@newsletter") || jid.len() <= "@newsletter".len() {
+        return None;
+    }
+    Some(crate::model::ForwardedChannel {
+        jid: jid.to_owned(),
+        name: info
+            .newsletter_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -15022,19 +15105,25 @@ fn classify(message: &wa::Message) -> Option<Content> {
     // nothing here locks it. What WhatsApp withholds from linked
     // devices entirely (a bare placeholder, or an undecryptable
     // view-once notice) has no content to open and stays `PhoneOnly`.
-    let content = classify_base(message.base_message())?;
-    if message.is_view_once()
-        && matches!(
+    let mut content = classify_base(message.base_message())?;
+    if message.is_view_once() {
+        if matches!(
             content,
             Content::Text { .. }
                 | Content::Image { .. }
                 | Content::Video { .. }
                 | Content::Audio { .. }
-        )
-    {
-        return Some(Content::ViewOnceKept {
-            original: Box::new(content),
-        });
+        ) {
+            return Some(Content::ViewOnceKept {
+                original: Box::new(content),
+            });
+        }
+        // The masked stand-in inside a view-once wrapper: WhatsApp kept
+        // the content itself off this device, so it stays a placeholder,
+        // but a view-once one, not a generic phone-only message.
+        if let Content::PhoneOnly { view_once, .. } = &mut content {
+            *view_once = true;
+        }
     }
     Some(content)
 }
@@ -16432,6 +16521,7 @@ pub(super) async fn file_outbound(
             })
             .collect(),
         forwarded: false,
+        forwarded_channel: None,
         thumbnail,
     };
     Ok((row, prepared.message.encode_to_vec()))
@@ -16553,6 +16643,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                     reactions: Vec::new(),
                     mentions: Vec::new(),
                     forwarded: false,
+                    forwarded_channel: None,
                     thumbnail: None,
                     raw: Vec::new(),
                     poll_secret: None,
@@ -16869,6 +16960,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             reactions,
             mentions: recorded_mention_ids(base),
             forwarded: forwarded_of(base),
+            forwarded_channel: forwarded_channel_of(base),
             thumbnail: thumbnail_of(base),
             raw: if original.is_view_once() {
                 original
@@ -17825,6 +17917,7 @@ mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
@@ -21838,6 +21931,59 @@ mod tests {
         }
     }
 
+    /// A post forwarded from a channel names the channel in its context
+    /// info; that is what heads the bubble and opens the channel.
+    #[test]
+    fn a_forwarded_channel_post_names_its_channel() {
+        let mut context = wa::ContextInfo::default();
+        context.is_forwarded = Some(true);
+        context.forwarded_newsletter_message_info = MessageField::some({
+            let mut info = wa::context_info::ForwardedNewsletterMessageInfo::default();
+            info.newsletter_jid = Some("120363000000000001@newsletter".into());
+            info.newsletter_name = Some("Saluran Fixture".into());
+            info
+        });
+        let message = wa::Message::text_with_context("isi saluran", context);
+        assert!(forwarded_of(message.base_message()));
+        assert_eq!(
+            forwarded_channel_of(message.base_message()),
+            Some(crate::model::ForwardedChannel {
+                jid: "120363000000000001@newsletter".into(),
+                name: Some("Saluran Fixture".into()),
+            })
+        );
+        // A plain forward names no channel.
+        let plain = wa::Message::text("biasa");
+        assert_eq!(forwarded_channel_of(plain.base_message()), None);
+    }
+
+    /// The masked stand-in inside a view-once wrapper stays a placeholder,
+    /// but a view-once one: WhatsApp kept the content off this device.
+    #[test]
+    fn a_masked_view_once_stays_a_view_once_placeholder() {
+        let mut inner = wa::Message::default();
+        inner.placeholder_message = MessageField::some({
+            let mut proto = wa::message::PlaceholderMessage::default();
+            proto.r#type =
+                Some(wa::message::placeholder_message::PlaceholderType::MASK_LINKED_DEVICES);
+            proto
+        });
+        let mut message = wa::Message::default();
+        message.view_once_message_v2 = MessageField::some({
+            let mut wrapper = wa::message::FutureProofMessage::default();
+            wrapper.message = MessageField::some(inner);
+            wrapper
+        });
+        assert_eq!(
+            classify(&message),
+            Some(Content::PhoneOnly {
+                view_once: true,
+                live_location: false,
+                once: None,
+            })
+        );
+    }
+
     #[test]
     fn forwards_use_only_the_destination_timer() {
         let context = {
@@ -21923,6 +22069,7 @@ mod tests {
             edited: true,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: Some(vec![1]),
         };
         let mention = MentionRef {
@@ -23583,7 +23730,7 @@ mod receipt_tests {
         assert_eq!(
             worker
                 .archive
-                .meta("view_once_openable_v2")
+                .meta("view_once_openable_v3")
                 .unwrap()
                 .as_deref(),
             Some("1")
@@ -23674,6 +23821,7 @@ mod receipt_tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
@@ -24692,7 +24840,7 @@ mod receipt_tests {
         let plain = worker.archive.message(group, "plain").unwrap().unwrap();
         worker
             .archive
-            .set_derived(group, "plain", &plain.content, &[], None, false)
+            .set_derived(group, "plain", &plain.content, &[], None, false, None)
             .unwrap();
         let current_mentions = [MentionRef {
             user: "12025550123".into(),
@@ -29720,6 +29868,7 @@ mod chat_removal_tests {
                         reactions: Vec::new(),
                         mentions: Vec::new(),
                         forwarded: false,
+                        forwarded_channel: None,
                         thumbnail: None,
                         raw: Vec::new(),
                         poll_secret: None,
