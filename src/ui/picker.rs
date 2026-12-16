@@ -1659,7 +1659,7 @@ fn add_page(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 ui,
                 gettext(
                     locale,
-                    "Start a pack, then right-click any sticker to add it. Or turn a picture into a sticker.",
+                    "Start a pack, then right-click any sticker to add it. Or turn a picture or a video into a sticker, with a sound if you like.",
                 ),
                 theme::regular(12.5),
                 palette.secondary,
@@ -1677,6 +1677,18 @@ fn add_page(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             .clicked()
             {
                 app.actions.push(Action::PickStickerPicture);
+            }
+            ui.add_space(6.0);
+            if theme::soft_button(
+                ui,
+                palette,
+                Some(Icon::Video),
+                &gettext(locale, "Make a sticker from a video (up to 5 seconds)…"),
+                false,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::PickStickerVideo);
             }
         });
 }
@@ -1938,6 +1950,13 @@ fn paint_tile(
         } else {
             sticker_picture(ui, path, shown);
         }
+    }
+    // A sticker with a sound kept beside it says so, as its bubble does.
+    if crate::backend::sticker_store::sound_sidecar(path).exists() {
+        let badge = Rect::from_center_size(shown.max - vec2(10.0, 10.0), Vec2::splat(18.0));
+        ui.painter()
+            .circle_filled(badge.center(), 9.0, palette.surface);
+        theme::paint_icon(ui, Icon::Volume2, badge, 12.0, palette.text);
     }
 }
 

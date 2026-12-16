@@ -1429,6 +1429,62 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
             );
         });
     }
+    if draft.video.is_some() {
+        let note = if draft.video_seconds > 5.05 {
+            crate::i18n::gettext(
+                locale,
+                "Only the first 5 seconds of the video become the sticker.",
+            )
+        } else {
+            crate::i18n::gettext(locale, "The whole video becomes the sticker.")
+        };
+        theme::paragraph(ui, note, theme::regular(12.5), palette.secondary);
+    }
+    // A sound makes it an audio sticker. It was trimmed to ten seconds
+    // when chosen, so what is shown here is what will be sent.
+    match &draft.sound {
+        None => {
+            if theme::soft_button(
+                ui,
+                &palette,
+                Some(Icon::Music),
+                &crate::i18n::gettext(locale, "Add a sound (up to 10 seconds)…"),
+                false,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::PickStickerSound);
+            }
+        }
+        Some(sound) => {
+            let seconds = format!("{:.1}", sound.seconds);
+            let seconds = seconds.strip_suffix(".0").unwrap_or(&seconds);
+            let mut line = format!("{} · {seconds}s", sound.name);
+            if let Some(from) = sound.trimmed_from {
+                let from = format!("{from:.0}");
+                line.push_str(
+                    &crate::i18n::gettext(locale, " (trimmed from {seconds}s)")
+                        .replace("{seconds}", &from),
+                );
+            }
+            ui.horizontal(|ui| {
+                theme::icon(ui, Icon::Music, 15.0, palette.secondary);
+                theme::text(ui, line, theme::regular(13.0), palette.text);
+                if theme::icon_button(
+                    ui,
+                    Icon::X,
+                    14.0,
+                    palette.dim,
+                    palette.text,
+                    &crate::i18n::gettext(locale, "Remove the sound"),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::ClearStickerSound);
+                }
+            });
+        }
+    }
     Frame::new()
         .fill(palette.surface)
         .corner_radius(CornerRadius::same(theme::RADIUS))

@@ -207,12 +207,14 @@ fn card(
             }
             if toast.dragging {
                 toast.drag_offset += click.drag_delta().x;
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                // The normal arrow while swiping, never the four-arrow
+                // move cursor Grab/Grabbing map to on some platforms.
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
                 if click.drag_stopped() {
                     toast.release_drag();
                 }
             } else if click.hovered() && !toast.exiting {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
             }
             if click.clicked() && !toast.exiting {
                 events.push(ToastEvent::Open(toast.id));

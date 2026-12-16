@@ -379,7 +379,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             }
             ui.add_space(GAP);
             ui.vertical_centered(|ui| {
-                super::accounts::avatar_button(app, ui, AVATAR).tab_stop(Stop::Profile);
+                let avatar =
+                    super::accounts::avatar_button(app, ui, AVATAR).tab_stop(Stop::Profile);
+                // The profile mark follows the copied app too: a brand
+                // ring in its plate shape (Instagram's story ring,
+                // Discord's squircle, LINE's extra-round corner, a
+                // circle for WhatsApp and Telegram). Plain themes keep
+                // the bare avatar.
+                let style = theme::AppIconStyle::from_choice(app.settings.theme);
+                if style.special() {
+                    let ring = avatar.rect.expand(2.5);
+                    ui.painter().rect_stroke(
+                        ring,
+                        style.plate_radius(ring.width()),
+                        egui::Stroke::new(2.0, style.gradient(&palette).0),
+                        egui::StrokeKind::Outside,
+                    );
+                }
             });
         });
     });
@@ -392,18 +408,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     }
 }
 
-/// The button that brings the hidden chat list back.
+/// The button that brings the hidden chat list back. Its glyph follows
+/// the copied app like every other rail mark: LINE's menu lines,
+/// Telegram's back arrow, Discord's server grid, Instagram's house.
 fn show_list_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
+    let style = theme::AppIconStyle::from_choice(app.settings.theme);
+    let icon = match style {
+        theme::AppIconStyle::Plain | theme::AppIconStyle::WhatsApp => Icon::PanelLeft,
+        theme::AppIconStyle::Line => Icon::NavMenuLines,
+        theme::AppIconStyle::Telegram => Icon::ArrowLeft,
+        theme::AppIconStyle::Discord => Icon::NavGrid,
+        theme::AppIconStyle::Instagram => Icon::NavHouse,
+    };
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), CELL),
         egui::Layout::centered_and_justified(egui::Direction::TopDown),
         |ui| {
             if theme::icon_button(
                 ui,
-                Icon::PanelLeft,
+                icon,
                 18.0,
-                palette.secondary,
-                palette.text,
+                style.unlit_tint(palette),
+                style.hover_tint(palette),
                 &super::keys::label(&crate::i18n::gettext(
                     app.locale,
                     "Show the chat list (Ctrl+B)",
@@ -431,6 +457,107 @@ fn snap_to_pixels(rect: Rect, pixels_per_point: f32) -> Rect {
     Rect::from_min_size(min, rect.size())
 }
 
+/// A destination's glyph (outline at rest, filled while lit) in the
+/// copied app's own navigation vocabulary, so the whole rail changes
+/// with a special theme and not only Pesan/Chats or the plate colour:
+///
+/// - WhatsApp: chat bubble, phone, status ring, people, megaphone.
+/// - LINE: square chat bubble, phone in a circle, VOOM's play square,
+///   Home's house, TODAY's newspaper; its green plate does the rest.
+/// - Telegram: paper plane, phone with waves, dashed story ring,
+///   people pair, broadcast waves, mentions "@", saved-messages
+///   bookmark in a circle.
+/// - Discord: message bubble, headset, notification bell, discover
+///   compass, channel hash, inbox tray, pin, archive box, shield,
+///   "you" circle-user, on its blurple squircle plate.
+/// - Instagram: DM paper plane, video camera, story ring, explore
+///   grid, reels play square, activity heart, saved bookmark, archive
+///   clock, lock in a ring, hamburger menu, on the gradient plate.
+///
+/// Destinations a copied app has no mark for (unread everywhere,
+/// starred, archived, locked) take that app's nearest utility glyph;
+/// the tooltip still names the destination. Plain themes keep the
+/// quiet WhatsApp-shaped set they always had.
+fn nav_glyph(style: theme::AppIconStyle, destination: Destination) -> (Icon, Icon) {
+    use theme::AppIconStyle as Style;
+    match destination {
+        Destination::Chats => match style {
+            Style::Plain | Style::WhatsApp => (Icon::NavChat, Icon::NavChatFill),
+            Style::Line => (Icon::NavMessageSquare, Icon::NavMessageSquareFill),
+            Style::Telegram => (Icon::Send, Icon::NavPlaneFill),
+            Style::Discord => (Icon::MessageCircle, Icon::NavMessageCircleFill),
+            Style::Instagram => (Icon::NavDmPlane, Icon::NavDmPlaneFill),
+        },
+        Destination::Calls => match style {
+            Style::Plain | Style::WhatsApp => (Icon::Phone, Icon::NavPhoneFill),
+            Style::Line => (Icon::NavPhoneCircle, Icon::NavPhoneCircleFill),
+            Style::Telegram => (Icon::NavPhoneWaves, Icon::NavPhoneWavesFill),
+            Style::Discord => (Icon::NavHeadset, Icon::NavHeadsetFill),
+            Style::Instagram => (Icon::Video, Icon::NavVideoFill),
+        },
+        Destination::Updates => match style {
+            Style::Plain | Style::WhatsApp => (Icon::NavStatus, Icon::NavStatusFill),
+            Style::Line => (Icon::NavSquarePlay, Icon::NavSquarePlayFill),
+            Style::Telegram => (Icon::CircleDashed, Icon::NavCircleDashedFill),
+            Style::Discord => (Icon::Bell, Icon::NavBellFill),
+            Style::Instagram => (Icon::NavRingDot, Icon::NavRingDotFill),
+        },
+        Destination::Communities => match style {
+            Style::Plain | Style::WhatsApp => (Icon::Users, Icon::NavUsersFill),
+            Style::Line => (Icon::NavHouse, Icon::NavHouseFill),
+            Style::Telegram => (Icon::NavUsersPair, Icon::NavUsersPairFill),
+            Style::Discord => (Icon::NavCompass, Icon::NavCompassFill),
+            Style::Instagram => (Icon::NavGrid, Icon::NavGridFill),
+        },
+        Destination::Channels => match style {
+            Style::Plain | Style::WhatsApp => (Icon::Megaphone, Icon::NavMegaphoneFill),
+            Style::Line => (Icon::NavNewspaper, Icon::NavNewspaperFill),
+            Style::Telegram => (Icon::NavRadio, Icon::NavRadioFill),
+            Style::Discord => (Icon::NavHash, Icon::NavHashFill),
+            Style::Instagram => (Icon::NavSquarePlay, Icon::NavSquarePlayFill),
+        },
+        Destination::AllUnread => match style {
+            Style::Plain => (Icon::Inbox, Icon::Inbox),
+            Style::WhatsApp => (Icon::Inbox, Icon::NavInboxFill),
+            Style::Line => (Icon::Bell, Icon::NavBellFill),
+            Style::Telegram => (Icon::NavAtSign, Icon::NavAtSignFill),
+            Style::Discord => (Icon::NavTray, Icon::NavTrayFill),
+            Style::Instagram => (Icon::Heart, Icon::NavHeartFill),
+        },
+        Destination::Starred => match style {
+            Style::Plain | Style::WhatsApp => (Icon::Star, Icon::StarFill),
+            Style::Line => (Icon::Heart, Icon::NavHeartFill),
+            Style::Telegram => (Icon::NavSavedCircle, Icon::NavSavedCircleFill),
+            Style::Discord => (Icon::Pin, Icon::NavPinFill),
+            Style::Instagram => (Icon::NavBookmark, Icon::NavBookmarkFill),
+        },
+        Destination::Archived => match style {
+            Style::Plain => (Icon::Archive, Icon::Archive),
+            Style::WhatsApp => (Icon::Archive, Icon::NavArchiveFill),
+            Style::Line => (Icon::NavFolder, Icon::NavFolderFill),
+            Style::Telegram => (Icon::NavArchiveCircle, Icon::NavArchiveCircleFill),
+            Style::Discord => (Icon::NavBox, Icon::NavBoxFill),
+            Style::Instagram => (Icon::Clock, Icon::NavClockFill),
+        },
+        Destination::Locked => match style {
+            Style::Plain => (Icon::Lock, Icon::Lock),
+            Style::WhatsApp => (Icon::Lock, Icon::NavLockFill),
+            Style::Line => (Icon::NavKey, Icon::NavKeyFill),
+            Style::Telegram => (Icon::EyeOff, Icon::NavEyeOffFill),
+            Style::Discord => (Icon::Shield, Icon::NavShieldFill),
+            Style::Instagram => (Icon::NavLockRound, Icon::NavLockRoundFill),
+        },
+        Destination::Settings => match style {
+            Style::Plain => (Icon::Settings, Icon::Settings),
+            Style::WhatsApp => (Icon::Settings, Icon::NavSettingsFill),
+            Style::Line => (Icon::NavSliders, Icon::NavSlidersFill),
+            Style::Telegram => (Icon::User, Icon::NavUserFill),
+            Style::Discord => (Icon::NavCircleUser, Icon::NavCircleUserFill),
+            Style::Instagram => (Icon::NavMenuLines, Icon::NavMenuLinesFill),
+        },
+    }
+}
+
 /// One destination: its icon on a rounded plate, lit as the selected chat
 /// row is while the window shows it, with its name and shortcut in the
 /// tooltip, in a cell `height` points tall.
@@ -443,17 +570,14 @@ fn destination_button(
 ) {
     let lit = destination.lit(app);
     // The special themes dress the rail as their app does: plate shape,
-    // brand gradient and tints from the style, and a glyph or two swapped
-    // below (Telegram's paper plane for Chats, Instagram's heart for
-    // Updates).
+    // brand gradient and tints from the style, and every destination's
+    // glyph swapped for that app's own mark (`nav_glyph`).
     let style = theme::AppIconStyle::from_choice(app.settings.theme);
     let mut badge = 0;
-    let (mut icon, mut filled, stop, label) = match destination {
+    let (stop, label) = match destination {
         Destination::Chats => {
             badge = app.unread_chats(crate::model::ChatFilter::All) as u32;
             (
-                Icon::NavChat,
-                Icon::NavChatFill,
                 Stop::Chats,
                 format!(
                     "{} ({})",
@@ -464,16 +588,9 @@ fn destination_button(
         }
         Destination::Channels => {
             badge = app.unread_chats(crate::model::ChatFilter::Channels) as u32;
-            (
-                Icon::Megaphone,
-                Icon::NavMegaphoneFill,
-                Stop::Chats,
-                gettext(app.locale, "Channels").into_owned(),
-            )
+            (Stop::Chats, gettext(app.locale, "Channels").into_owned())
         }
         Destination::Calls => (
-            Icon::Phone,
-            Icon::NavPhoneFill,
             Stop::Calls,
             format!(
                 "{} ({})",
@@ -482,8 +599,6 @@ fn destination_button(
             ),
         ),
         Destination::Updates => (
-            Icon::NavStatus,
-            Icon::NavStatusFill,
             Stop::Updates,
             format!(
                 "{} ({})",
@@ -498,8 +613,6 @@ fn destination_button(
                 .map(|c| app.community_unread(c))
                 .sum::<usize>() as u32;
             (
-                Icon::Users,
-                Icon::NavUsersFill,
                 Stop::Communities,
                 format!(
                     "{} ({})",
@@ -512,34 +625,20 @@ fn destination_button(
             // As the app icon counts them: a muted number's chats stay out.
             badge = app.unread_chat_count_everywhere();
             (
-                Icon::Inbox,
-                Icon::Inbox,
                 Stop::AllUnread,
                 gettext(app.locale, "Unread in every account").into_owned(),
             )
         }
         Destination::Starred => (
-            Icon::Star,
-            Icon::StarFill,
             Stop::Starred,
             gettext(app.locale, "Starred messages").into_owned(),
         ),
         Destination::Archived => {
             // The count the Archived chip carried: archived chats unread.
             badge = app.archived_unread() as u32;
-            (
-                Icon::Archive,
-                Icon::Archive,
-                Stop::Archived,
-                gettext(app.locale, "Archived").into_owned(),
-            )
+            (Stop::Archived, gettext(app.locale, "Archived").into_owned())
         }
-        Destination::Locked => (
-            Icon::Lock,
-            Icon::Lock,
-            Stop::Locked,
-            gettext(app.locale, "Locked").into_owned(),
-        ),
+        Destination::Locked => (Stop::Locked, gettext(app.locale, "Locked").into_owned()),
         // Same as before the rail: the label says what the click does now.
         Destination::Settings => {
             let text = if lit {
@@ -547,31 +646,12 @@ fn destination_button(
             } else {
                 crate::i18n::gettext(app.locale, "Settings (Ctrl+,)")
             };
-            (
-                Icon::Settings,
-                Icon::Settings,
-                Stop::Settings,
-                super::keys::label(&text),
-            )
+            (Stop::Settings, super::keys::label(&text))
         }
     };
-    // Glyphs that follow the copied app: Telegram leads with its paper
-    // plane, Instagram marks Updates with its heart, and its Chats with
-    // the plain DM bubble. The tooltip still names the destination.
-    match (style, destination) {
-        (theme::AppIconStyle::Telegram, Destination::Chats) => {
-            icon = Icon::Send;
-            filled = Icon::NavPlaneFill;
-        }
-        (theme::AppIconStyle::Instagram, Destination::Updates) => {
-            icon = Icon::Heart;
-            filled = Icon::NavHeartFill;
-        }
-        (theme::AppIconStyle::Instagram, Destination::Chats) => {
-            icon = Icon::MessageCircle;
-        }
-        _ => {}
-    }
+    // Every glyph follows the copied app, not only Chats: see
+    // `nav_glyph`. The tooltip still names the destination.
+    let (icon, filled) = nav_glyph(style, destination);
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     // On the physical pixel grid, as egui rounds its own filled rects:
     // a plate centred between pixels (a fractional window height or
@@ -684,6 +764,71 @@ mod tests {
         // Already on the grid: unmoved.
         let on_grid = Rect::from_min_size(egui::pos2(6.4, 10.4), Vec2::splat(PLATE));
         assert_eq!(snap_to_pixels(on_grid, 1.25), on_grid);
+    }
+
+    /// Every destination's glyph changes with every special theme, not
+    /// only Chats: no two special themes share a destination's
+    /// outline/filled pair, and within one theme no two destinations
+    /// share an outline, so the rail never shows the same mark twice.
+    #[test]
+    fn every_nav_glyph_changes_with_the_special_theme() {
+        use theme::AppIconStyle as Style;
+        let destinations = [
+            Destination::Chats,
+            Destination::Channels,
+            Destination::Calls,
+            Destination::Updates,
+            Destination::Communities,
+            Destination::AllUnread,
+            Destination::Starred,
+            Destination::Archived,
+            Destination::Locked,
+            Destination::Settings,
+        ];
+        let special = [
+            Style::WhatsApp,
+            Style::Line,
+            Style::Telegram,
+            Style::Discord,
+            Style::Instagram,
+        ];
+        for destination in destinations {
+            let pairs: Vec<(Icon, Icon)> = special
+                .iter()
+                .map(|style| nav_glyph(*style, destination))
+                .collect();
+            for (index, pair) in pairs.iter().enumerate() {
+                assert!(
+                    !pairs[..index].contains(pair),
+                    "{destination:?} repeats {pair:?} across special themes"
+                );
+                assert_ne!(
+                    pair.0, pair.1,
+                    "{destination:?} has no filled lit glyph in a special theme"
+                );
+            }
+        }
+        for style in special {
+            let outlines: Vec<Icon> = destinations
+                .iter()
+                .map(|destination| nav_glyph(style, *destination).0)
+                .collect();
+            for (index, outline) in outlines.iter().enumerate() {
+                assert!(
+                    !outlines[..index].contains(outline),
+                    "{style:?} shows {outline:?} for two destinations"
+                );
+            }
+        }
+        // Plain themes keep the set they always had.
+        assert_eq!(
+            nav_glyph(Style::Plain, Destination::Chats),
+            (Icon::NavChat, Icon::NavChatFill)
+        );
+        assert_eq!(
+            nav_glyph(Style::Plain, Destination::Settings),
+            (Icon::Settings, Icon::Settings)
+        );
     }
 
     fn app() -> (tempfile::TempDir, App) {

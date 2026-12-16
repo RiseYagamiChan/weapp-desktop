@@ -585,7 +585,7 @@ fn sections(app: &App) -> Vec<Section> {
         |settings| &mut settings.notifications,
     );
     if app.account().settings.notifications {
-        let (title, description) = sound_text(locale, false);
+        let (title, description) = sound_text(locale, crate::settings::SoundKind::Message);
         notifications.toggle(
             translated(locale, "Show message content in notifications"),
             translated(locale, "When off, they say only “New message”."),
@@ -678,7 +678,9 @@ fn sections(app: &App) -> Vec<Section> {
                 },
             );
         }
-        notifications.row(title, description, |ui, app| sound_control(ui, app, false));
+        notifications.row(title, description, |ui, app| {
+            sound_control(ui, app, crate::settings::SoundKind::Message)
+        });
         notifications.row(
             translated(locale, "Limit repeat notifications"),
             translated(
@@ -716,8 +718,14 @@ fn sections(app: &App) -> Vec<Section> {
             ),
             |settings| &mut settings.group_sounds,
         );
-        let (title, description) = sound_text(locale, true);
-        notifications.row(title, description, |ui, app| sound_control(ui, app, true));
+        let (title, description) = sound_text(locale, crate::settings::SoundKind::Mention);
+        notifications.row(title, description, |ui, app| {
+            sound_control(ui, app, crate::settings::SoundKind::Mention)
+        });
+        let (title, description) = sound_text(locale, crate::settings::SoundKind::Call);
+        notifications.row(title, description, |ui, app| {
+            sound_control(ui, app, crate::settings::SoundKind::Call)
+        });
     }
 
     let mut devices = Section::new(translated(locale, "Audio and video"));
@@ -2219,14 +2227,19 @@ fn account_toggle(
 /// Title and description of the sound for new messages or for mentions and
 /// replies to us, as Pidgin plays one sound for messages and alerts when a
 /// chat says your name.
-fn sound_text(locale: Locale, mention: bool) -> (Text, Text) {
-    if mention {
-        (
+fn sound_text(locale: Locale, kind: crate::settings::SoundKind) -> (Text, Text) {
+    match kind {
+        crate::settings::SoundKind::Message => {
+            (translated(locale, "Message sound"), Text::default())
+        }
+        crate::settings::SoundKind::Mention => (
             translated(locale, "Mention sound"),
             translated(locale, "When a group mentions you or replies to you."),
-        )
-    } else {
-        (translated(locale, "Message sound"), Text::default())
+        ),
+        crate::settings::SoundKind::Call => (
+            translated(locale, "Call ringtone"),
+            translated(locale, "When someone calls you."),
+        ),
     }
 }
 
@@ -2338,20 +2351,27 @@ fn toast_position_picker(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
-fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
+fn sound_control(ui: &mut egui::Ui, app: &mut App, kind: crate::settings::SoundKind) {
     use crate::i18n::{gettext, pgettext};
-    use crate::settings::NotificationSound;
+    use crate::settings::{NotificationSound, SoundKind};
     let palette = app.palette;
     let locale = app.locale;
-    let current = if mention {
-        app.settings.mention_sound.clone()
-    } else {
-        app.settings.message_sound.clone()
+    let current = match kind {
+        SoundKind::Message => app.settings.message_sound.clone(),
+        SoundKind::Mention => app.settings.mention_sound.clone(),
+        SoundKind::Call => app.settings.call_sound.clone(),
     };
-    let mut choices: Vec<(NotificationSound, std::borrow::Cow<'static, str>)> = vec![
-        (NotificationSound::Receive, "Pidgin".into()),
-        (NotificationSound::Alert, gettext(locale, "Pidgin alert")),
-    ];
+    // A ringtone loops a synthesised tone over its cycle, so the call
+    // picker offers those and silence, not files or the system sound.
+    let mut choices: Vec<(NotificationSound, std::borrow::Cow<'static, str>)> =
+        if kind == SoundKind::Call {
+            Vec::new()
+        } else {
+            vec![
+                (NotificationSound::Receive, "Pidgin".into()),
+                (NotificationSound::Alert, gettext(locale, "Pidgin alert")),
+            ]
+        };
     // We-App's own synthesised tones.
     choices.extend(
         crate::settings::NotificationTone::ALL
@@ -2385,7 +2405,7 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
     {
         app.actions.push(Action::PreviewSound(current.clone()));
     }
-    let response = egui::ComboBox::from_id_salt(("notification-sound", mention))
+    let response = egui::ComboBox::from_id_salt(("notification-sound", kind as u8))
         .selected_text(selected)
         .width(170.0_f32.min(ui.available_width()))
         .show_ui(ui, |ui| {
@@ -2397,14 +2417,15 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
                         app.actions.push(Action::PreviewSound(sound.clone()));
                     }
                     app.actions
-                        .push(Action::SetNotificationSound { mention, sound });
+                        .push(Action::SetNotificationSound { kind, sound });
                 }
             }
-            if ui
-                .selectable_label(false, gettext(locale, "Choose a file…"))
-                .clicked()
+            if kind != SoundKind::Call
+                && ui
+                    .selectable_label(false, gettext(locale, "Choose a file…"))
+                    .clicked()
             {
-                app.actions.push(Action::PickNotificationSound { mention });
+                app.actions.push(Action::PickNotificationSound { kind });
             }
         });
     theme::reveal_focus(&response.response);
@@ -2684,7 +2705,7 @@ mod tests {
         window.toggle("Check for updates", "Ask GitHub once a day.", |settings| {
             &mut settings.check_for_updates
         });
-        let (title, description) = sound_text(locale, false);
+        let (title, description) = sound_text(locale, crate::settings::SoundKind::Message);
         window.row(title, description, |_, _| {});
         window.toggle(
             translated(locale, "Play sounds for group messages"),
