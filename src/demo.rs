@@ -1842,6 +1842,7 @@ fn statuses_sample(app: &mut App) {
             viewed,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         }
     };
     let picture = |path: Option<std::path::PathBuf>, caption: Option<&str>| {
@@ -1936,6 +1937,7 @@ fn rtl_statuses_sample(app: &mut App) {
         viewed: false,
         download_failed: false,
         group: None,
+        viewers: Vec::new(),
     };
     app.statuses.retain(|status| status.sender != SAMPLES[3].id);
     app.statuses
