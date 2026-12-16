@@ -5843,6 +5843,24 @@ msgstr "Posting status grup"
 msgid "Write a status for this group"
 msgstr "Tulis status buat grup ini"
 
+msgid "Add a photo or video"
+msgstr "Tambah foto atau video"
+
+msgid "Change photo or video"
+msgstr "Ganti foto atau video"
+
+msgid "Remove media"
+msgstr "Hapus media"
+
+msgid "Choose a photo or video for the group status"
+msgstr "Pilih foto atau video buat status grup"
+
+msgid "Photos and videos"
+msgstr "Foto dan video"
+
+msgid "A group status photo or video must be a picture or an MP4 video"
+msgstr "Foto atau video status grup harus berupa gambar atau video MP4"
+
 msgid "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat"
 msgstr "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat"
 

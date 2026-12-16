@@ -8287,7 +8287,12 @@ impl Worker {
                 preview,
                 view_once,
             } => self.send_text(chat, text, quoting, mentions, preview, view_once),
-            Command::SendGroupStatus { chat, text } => self.send_group_status(chat, text),
+            Command::SendGroupStatus { chat, text, media } => {
+                self.send_group_status(chat, text, media)
+            }
+            Command::PickGroupStatusMedia { chat, token } => {
+                self.pick_group_status_media(chat, token)
+            }
             Command::GroupStatusFailed { error } => self.emit(Event::Error(error)),
             Command::FetchLinkPreview { url } => self.fetch_link_preview(url),
             Command::SendLocation {
@@ -11017,11 +11022,36 @@ impl Worker {
         }));
     }
 
-    /// Posts a text status only this group's members see: the status
-    /// content wrapped in `groupStatusMessageV2`, sent to the group
-    /// itself (not `status@broadcast`), so it never reaches contacts
-    /// outside the group. Nothing is filed in the chat.
-    fn send_group_status(&mut self, chat: ChatId, text: String) {
+    /// Picks a photo or video for a group status with the desktop
+    /// picker. Only kinds WhatsApp shows inline are offered: a picture
+    /// it can carry as an image, or an MP4 as a video.
+    fn pick_group_status_media(&self, chat: ChatId, token: u64) {
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let locale = self.locale;
+        tokio::task::spawn_blocking(move || {
+            let path = rfd::FileDialog::new()
+                .set_title(crate::i18n::gettext(
+                    locale,
+                    "Choose a photo or video for the group status",
+                ))
+                .add_filter(
+                    crate::i18n::gettext(locale, "Photos and videos"),
+                    &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "mp4"],
+                )
+                .pick_file();
+            let _ = events.send(Event::GroupStatusMediaPicked { chat, token, path });
+            waker.wake();
+        });
+    }
+
+    /// Posts a status only this group's members see: the status content
+    /// wrapped in `groupStatusMessageV2`, sent to the group itself (not
+    /// `status@broadcast`), so it never reaches contacts outside the
+    /// group. The content is the text alone, or the photo or video at
+    /// `media` — uploaded the way a chat attachment is, with the text as
+    /// its caption. Nothing is filed in the chat.
+    fn send_group_status(&mut self, chat: ChatId, text: String, media: Option<PathBuf>) {
         let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
             self.emit(Event::Error(
                 crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
@@ -11034,28 +11064,80 @@ impl Worker {
             ));
             return;
         }
-        let mut inner = wa::Message::default();
-        inner.extended_text_message = MessageField::some({
-            let mut proto = wa::message::ExtendedTextMessage::default();
-            proto.text = Some(text);
-            proto.background_argb = Some(0xFF1E6E4F);
-            proto.font = Some(wa::message::extended_text_message::FontType::SYSTEM);
-            proto
-        });
-        let mut message = wa::Message::default();
-        message.group_status_message_v2 = MessageField::some({
-            let mut wrapper = wa::message::FutureProofMessage::default();
-            wrapper.message = MessageField::some(inner);
-            wrapper
-        });
         let commands = self.commands.clone();
         let locale = self.locale;
         tokio::spawn(async move {
-            let result = client
-                .send(whatsapp_rust::SendRequest::new(&jid, message))
-                .await
-                .map_err(|error| error.to_string());
-            if let Err(error) = result {
+            let caption = text.trim().to_owned();
+            let send = async {
+                let inner = match &media {
+                    None => {
+                        let mut inner = wa::Message::default();
+                        inner.extended_text_message = MessageField::some({
+                            let mut proto = wa::message::ExtendedTextMessage::default();
+                            proto.text = Some(caption.clone());
+                            proto.background_argb = Some(0xFF1E6E4F);
+                            proto.font = Some(wa::message::extended_text_message::FontType::SYSTEM);
+                            proto
+                        });
+                        inner
+                    }
+                    Some(path) => {
+                        let bytes = tokio::fs::read(path)
+                            .await
+                            .map_err(|error| format!("{}: {error}", path.display()))?;
+                        let mime = mime_guess2::from_path(path)
+                            .first_or_octet_stream()
+                            .to_string();
+                        // Only what WhatsApp shows inline as a status:
+                        // anything else would go as a document, which a
+                        // group status cannot carry.
+                        let picture = matches!(
+                            mime.as_str(),
+                            "image/jpeg" | "image/png" | "image/webp" | "image/bmp" | "image/tiff"
+                        );
+                        if !picture && !whatsapp_video_mime(&mime) {
+                            return Err(crate::i18n::gettext(
+                                locale,
+                                "A group status photo or video must be a picture or an MP4 video",
+                            )
+                            .into_owned());
+                        }
+                        let file_name = path
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned());
+                        let mut prepared = prepare_media(
+                            &client,
+                            bytes,
+                            &mime,
+                            file_name.as_deref(),
+                            false,
+                            false,
+                            None,
+                        )
+                        .await?;
+                        if !caption.is_empty()
+                            && !caption_group_status_media(&mut prepared.message, &caption)
+                        {
+                            return Err(crate::i18n::gettext(
+                                locale,
+                                "A group status photo or video must be a picture or an MP4 video",
+                            )
+                            .into_owned());
+                        }
+                        prepared.message
+                    }
+                };
+                client
+                    .send(whatsapp_rust::SendRequest::new(
+                        &jid,
+                        group_status_message(inner),
+                    ))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok::<(), String>(())
+            }
+            .await;
+            if let Err(error) = send {
                 let _ = commands.send(Command::GroupStatusFailed {
                     error: crate::i18n::gettext(locale, "Could not post the group status: {error}")
                         .replace("{error}", &error),
@@ -15045,6 +15127,33 @@ fn motion_photo_child(base: &wa::Message) -> bool {
             .and_then(|video| video.context_info.as_option())
             .and_then(|context| context.paired_media_type)
             == Some(PairedMediaType::MOTION_PHOTO_CHILD)
+}
+
+/// Wraps status content — a text, image or video message — as a group
+/// status (`groupStatusMessageV2`, a `FutureProofMessage` around the
+/// content). Sent to the group itself, only its members see it.
+fn group_status_message(inner: wa::Message) -> wa::Message {
+    let mut message = wa::Message::default();
+    message.group_status_message_v2 = MessageField::some({
+        let mut wrapper = wa::message::FutureProofMessage::default();
+        wrapper.message = MessageField::some(inner);
+        wrapper
+    });
+    message
+}
+
+/// Puts `caption` on an image or video message, as a group status
+/// carries it. Anything else cannot carry one here, and says so.
+fn caption_group_status_media(message: &mut wa::Message, caption: &str) -> bool {
+    if let Some(image) = message.image_message.as_option_mut() {
+        image.caption = Some(caption.to_owned());
+        true
+    } else if let Some(video) = message.video_message.as_option_mut() {
+        video.caption = Some(caption.to_owned());
+        true
+    } else {
+        false
+    }
 }
 
 /// Whether `base` is the notice that someone mentioned this group in their
@@ -19087,6 +19196,51 @@ mod tests {
             proto
         });
         assert_eq!(classify(&proto), None);
+    }
+
+    /// A group status carries its content inside `groupStatusMessageV2`:
+    /// a photo or video keeps its caption there, and only an image or
+    /// video message can take one.
+    #[test]
+    fn a_group_status_wraps_its_media_with_its_caption() {
+        let mut inner = wa::Message::default();
+        inner.image_message = MessageField::some({
+            let mut proto = wa::message::ImageMessage::default();
+            proto.mimetype = Some("image/jpeg".into());
+            proto
+        });
+        assert!(caption_group_status_media(&mut inner, "halo grup"));
+        let wrapped = group_status_message(inner);
+        let content = wrapped
+            .group_status_message_v2
+            .as_option()
+            .and_then(|wrapper| wrapper.message.as_option())
+            .expect("the content inside the wrapper");
+        assert_eq!(
+            content
+                .image_message
+                .as_option()
+                .and_then(|image| image.caption.as_deref()),
+            Some("halo grup")
+        );
+
+        let mut clip = wa::Message::default();
+        clip.video_message = MessageField::some({
+            let mut proto = wa::message::VideoMessage::default();
+            proto.mimetype = Some("video/mp4".into());
+            proto
+        });
+        assert!(caption_group_status_media(&mut clip, "klip"));
+        assert_eq!(
+            clip.video_message
+                .as_option()
+                .and_then(|video| video.caption.as_deref()),
+            Some("klip")
+        );
+
+        let mut text = wa::Message::default();
+        text.conversation = Some("halo".into());
+        assert!(!caption_group_status_media(&mut text, "caption"));
     }
 
     #[test]

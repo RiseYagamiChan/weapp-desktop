@@ -36,15 +36,16 @@ pub enum ThemeChoice {
     /// macOS's greys, light or dark as the system is, with bubbles shaped as
     /// Messages draws them.
     Messages,
-    /// WhatsApp's own colours, light or dark as the system is.
+    /// WhatsApp's new dark look (or its light one, as the system is):
+    /// `#111B21`, `#25D366` accent, `#005C4B` outgoing bubble.
     WhatsApp,
-    /// LINE's green on white.
+    /// LINE's `#06C755` green on white, blue-grey chat, rounded bubbles.
     Line,
-    /// Telegram's dark blue-greys.
+    /// Telegram's dark blue-greys and `#3390EC` sky accent.
     Telegram,
-    /// Discord's dark greys and blurple.
+    /// Discord's dark greys, `#5865F2` blurple, and no bubbles.
     Discord,
-    /// Instagram's black with its gradient pink and purple.
+    /// Instagram's black, `#E1306C` pink accent, purple rounded bubbles.
     Instagram,
 }
 
@@ -75,6 +76,23 @@ impl ThemeChoice {
             Self::Telegram => "Telegram",
             Self::Discord => "Discord",
             Self::Instagram => "Instagram",
+        }
+    }
+
+    /// The colour the theme picker dots beside the choice's name: the
+    /// copied app's own accent, so the special themes read at a glance.
+    pub fn swatch(self) -> egui::Color32 {
+        use crate::theme::Palette;
+        match self {
+            Self::Dark => Palette::dark().accent,
+            Self::Light => Palette::light().accent,
+            Self::System => Palette::dark().accent,
+            Self::Messages => Palette::messages().accent,
+            Self::WhatsApp => Palette::whatsapp().accent,
+            Self::Line => Palette::line().accent,
+            Self::Telegram => Palette::telegram().accent,
+            Self::Discord => Palette::discord().accent,
+            Self::Instagram => Palette::instagram().accent,
         }
     }
 

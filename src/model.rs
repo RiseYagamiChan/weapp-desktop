@@ -1462,12 +1462,20 @@ impl Content {
     }
 
     /// The whole message as [`Self::summary`] would label it: every line of
-    /// a text or a photo or video caption. Other content has nothing more
-    /// to say than its summary.
+    /// a text or a caption, a document's name and caption, a poll's
+    /// question and answers, a location's name and address. Nothing is cut
+    /// to its first line, so a preview that wraps this shows the message
+    /// whole. Other content has nothing more to say than its summary.
     pub fn full_summary(&self) -> String {
         let captioned = |label: &str, caption: &Option<String>| match caption.as_deref() {
             Some(caption) if !caption.trim().is_empty() => format!("{label}: {caption}"),
             _ => label.to_owned(),
+        };
+        // A label line with the whole caption under it, for content whose
+        // summary already names something (a file, a pack) before it.
+        let under = |head: String, caption: &Option<String>| match caption.as_deref() {
+            Some(caption) if !caption.trim().is_empty() => format!("{head}\n{caption}"),
+            _ => head,
         };
         match self.effective() {
             Self::Text { text, .. } | Self::Interactive { text, .. } => text.clone(),
@@ -1475,6 +1483,39 @@ impl Content {
             Self::Video {
                 caption, gif, note, ..
             } => captioned(video_label(*gif, *note), caption),
+            Self::Document {
+                file_name, caption, ..
+            } => under(format!("Document: {file_name}"), caption),
+            Self::StickerPack { name, caption, .. } => {
+                under(format!("Sticker pack: {name}"), caption)
+            }
+            Self::Location { name, address, .. } => {
+                let head = match name.as_deref().filter(|name| !name.trim().is_empty()) {
+                    Some(name) => format!("Location: {name}"),
+                    None => match address.as_deref().filter(|a| !a.trim().is_empty()) {
+                        Some(address) => format!("Location: {address}"),
+                        None => "Location".to_owned(),
+                    },
+                };
+                match (name.as_deref(), address.as_deref()) {
+                    (Some(name), Some(address))
+                        if !address.trim().is_empty() && address != name =>
+                    {
+                        format!("{head}\n{address}")
+                    }
+                    _ => head,
+                }
+            }
+            Self::Poll {
+                question, options, ..
+            } => {
+                let mut full = format!("Poll: {question}");
+                for option in options {
+                    full.push_str("\n\u{2022} ");
+                    full.push_str(option);
+                }
+                full
+            }
             _ => self.summary(),
         }
     }
@@ -3145,10 +3186,16 @@ pub enum Action {
         /// Send as a view-once text (WhatsApp's newest view-once kind).
         view_once: bool,
     },
-    /// Posts the composer's text as a status only this group sees.
+    /// Posts a status only this group sees: the text alone, or a photo or
+    /// video with the text as its caption when `media` names a file.
     SendGroupStatus {
         chat: ChatId,
         text: String,
+        media: Option<PathBuf>,
+    },
+    /// Picks a photo or video for this group's status draft.
+    PickGroupStatusMedia {
+        chat: ChatId,
     },
     /// Sends a spot as a location message.
     SendLocation {
@@ -4808,6 +4855,37 @@ mod tests {
             waveform: Vec::new(),
         };
         assert_eq!(voice.full_summary(), voice.summary());
+        // A document keeps its name and every caption line; the one-line
+        // summary names the file alone.
+        assert_eq!(
+            Content::Document {
+                media: media(),
+                file_name: "rapor.pdf".into(),
+                caption: Some("baris satu\nbaris dua".into()),
+                pages: None,
+            }
+            .full_summary(),
+            "Document: rapor.pdf\nbaris satu\nbaris dua"
+        );
+        assert_eq!(
+            Content::Poll {
+                question: "Makan di mana?\nBesok".into(),
+                options: vec!["Warung".into(), "Kafe".into()],
+                state: PollState::default(),
+            }
+            .full_summary(),
+            "Poll: Makan di mana?\nBesok\n\u{2022} Warung\n\u{2022} Kafe"
+        );
+        assert_eq!(
+            Content::Location {
+                latitude: 0.0,
+                longitude: 0.0,
+                name: Some("Sekolah".into()),
+                address: Some("Jl. Merdeka 1".into()),
+            }
+            .full_summary(),
+            "Location: Sekolah\nJl. Merdeka 1"
+        );
     }
 
     #[test]

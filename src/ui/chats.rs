@@ -2246,6 +2246,9 @@ fn long_press_preview(
     // Full room contents in preview mode. Loading history only — the
     // chat is never opened and never marked read.
     app.preview_load(&chat.id);
+    // The preview is the room whole, so every bubble carries the full
+    // message: every line of a text, and media with its label and whole
+    // caption — never the one-line summary a chat row shows.
     let messages: Vec<(bool, Option<String>, String)> = app
         .conversations
         .get(&chat.id)
@@ -2258,7 +2261,9 @@ fn long_press_preview(
                         message.from_me,
                         message.sender_name.clone(),
                         crate::markup::plain(
-                            &app.resolve_mention_tokens(&message.summary_in(app.locale)),
+                            &app.resolve_mention_tokens(
+                                &message.content.full_summary_in(app.locale),
+                            ),
                             &[],
                         ),
                     )
@@ -2366,7 +2371,7 @@ fn long_press_preview(
                                         .corner_radius(egui::CornerRadius::same(10))
                                         .inner_margin(Margin::symmetric(10, 6))
                                         .show(ui, |ui| {
-                                            ui.set_max_width(preview_width - 110.0);
+                                            ui.set_max_width(preview_width - 84.0);
                                             ui.vertical(|ui| {
                                                 ui.spacing_mut().item_spacing.y = 1.0;
                                                 if !from_me && let Some(name) = sender {

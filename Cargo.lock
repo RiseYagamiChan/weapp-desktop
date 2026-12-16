@@ -2283,14 +2283,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastframe-dirs"
-version = "0.20.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
-dependencies = [
- "directories",
-]
-
-[[package]]
 name = "fastframe-dock"
 version = "0.20.0"
 source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
@@ -2510,22 +2502,6 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-bidi",
-]
-
-[[package]]
-name = "fastframe-update"
-version = "0.20.0"
-source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
-dependencies = [
- "anyhow",
- "fastframe-dirs",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "sha2",
- "url",
- "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8244,7 +8220,7 @@ dependencies = [
 
 [[package]]
 name = "we-app"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "aes 0.9.3",
  "anyhow",
@@ -8280,7 +8256,6 @@ dependencies = [
  "fastframe-titlebar",
  "fastframe-tray",
  "fastframe-ui",
- "fastframe-update",
  "gethostname",
  "getrandom 0.4.3",
  "hkdf",

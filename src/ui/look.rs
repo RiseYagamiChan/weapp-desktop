@@ -84,8 +84,10 @@ fn colors(palette: &Palette) -> Colors {
 /// ZapFast's corners, type and density.
 fn shape(palette: &Palette) -> Shape {
     let mut shape = Shape {
-        radius: f32::from(theme::RADIUS_SMALL + 2),
-        radius_lg: f32::from(theme::RADIUS),
+        // Corners follow the app the theme copies: Discord nearly square,
+        // LINE and Instagram generously round (see `Palette::corner_radius`).
+        radius: f32::from(palette.corner_radius()),
+        radius_lg: f32::from(palette.corner_radius() + 2),
         type_scale: TypeScale::for_base_size(14.0),
         elevation: Elevation::uniform(
             ShadowShape::from(palette.bubble_shadow()),

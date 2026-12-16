@@ -1661,10 +1661,39 @@ enum FormatAction {
     Numbered,
 }
 
+/// The `-` of every bulleted line in the composer, as `(byte, char)`
+/// indices: a line that opens (after a quote's `> ` and any indent) with
+/// `- `, the way WhatsApp writes a bullet. Lines inside a ``` block are
+/// code, not a list. The buffer keeps `- ` so the sent message carries
+/// WhatsApp's own format; the composer only draws it as a thick dot.
+fn bullet_markers(text: &str) -> Vec<(usize, usize)> {
+    let mut markers = Vec::new();
+    let mut in_block = false;
+    let mut byte = 0;
+    let mut chars = 0;
+    for line in text.split('\n') {
+        if line.trim() == "```" {
+            in_block = !in_block;
+        } else if !in_block {
+            let body = line.strip_prefix("> ").unwrap_or(line);
+            let indent = body.len() - body.trim_start_matches([' ', '\t']).len();
+            if body[indent..].starts_with("- ") {
+                let at = byte + (line.len() - body.len()) + indent;
+                markers.push((at, chars + text[byte..at].chars().count()));
+            }
+        }
+        byte += line.len() + 1;
+        chars += line.chars().count() + 1;
+    }
+    markers
+}
+
 /// Live WhatsApp formatting for the composer: `*bold*`, `_italic_`,
 /// `~strikethrough~`, ```` ```mono``` ```` and `` `code` `` render styled
-/// as typed, with the markers transparent. The buffer keeps the
-/// markers, so deleting one reverts to plain text by itself.
+/// as typed, with the markers transparent. A bulleted line's `-` goes
+/// transparent too, and a thick dot is painted where it stands (see
+/// [`bullet_markers`]). The buffer keeps the markers, so deleting one
+/// reverts to plain text by itself.
 fn composer_styles(
     text: &str,
     base: &egui::TextFormat,
@@ -1754,7 +1783,7 @@ fn composer_styles(
     }
     let mut found = Vec::new();
     scan(text, 0..text.len(), Flags::default(), &mut found);
-    found
+    let mut styles: Vec<(usize, usize, egui::TextFormat)> = found
         .into_iter()
         .map(|(start, end, flags, marker)| {
             let mut format = base.clone();
@@ -1774,7 +1803,16 @@ fn composer_styles(
             }
             (start, end, format)
         })
-        .collect()
+        .collect();
+    // Last, so a bullet's `-` stays transparent whatever inline style
+    // also covers it; the dot painted over it is the marker the reader
+    // sees, while `- ` stays in the buffer for WhatsApp.
+    for (at, _) in bullet_markers(text) {
+        let mut format = base.clone();
+        format.color = egui::Color32::TRANSPARENT;
+        styles.push((at, at + 1, format));
+    }
+    styles
 }
 
 /// The next list item for Shift+Enter in the composer: after `1. ` comes
@@ -1789,19 +1827,25 @@ fn next_list_item(composer: &str, caret: usize) -> Option<(String, usize)> {
         line_start -= 1;
     }
     let line: String = chars[line_start..caret].iter().collect();
-    let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let (indent, body) = line.split_at(indent_len);
+    // A quoted list keeps its quote on the next line, as the bullet dot
+    // in the composer already allows for.
+    let (quote, rest) = match line.strip_prefix("> ") {
+        Some(rest) => ("> ", rest),
+        None => ("", line.as_str()),
+    };
+    let indent_len = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    let (indent, body) = rest.split_at(indent_len);
     for marker in ["- ", "* ", "\u{2022} ", "\u{25e6} "] {
         if let Some(rest) = body.strip_prefix(marker) {
             if rest.trim().is_empty() {
                 return Some((String::new(), line.chars().count()));
             }
-            return Some((format!("\n{indent}{marker}"), 0));
+            return Some((format!("\n{quote}{indent}{marker}"), 0));
         }
     }
     // A lone "-" the reader just typed is a bullet waiting for its space.
     if body == "-" {
-        return Some((format!(" \n{indent}- "), 0));
+        return Some((format!(" \n{quote}{indent}- "), 0));
     }
     let digits: String = body.chars().take_while(char::is_ascii_digit).collect();
     if !digits.is_empty() {
@@ -1811,7 +1855,7 @@ fn next_list_item(composer: &str, caret: usize) -> Option<(String, usize)> {
                     return Some((String::new(), line.chars().count()));
                 }
                 let next = digits.parse::<u64>().ok()?.saturating_add(1);
-                return Some((format!("\n{indent}{next}{sep}"), 0));
+                return Some((format!("\n{quote}{indent}{next}{sep}"), 0));
             }
         }
     }
@@ -2343,6 +2387,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 // Keep emoji in the buffer so character offsets match, then
                                 // paint their color bitmaps over the transparent glyphs.
                                 let mut clusters: Vec<(usize, usize, String)> = Vec::new();
+                                // Bulleted lines' `-` chars, from the text the
+                                // layouter actually laid out, so each thick
+                                // dot lands on its own marker.
+                                let mut bullets: Vec<usize> = Vec::new();
                                 let format = egui::TextFormat::simple(
                                     theme::regular(BODY_SIZE),
                                     palette.text,
@@ -2363,6 +2411,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                             &styles,
                                         );
                                     clusters = found;
+                                    bullets = bullet_markers(text.as_str())
+                                        .into_iter()
+                                        .map(|(_, at)| at)
+                                        .collect();
                                     galley
                                 };
                                 let wrap = ui.available_width();
@@ -2451,6 +2503,30 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     }
                                     let rect = bounds.translate(output.galley_pos.to_vec2());
                                     crate::emoji::paint_cluster(ui, cluster, rect);
+                                }
+                                // A bulleted line's `-` is transparent (see
+                                // `composer_styles`); a thick dot stands in
+                                // its place, centred where the dash was,
+                                // while `- ` stays in the buffer that is
+                                // sent. Shift+Enter already continues the
+                                // list with the next `- `.
+                                for at in &bullets {
+                                    let Some(bounds) = crate::bidi::char_bounds(
+                                        &output.galley,
+                                        *at,
+                                        at + 1,
+                                    ) else {
+                                        continue;
+                                    };
+                                    if bounds.height() > line_height * 1.5 {
+                                        continue;
+                                    }
+                                    let rect = bounds.translate(output.galley_pos.to_vec2());
+                                    ui.painter().circle_filled(
+                                        pos2(rect.center().x, rect.center().y - BODY_SIZE * 0.06),
+                                        BODY_SIZE * 0.22,
+                                        palette.text,
+                                    );
                                 }
                                 // The row was sized from last frame's text. When a
                                 // keystroke wraps or unwraps a line, lay the frame
@@ -2991,6 +3067,7 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                         app.actions.push(Action::SendGroupStatus {
                             chat: chat.id.clone(),
                             text: app.composer.clone(),
+                            media: None,
                         });
                     }
                 }
@@ -13602,6 +13679,39 @@ mod tests {
         assert_eq!(next_list_item("1. halo", 7), Some(("\n2. ".into(), 0)));
         assert_eq!(next_list_item("- ", 2), Some((String::new(), 2)));
         assert_eq!(next_list_item("halo", 4), None);
+        // An indented bullet keeps its indent on the next line.
+        assert_eq!(next_list_item("  - halo", 8), Some(("\n  - ".into(), 0)));
+        // A quoted bullet continues inside the quote.
+        assert_eq!(next_list_item("> - halo", 8), Some(("\n> - ".into(), 0)));
+    }
+
+    /// A bulleted line's `-` is found for the thick dot the composer
+    /// paints over it, and goes transparent in the styles, while the
+    /// buffer itself keeps `- ` for WhatsApp. A dash that is not a
+    /// bullet — mid-line, unspaced, or inside a code block — is left
+    /// alone.
+    #[test]
+    fn a_bullet_dash_is_marked_for_its_dot_and_goes_transparent() {
+        assert_eq!(bullet_markers("- satu\n- dua"), vec![(0, 0), (7, 7)]);
+        assert_eq!(bullet_markers("  - indented"), vec![(2, 2)]);
+        assert_eq!(bullet_markers("> - quoted"), vec![(2, 2)]);
+        assert_eq!(bullet_markers("-satu"), Vec::new());
+        assert_eq!(bullet_markers("a - b"), Vec::new());
+        assert_eq!(bullet_markers("```\n- code\n```"), Vec::new());
+        // Byte and char indices part ways after a wide character.
+        assert_eq!(bullet_markers("\u{1f600}\n- dua"), vec![(5, 2)]);
+
+        let palette = crate::theme::Palette::dark();
+        let base = egui::TextFormat::simple(theme::regular(BODY_SIZE), palette.text);
+        let styles = composer_styles("- halo", &base, &palette);
+        assert!(
+            styles.iter().any(|(start, end, format)| {
+                (*start, *end) == (0, 1) && format.color == egui::Color32::TRANSPARENT
+            }),
+            "the dash is transparent: {styles:?}"
+        );
+        // Plain text takes no bullet style.
+        assert!(composer_styles("halo - dunia", &base, &palette).is_empty());
     }
 
     /// A participant named like a placeholder of the header's line goes in

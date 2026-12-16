@@ -1546,6 +1546,8 @@ pub use fastframe_ui::paint::Side;
 
 /// Corner radius of a message bubble.
 pub const BUBBLE_RADIUS: u8 = 10;
+/// Corner radius of a LINE or Instagram bubble: rounder, with no tail.
+pub const ROUNDED_BUBBLE_RADIUS: u8 = 18;
 /// How far a bubble's tail reaches out from its side, and down from its top.
 pub const TAIL_WIDTH: f32 = 8.0;
 const TAIL_HEIGHT: f32 = 11.0;
@@ -1561,13 +1563,16 @@ pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     corners
 }
 
-/// A message bubble's backdrop: its soft shadow, its fill, and on the first
-/// message of a run a small tail at the top corner toward the sender, as the
-/// phone draws it. A handful of vertices; bubbles off screen are culled
-/// before tessellation. `pixels_per_point` sets the soft edge the Messages
-/// style draws for itself, and `screen` is the span of the view the bubble
-/// scrolls in, down which Messages shades your own balloons; WhatsApp's
-/// style ignores both.
+/// A message bubble's backdrop, in the shape the palette's theme copies:
+/// WhatsApp's and Telegram's soft shadow, fill, and on the first message
+/// of a run a small tail at the top corner toward the sender; LINE's and
+/// Instagram's generously rounded fill with no tail or shadow; Discord's
+/// nothing at all, the words flat on the chat background; Messages' own
+/// balloon. A handful of vertices; bubbles off screen are culled before
+/// tessellation. `pixels_per_point` sets the soft edge the Messages style
+/// draws for itself, and `screen` is the span of the view the bubble
+/// scrolls in, down which Messages shades your own balloons; the other
+/// styles ignore both.
 pub fn bubble_shape(
     palette: &Palette,
     rect: Rect,
@@ -1576,6 +1581,15 @@ pub fn bubble_shape(
     pixels_per_point: f32,
     screen: egui::Rangef,
 ) -> egui::Shape {
+    match palette.bubbles {
+        // Discord draws no bubble: the message lies on the chat background.
+        theme::BubbleStyle::Flat => return egui::Shape::Noop,
+        // LINE and Instagram: one rounded fill, no tail, no shadow.
+        theme::BubbleStyle::Rounded => {
+            return egui::Shape::rect_filled(rect, CornerRadius::same(ROUNDED_BUBBLE_RADIUS), fill);
+        }
+        theme::BubbleStyle::WhatsApp | theme::BubbleStyle::Messages => {}
+    }
     if palette.bubbles == theme::BubbleStyle::Messages {
         // Your own balloons run from the palette's colour at the top of the
         // view to a deeper one at its bottom, as ChatKit's dynamic gradient
@@ -2509,6 +2523,33 @@ mod tests {
                 .iter()
                 .any(|shape| matches!(shape, egui::Shape::Path(_)))
         );
+    }
+
+    /// Discord draws no bubble and LINE/Instagram a rounded one with no
+    /// tail or shadow, whatever tail the run asks for.
+    #[test]
+    fn flat_and_rounded_bubbles_follow_their_apps() {
+        let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0));
+        for side in [None, Some(Side::Left), Some(Side::Right)] {
+            let discord = Palette::discord();
+            assert!(matches!(
+                bubble_shape(&discord, rect, discord.bubble_out, side, 2.0, SCREEN),
+                egui::Shape::Noop
+            ));
+            for palette in [Palette::line(), Palette::instagram()] {
+                let egui::Shape::Rect(shape) =
+                    bubble_shape(&palette, rect, palette.bubble_out, side, 2.0, SCREEN)
+                else {
+                    panic!("a rounded bubble is one rect");
+                };
+                assert_eq!(shape.rect, rect);
+                assert_eq!(shape.fill, palette.bubble_out);
+                assert_eq!(
+                    shape.corner_radius,
+                    CornerRadius::same(ROUNDED_BUBBLE_RADIUS)
+                );
+            }
+        }
     }
 
     /// WhatsApp's bubbles are drawn exactly as before the Messages balloon

@@ -1016,8 +1016,16 @@ impl Player {
                     Ok(Delivery::Length(_)) => {}
                     Err(TryRecvError::Empty) => break,
                     // It ended or failed before taking over: keep the frames in use.
-                    Ok(Delivery::End | Delivery::Unsupported(_))
-                    | Err(TryRecvError::Disconnected) => {
+                    Ok(Delivery::Unsupported(reason)) => {
+                        log::debug!(
+                            "the resized video decode failed, keeping the frames in use: {reason}"
+                        );
+                        if resize.queue.is_empty() {
+                            session.resize = None;
+                        }
+                        break;
+                    }
+                    Ok(Delivery::End) | Err(TryRecvError::Disconnected) => {
                         if resize.queue.is_empty() {
                             session.resize = None;
                         }
@@ -1052,6 +1060,7 @@ impl Player {
                 }
             } else if session.decoded {
                 // Not one frame decoded: hand the file to the system player.
+                log::info!("video opens in the system player: no frame decoded in the app");
                 let path = session.path.clone();
                 self.session = None;
                 return Some(Notice::Unsupported(path));
@@ -1111,26 +1120,70 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
         .name("video-decode".into())
         .spawn(move || {
             // A decoder panic reports the video as unsupported.
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (sent, outcome) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 decode(&path, from, side, &sender, &waker)
             }))
-            .unwrap_or_else(|_| Err("the decoder stopped".to_owned()));
-            // A codec the in-process player cannot read still plays inside
-            // the app on Windows, through Media Foundation, before the
-            // system player is asked.
-            #[cfg(windows)]
-            let outcome = outcome.or_else(|reason| {
-                let mut length = |total| {
-                    let _ = sender.send(Delivery::Length(total));
-                    waker.wake();
-                };
-                let mut frame = |at, image| {
-                    let sent = sender.send(Delivery::Frame(at, image)).is_ok();
-                    waker.wake();
-                    sent
-                };
-                windows_mf::decode(&path, from, side, &mut length, &mut frame).map_err(|_| reason)
-            });
+            .unwrap_or_else(|_| (0, Err("the decoder stopped".to_owned())));
+            // A codec the in-process player cannot read (HEVC, AV1, VP9,
+            // another container such as WebM) still plays inside the app
+            // on Windows, through Media Foundation, before the system
+            // player is asked. Only while nothing was sent yet: a decoder
+            // that failed mid-video has already shown its frames, and
+            // starting over would replay them before the system player
+            // was even considered.
+            let outcome = match outcome {
+                Ok(()) => Ok(()),
+                Err(reason) if sent > 0 => {
+                    log::warn!(
+                        "video decoding stopped after {sent} frame(s), playing what arrived: {reason}"
+                    );
+                    Ok(())
+                }
+                Err(reason) => {
+                    #[cfg(windows)]
+                    {
+                        let mut length = |total| {
+                            let _ = sender.send(Delivery::Length(total));
+                            waker.wake();
+                        };
+                        let mut frame = |at, image| {
+                            let sent = sender.send(Delivery::Frame(at, image)).is_ok();
+                            waker.wake();
+                            sent
+                        };
+                        let (mf_sent, mf_outcome) =
+                            windows_mf::decode(&path, from, side, &mut length, &mut frame);
+                        match mf_outcome {
+                            Ok(()) => {
+                                log::info!(
+                                    "video plays in the app through Media Foundation ({mf_sent} frame(s) so far): the in-process player said {reason}"
+                                );
+                                Ok(())
+                            }
+                            Err(mf_reason) if mf_sent > 0 => {
+                                log::warn!(
+                                    "Media Foundation stopped after {mf_sent} frame(s), playing what arrived: {mf_reason}"
+                                );
+                                Ok(())
+                            }
+                            // Neither decoder could read it: the system
+                            // player is the last resort, and the log
+                            // keeps both reasons instead of swallowing
+                            // Media Foundation's.
+                            Err(mf_reason) => {
+                                log::warn!(
+                                    "video cannot play in the app: {reason}; Media Foundation: {mf_reason}"
+                                );
+                                Err(format!("{reason}; Media Foundation: {mf_reason}"))
+                            }
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        Err(reason)
+                    }
+                }
+            };
             let last = match outcome {
                 Ok(()) => Delivery::End,
                 Err(reason) => Delivery::Unsupported(reason),
@@ -1294,39 +1347,75 @@ fn fitted(width: u32, height: u32, max_side: u32) -> (u32, u32) {
 }
 
 /// Decodes `path` from `from` and sends its frames until they run out or
-/// the receiver goes away. Errors name why the file cannot play here.
+/// the receiver goes away. Returns how many frames were sent and, on
+/// failure, why the file cannot play here, naming its codec so the
+/// fallback's log says what it was handed.
 fn decode(
     path: &Path,
     from: Duration,
     side: u32,
     frames: &SyncSender<Delivery>,
     waker: &Waker,
-) -> Result<(), String> {
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let size = file.metadata().map_err(|error| error.to_string())?.len();
-    let mut mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size)
-        .map_err(|error| format!("not a readable MP4: {error}"))?;
+) -> (usize, Result<(), String>) {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) => return (0, Err(error.to_string())),
+    };
+    let size = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) => return (0, Err(error.to_string())),
+    };
+    let mut mp4 = match mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size) {
+        Ok(mp4) => mp4,
+        Err(error) => return (0, Err(format!("not a readable MP4: {error}"))),
+    };
     let (track_id, count, timeline, sps, pps, turns) = {
-        let track = mp4
+        // An H.264 track wherever it sits among the video tracks; the
+        // first video track's codec names the refusal when there is none
+        // (HEVC, VP9, or a codec `mp4` does not name at all, such as AV1).
+        let mut first_codec: Option<String> = None;
+        let mut chosen = None;
+        for track in mp4
             .tracks()
             .values()
-            .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))
-            .ok_or("no video track")?;
-        if track.media_type().ok() != Some(mp4::MediaType::H264) {
-            return Err("not H.264".to_owned());
+            .filter(|track| track.track_type().ok() == Some(mp4::TrackType::Video))
+        {
+            match track.media_type() {
+                Ok(mp4::MediaType::H264) => {
+                    chosen = Some(track);
+                    break;
+                }
+                Ok(codec) => {
+                    first_codec.get_or_insert_with(|| codec.to_string());
+                }
+                Err(error) => {
+                    first_codec.get_or_insert_with(|| error.to_string());
+                }
+            }
         }
+        let Some(track) = chosen else {
+            return (
+                0,
+                Err(match first_codec {
+                    Some(codec) => format!("not H.264 ({codec})"),
+                    None => "no video track".to_owned(),
+                }),
+            );
+        };
+        let sps = match track.sequence_parameter_set() {
+            Ok(sps) => sps.to_vec(),
+            Err(error) => return (0, Err(error.to_string())),
+        };
+        let pps = match track.picture_parameter_set() {
+            Ok(pps) => pps.to_vec(),
+            Err(error) => return (0, Err(error.to_string())),
+        };
         (
             track.track_id(),
             track.sample_count(),
             Timeline::of(track),
-            track
-                .sequence_parameter_set()
-                .map_err(|error| error.to_string())?
-                .to_vec(),
-            track
-                .picture_parameter_set()
-                .map_err(|error| error.to_string())?
-                .to_vec(),
+            sps,
+            pps,
             {
                 let matrix = &track.trak.tkhd.matrix;
                 quarter_turns(matrix.a, matrix.b, matrix.c, matrix.d)
@@ -1334,18 +1423,20 @@ fn decode(
         )
     };
     if frames.send(Delivery::Length(mp4.duration())).is_err() {
-        return Ok(());
+        return (0, Ok(()));
     }
     waker.wake();
     // Flushing after every packet, the default, breaks streams with
     // B-frames: the decoder then gives up at the first one. Reordered frames
     // come out on their own and the rest with `flush_remaining`.
-    let mut decoder = openh264::decoder::Decoder::with_api_config(
+    let mut decoder = match openh264::decoder::Decoder::with_api_config(
         openh264::OpenH264API::from_source(),
         openh264::decoder::DecoderConfig::new()
             .flush_after_decode(openh264::decoder::Flush::NoFlush),
-    )
-    .map_err(|error| error.to_string())?;
+    ) {
+        Ok(decoder) => decoder,
+        Err(error) => return (0, Err(error.to_string())),
+    };
     let mut parameters = Vec::new();
     crate::animation::push_annex_b(&mut parameters, &sps);
     crate::animation::push_annex_b(&mut parameters, &pps);
@@ -1370,17 +1461,18 @@ fn decode(
         if let Ok(Some(yuv)) = decoder.decode(&annex_b) {
             let at = timeline.time(order.pop().unwrap_or_default());
             if !output.frame(at, &yuv) {
-                return Ok(());
+                return (output.sent, Ok(()));
             }
         }
     }
-    let rest = decoder
-        .flush_remaining()
-        .map_err(|error| error.to_string())?;
+    let rest = match decoder.flush_remaining() {
+        Ok(rest) => rest,
+        Err(error) => return (output.sent, Err(error.to_string())),
+    };
     for yuv in &rest {
         let at = timeline.time(order.pop().unwrap_or_default());
         if !output.frame(at, yuv) {
-            return Ok(());
+            return (output.sent, Ok(()));
         }
     }
     // A seek past the last frame still shows that frame.
@@ -1392,9 +1484,9 @@ fn decode(
         // A profile openh264 cannot decode yields no pictures at all;
         // report it so another decoder (or the system player) takes over
         // instead of a black bubble.
-        return Err("no frames decoded".to_owned());
+        return (0, Err("no frames decoded".to_owned()));
     }
-    Ok(())
+    (output.sent, Ok(()))
 }
 
 /// Frames this close before a seek target are converted, so the picture
@@ -1590,7 +1682,7 @@ mod tests {
 
     fn collect(path: &Path, from: Duration) -> Vec<Delivery> {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1024);
-        let outcome = decode(path, from, MAX_SIDE, &sender, &Waker::default());
+        let (_, outcome) = decode(path, from, MAX_SIDE, &sender, &Waker::default());
         if let Err(reason) = outcome {
             sender.send(Delivery::Unsupported(reason)).unwrap();
         }

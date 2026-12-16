@@ -208,7 +208,7 @@ fn run() -> eframe::Result<()> {
     // First, before parsing the command line or touching any state: run the
     // update helper when asked (`--apply-update <job>`, then exit), and take
     // `--update-receipt` and `--update-error` off the command line.
-    let launch = fastframe_update::intercept(&weapp_desktop::updates::CONFIG);
+    let launch = weapp_desktop::updates::intercept();
     let cli = Cli::parse_from(&launch.arguments);
     let discovered = paths::AppDirs::discover();
     // A control command only talks to the running copy: whatever the answer,
@@ -719,7 +719,7 @@ struct Shell {
     stalls: fastframe_shell::StallWatch,
     /// Whether this window was made transparent, for the Messages theme.
     transparent: bool,
-    update_receipt: Option<fastframe_update::Receipt>,
+    update_receipt: Option<weapp_desktop::updates::Receipt>,
     app: fastframe_shell::Held<app::App>,
     /// This window's unread overlay on its taskbar button.
     #[cfg(target_os = "windows")]

@@ -1,6 +1,6 @@
 [package]
 name = "we-app"
-version = "0.22.1"
+version = "0.23.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -241,7 +241,6 @@ fastframe-file = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # clang.
 fastframe-audio = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # Self-update from GitHub releases with signed checksums, a helper and rollback.
-fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", features = ["reqwest"] }
 # The painters fastframe-ui's components draw with, taken from ZapFast's own
 # (Apple's Messages balloon, raised surfaces, where capitals centre), and the
 # pacing of decorative animations while a screen reader is attached.

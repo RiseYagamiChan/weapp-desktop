@@ -553,11 +553,16 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
-        // Round plate like the example, in the theme's own colours:
-        // solid while lit, a soft wash under the pointer.
+        // Round plate like the example, in the theme's own colours: a wash
+        // of the theme's accent while lit (LINE green, Telegram sky,
+        // Discord blurple, Instagram pink, WhatsApp green), a soft surface
+        // wash under the pointer.
         if lit {
-            ui.painter()
-                .circle_filled(plate.center(), PLATE / 2.0, palette.surface_active);
+            ui.painter().circle_filled(
+                plate.center(),
+                PLATE / 2.0,
+                palette.accent.gamma_multiply(0.18),
+            );
         } else if hovered {
             ui.painter()
                 .circle_filled(plate.center(), PLATE / 2.0, palette.surface_hover);
@@ -569,7 +574,11 @@ fn destination_button(
                 egui::Stroke::new(1.5, palette.accent),
             );
         }
-        let tint = if lit || hovered {
+        // The lit destination's icon carries the theme's accent, so the
+        // special themes are told apart by their navigation too.
+        let tint = if lit {
+            palette.accent
+        } else if hovered {
             palette.text
         } else {
             palette.secondary
@@ -591,7 +600,9 @@ fn destination_button(
             // lit. A vibrant window's tint, or a translucent rail, would
             // paint that colour a second time, so the badge has no ring there.
             let behind = if lit {
-                palette.surface_active
+                // The lit plate is a translucent accent wash, so the rail
+                // behind it is what the badge's ring must match.
+                palette.rail()
             } else if hovered {
                 palette.surface_hover
             } else {

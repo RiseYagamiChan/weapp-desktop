@@ -60,12 +60,13 @@ pub struct Palette {
     pub read: Color32,
     /// How message bubbles are shaped. Neither palette files nor the copy
     /// of a palette cached in settings can set it, so custom themes keep
-    /// WhatsApp's: only the built-in Messages palettes choose another.
+    /// WhatsApp's: only the built-in special palettes choose another.
     #[serde(skip)]
     pub bubbles: BubbleStyle,
 }
 
-/// The shape of message bubbles.
+/// The shape of message bubbles, following the app each special theme
+/// copies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BubbleStyle {
@@ -75,6 +76,10 @@ pub enum BubbleStyle {
     /// As macOS Messages draws them: rounder, flat, with a curled tail under
     /// the last message of a run.
     Messages,
+    /// LINE's and Instagram's: generously rounded, no tail, no shadow.
+    Rounded,
+    /// Discord's: no bubble at all, the words flat on the chat background.
+    Flat,
 }
 
 impl Palette {
@@ -174,13 +179,20 @@ impl Palette {
         }
     }
 
-    /// WhatsApp's own colours, dark: the classic teal-green on the dark
-    /// chat background.
+    /// WhatsApp's new dark look: `#111B21` panels, the bright `#25D366`
+    /// accent, and the deep green `#005C4B` outgoing bubble with its tail.
     pub fn whatsapp() -> Self {
         Self {
+            window: Color32::from_rgb(0x11, 0x1b, 0x21),
+            panel: Color32::from_rgb(0x11, 0x1b, 0x21),
+            surface: Color32::from_rgb(0x20, 0x2c, 0x33),
             accent: Color32::from_rgb(0x25, 0xd3, 0x66),
             accent_hover: Color32::from_rgb(0x1d, 0xb9, 0x57),
             on_accent: Color32::from_rgb(0x0b, 0x14, 0x1a),
+            chat: Color32::from_rgb(0x0b, 0x14, 0x1a),
+            bubble_in: Color32::from_rgb(0x20, 0x2c, 0x33),
+            bubble_out: Color32::from_rgb(0x00, 0x5c, 0x4b),
+            bubbles: BubbleStyle::WhatsApp,
             ..Self::dark()
         }
     }
@@ -205,12 +217,13 @@ impl Palette {
         }
     }
 
-    /// LINE: its bright green on white, the blue-grey chat background and
-    /// the pale green outgoing bubble.
+    /// LINE: its bright green `#06C755` on white, the blue-grey chat
+    /// background, white incoming and pale green outgoing bubbles, rounded
+    /// with no tail as LINE draws them.
     pub fn line() -> Self {
         Self {
             dark: false,
-            window: Color32::from_rgb(0xf7, 0xf7, 0xf7),
+            window: Color32::WHITE,
             panel: Color32::WHITE,
             surface: Color32::from_rgb(0xf0, 0xf0, 0xf0),
             surface_hover: Color32::from_rgb(0xe6, 0xe6, 0xe6),
@@ -228,14 +241,16 @@ impl Palette {
             shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
             chat: Color32::from_rgb(0x8c, 0xab, 0xd8),
             bubble_in: Color32::WHITE,
-            bubble_out: Color32::from_rgb(0x8d, 0xe0, 0x55),
+            bubble_out: Color32::from_rgb(0xa9, 0xe5, 0x7a),
             link: Color32::from_rgb(0x05, 0x6b, 0xc9),
             read: Color32::from_rgb(0x05, 0x6b, 0xc9),
-            bubbles: BubbleStyle::WhatsApp,
+            bubbles: BubbleStyle::Rounded,
         }
     }
 
-    /// Telegram's dark blue-greys, sky accent and blue outgoing bubble.
+    /// Telegram's dark blue-greys, its sky blue `#3390EC` accent and the
+    /// blue outgoing bubble (deepened from the accent so white text on it
+    /// stays readable), tailed as Telegram draws it.
     pub fn telegram() -> Self {
         Self {
             dark: true,
@@ -248,8 +263,8 @@ impl Palette {
             text: Color32::WHITE,
             secondary: Color32::from_rgb(0x8b, 0x9b, 0xab),
             dim: Color32::from_rgb(0x7d, 0x8f, 0xa0),
-            accent: Color32::from_rgb(0x2a, 0xab, 0xee),
-            accent_hover: Color32::from_rgb(0x4d, 0xbc, 0xf2),
+            accent: Color32::from_rgb(0x33, 0x90, 0xec),
+            accent_hover: Color32::from_rgb(0x4d, 0xa3, 0xf0),
             on_accent: Color32::WHITE,
             danger: Color32::from_rgb(0xec, 0x6d, 0x6d),
             warning: Color32::from_rgb(0xff, 0xd2, 0x79),
@@ -257,14 +272,17 @@ impl Palette {
             shadow: Color32::from_black_alpha(140),
             chat: Color32::from_rgb(0x0e, 0x16, 0x21),
             bubble_in: Color32::from_rgb(0x18, 0x25, 0x33),
-            bubble_out: Color32::from_rgb(0x2b, 0x52, 0x78),
+            bubble_out: Color32::from_rgb(0x2f, 0x6f, 0xb2),
             link: Color32::from_rgb(0x6a, 0xb9, 0xf0),
             read: Color32::from_rgb(0x6a, 0xb9, 0xf0),
             bubbles: BubbleStyle::WhatsApp,
         }
     }
 
-    /// Discord's dark greys with the blurple accent.
+    /// Discord's dark greys with the blurple `#5865F2` accent and no
+    /// bubbles at all: messages lie flat on the chat background. The
+    /// bubble colours only feed the composer pill and cards, so they are
+    /// Discord's own input and hover greys.
     pub fn discord() -> Self {
         Self {
             dark: true,
@@ -285,17 +303,18 @@ impl Palette {
             overlay: Color32::from_rgb(0x2b, 0x2d, 0x31),
             shadow: Color32::from_black_alpha(150),
             chat: Color32::from_rgb(0x31, 0x33, 0x38),
-            bubble_in: Color32::from_rgb(0x2b, 0x2d, 0x31),
-            bubble_out: Color32::from_rgb(0x47, 0x52, 0xc4),
+            bubble_in: Color32::from_rgb(0x38, 0x3a, 0x40),
+            bubble_out: Color32::from_rgb(0x3f, 0x41, 0x47),
             link: Color32::from_rgb(0x00, 0xa8, 0xfc),
             read: Color32::from_rgb(0x00, 0xa8, 0xfc),
-            bubbles: BubbleStyle::WhatsApp,
+            bubbles: BubbleStyle::Flat,
         }
     }
 
-    /// Instagram's black with the gradient's pink as accent and its
-    /// purple as the outgoing bubble (a palette holds one colour each,
-    /// so the gradient itself cannot ride along).
+    /// Instagram's black with the gradient's pink `#E1306C` as accent and
+    /// its purple as the outgoing bubble (a palette holds one colour each,
+    /// so the gradient itself cannot ride along), rounded with no tail as
+    /// Instagram DMs draw them.
     pub fn instagram() -> Self {
         Self {
             dark: true,
@@ -317,10 +336,10 @@ impl Palette {
             shadow: Color32::from_black_alpha(160),
             chat: Color32::BLACK,
             bubble_in: Color32::from_rgb(0x26, 0x26, 0x26),
-            bubble_out: Color32::from_rgb(0x7c, 0x3a, 0xed),
+            bubble_out: Color32::from_rgb(0x83, 0x3a, 0xb4),
             link: Color32::from_rgb(0x00, 0x95, 0xf6),
             read: Color32::from_rgb(0x00, 0x95, 0xf6),
-            bubbles: BubbleStyle::WhatsApp,
+            bubbles: BubbleStyle::Rounded,
         }
     }
 
@@ -398,6 +417,17 @@ impl Palette {
     /// through the window is [`crate::backdrop::active`].
     pub fn vibrant(&self) -> bool {
         self.bubbles == BubbleStyle::Messages
+    }
+
+    /// How round the interface's own corners are, following the app the
+    /// theme copies: Discord's are nearly square, LINE's and Instagram's
+    /// generously round, the rest as they have always been.
+    pub fn corner_radius(&self) -> u8 {
+        match self.bubbles {
+            BubbleStyle::Flat => RADIUS_SMALL,
+            BubbleStyle::Rounded => RADIUS + 4,
+            BubbleStyle::WhatsApp | BubbleStyle::Messages => RADIUS_SMALL + 2,
+        }
     }
 
     /// The chat list's background. Over a window's material it only darkens
@@ -509,6 +539,14 @@ impl Palette {
         }
         let (accent, on_accent) = if own_messages {
             (Color32::WHITE, fill)
+        } else if own && self.bubbles == BubbleStyle::Rounded {
+            // LINE's green on its pale bubble and Instagram's pink on its
+            // purple one all but vanish: move the accent toward the text
+            // colour until icons inside the bubble read (3:1).
+            (
+                readable_on(fill, self.accent, self.text, 3.0),
+                self.on_accent,
+            )
         } else {
             (self.accent, self.on_accent)
         };
@@ -518,7 +556,7 @@ impl Palette {
             // Icons need 3:1 (WCAG 1.4.11).
             read: readable_on(fill, self.read, self.text, 3.0),
             accent,
-            accent_hover: if own_messages {
+            accent_hover: if own_messages || (own && self.bubbles == BubbleStyle::Rounded) {
                 accent
             } else {
                 self.accent_hover
@@ -856,7 +894,7 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.menu_corner_radius = CornerRadius::same(RADIUS);
     visuals.window_shadow = palette.modal_shadow();
     visuals.popup_shadow = palette.float_shadow();
-    let corner = CornerRadius::same(RADIUS_SMALL + 2);
+    let corner = CornerRadius::same(palette.corner_radius());
     for widget in [
         &mut visuals.widgets.inactive,
         &mut visuals.widgets.hovered,
@@ -1234,8 +1272,9 @@ pub fn circle_button(
     }
 }
 
-/// Draws the app's mark as it ships: the lit disc and the ink bubble of
-/// `packaging/icons/zapfast.svg`, rendered once per pixel size.
+/// Draws the app's mark as it ships: the real logo artwork (the black
+/// ribbon W on the green tile), the same `assets/weapp-logo.png.b64` the
+/// window, taskbar and tray icons decode.
 pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
     logo(
         ui,
@@ -2012,6 +2051,49 @@ mod tests {
         assert_eq!(palette.bubbles, BubbleStyle::WhatsApp);
     }
 
+    /// The special themes copy their apps: brand accent, chat background,
+    /// bubble colours and bubble shape together, not just a tint.
+    #[test]
+    fn special_themes_copy_their_apps() {
+        let rgb = Color32::from_rgb;
+        let line = Palette::line();
+        assert_eq!(line.accent, rgb(0x06, 0xc7, 0x55));
+        assert_eq!(line.panel, Color32::WHITE);
+        assert_eq!(line.bubble_in, Color32::WHITE);
+        assert_eq!(line.bubbles, BubbleStyle::Rounded);
+        // Blue-grey chat, pale green own bubble.
+        assert!(line.chat.b() > line.chat.r() && line.chat.g() > line.chat.r());
+        assert!(line.bubble_out.g() > line.bubble_out.r());
+
+        let whatsapp = Palette::whatsapp();
+        assert_eq!(whatsapp.panel, rgb(0x11, 0x1b, 0x21));
+        assert_eq!(whatsapp.accent, rgb(0x25, 0xd3, 0x66));
+        assert_eq!(whatsapp.bubble_out, rgb(0x00, 0x5c, 0x4b));
+        assert_eq!(whatsapp.bubbles, BubbleStyle::WhatsApp);
+
+        let telegram = Palette::telegram();
+        assert_eq!(telegram.accent, rgb(0x33, 0x90, 0xec));
+        assert!(telegram.bubble_out.b() > telegram.bubble_out.r());
+
+        let discord = Palette::discord();
+        assert_eq!(discord.accent, rgb(0x58, 0x65, 0xf2));
+        assert_eq!(discord.bubbles, BubbleStyle::Flat);
+        assert!(discord.chat.r() < 0x40 && discord.dark);
+
+        let instagram = Palette::instagram();
+        assert_eq!(instagram.window, Color32::BLACK);
+        assert_eq!(instagram.accent, rgb(0xe1, 0x30, 0x6c));
+        assert_eq!(instagram.bubbles, BubbleStyle::Rounded);
+        // Purple own bubble: red and blue over green.
+        assert!(instagram.bubble_out.r() > instagram.bubble_out.g());
+        assert!(instagram.bubble_out.b() > instagram.bubble_out.g());
+
+        // Corners follow the copied app too.
+        assert!(discord.corner_radius() < whatsapp.corner_radius());
+        assert!(line.corner_radius() > whatsapp.corner_radius());
+        assert_eq!(instagram.corner_radius(), line.corner_radius());
+    }
+
     /// Bubble contents stay readable for every palette, custom ones included.
     #[test]
     fn bubble_text_is_readable_in_every_palette() {
@@ -2020,6 +2102,11 @@ mod tests {
             ("light", Palette::light()),
             ("messages", Palette::messages()),
             ("messages light", Palette::messages_light()),
+            ("whatsapp", Palette::whatsapp()),
+            ("line", Palette::line()),
+            ("telegram", Palette::telegram()),
+            ("discord", Palette::discord()),
+            ("instagram", Palette::instagram()),
         ]
         .into_iter()
         .map(|(name, palette)| (name.to_owned(), palette))

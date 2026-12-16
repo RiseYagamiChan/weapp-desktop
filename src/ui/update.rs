@@ -70,6 +70,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 palette.text,
             );
             for line in [
+                "Update sekarang beneran bisa langsung dari dalam aplikasi, nggak download ulang lagi",
+                "Tema spesial ngubah ikon, warna, dan tampilan ngikutin aplikasi aslinya",
+                "Preview chat full dan jelas, nggak ada yang diringkas",
+                "Status grup bisa foto/video plus caption",
+                "Bullet list tampil titik tebel, bukan garis",
                 "Klik tahan profil buat intip isi chat full, bisa scroll, tanpa ketahuan udah dibaca",
                 "Klik kanan chat bisa dibuka di jendela sendiri, ukurannya bebas diatur",
                 "Format teks langsung jadi pas ngetik, bintangnya transparan",

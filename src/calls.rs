@@ -1714,6 +1714,46 @@ impl GroupRefusal {
     }
 }
 
+/// The most other people a group call may ring at once: WhatsApp's own
+/// cap, which the library enforces as "group-bound call requires
+/// 1..=31 remote users". A group larger than that cannot be rung whole.
+pub const GROUP_CALL_MAX_REMOTE: usize = 31;
+
+/// Who a call in a group rings: the group's other members, in the
+/// roster's order, each once, at most [`GROUP_CALL_MAX_REMOTE`] of them,
+/// and how many other members there are in all. Our own entry is left
+/// out whichever of our identities (phone number or privacy id) the
+/// roster names it by, and a member listed under both of theirs counts
+/// once. The member's own roster JID is rung, as the library's
+/// group-bound call rings it.
+fn group_call_targets(
+    participants: &[whatsapp_rust::GroupParticipant],
+    own: &[Jid],
+) -> (Vec<Jid>, usize) {
+    let mut seen: Vec<Jid> = Vec::new();
+    let mut targets: Vec<Jid> = Vec::new();
+    let mut remote = 0usize;
+    for participant in participants {
+        let identities = std::iter::once(&participant.jid)
+            .chain(participant.phone_number.iter())
+            .chain(participant.lid.iter())
+            .map(Jid::to_non_ad)
+            .collect::<Vec<_>>();
+        if identities.iter().any(|identity| own.contains(identity)) {
+            continue;
+        }
+        if identities.iter().any(|identity| seen.contains(identity)) {
+            continue;
+        }
+        seen.extend(identities);
+        remote += 1;
+        if targets.len() < GROUP_CALL_MAX_REMOTE {
+            targets.push(participant.jid.to_non_ad());
+        }
+    }
+    (targets, remote)
+}
+
 /// Counter behind [`CallUpdate::generation`].
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -2223,11 +2263,15 @@ impl Call {
     }
 
     /// Starts a call in a group, as WhatsApp's own clients do when the group's call button is
-    /// pressed: bound to the group, ringing its current members (`group_call_by_id`). `video`
-    /// starts it as a video call. The devices open as placing a 1:1 call does, then the offer goes
-    /// out on a task of its own, since the library waits for the call service's answer and the
-    /// relay before it hands the call back. That answer arrives on `done`, and
-    /// [`Call::group_started`] applies it. Until then the call reads as calling.
+    /// pressed: bound to the group, ringing its current members. A group the call service can
+    /// ring whole goes through `group_call_by_id`; a larger one (more than
+    /// [`GROUP_CALL_MAX_REMOTE`] other members, which the library refuses outright) rings the
+    /// first that many of its roster instead, still bound to the group, so the call starts
+    /// rather than failing. `video` starts it as a video call. The devices open as placing a
+    /// 1:1 call does, then the offer goes out on a task of its own, since the library waits for
+    /// the call service's answer and the relay before it hands the call back. That answer
+    /// arrives on `done`, and [`Call::group_started`] applies it. Until then the call reads as
+    /// calling.
     #[allow(clippy::too_many_arguments)]
     pub async fn place_group(
         client: &Arc<Client>,
@@ -2269,11 +2313,12 @@ impl Call {
         let endpoints = pipe
             .as_ref()
             .map(|(pipeline, _)| (pipeline.source(), pipeline.sink()));
-        let own = [client.lid(), client.pn()]
+        let own: Vec<Jid> = [client.lid(), client.pn()]
             .into_iter()
             .flatten()
             .map(|jid| jid.to_non_ad())
             .collect();
+        let own_for_task = own.clone();
         let client = Arc::clone(client);
         let task = tokio::spawn(async move {
             // Whether WhatsApp lets this account start group calls from a linked device. The
@@ -2285,11 +2330,69 @@ impl Call {
                 "[CALL] starting a group call video={video} group calling enabled={}",
                 gate.map_or("unknown".to_owned(), |gate| gate.to_string())
             );
+            // The roster decides how the call is placed: the library
+            // refuses a group-bound call ringing more than
+            // GROUP_CALL_MAX_REMOTE other members, so a large group
+            // rings its first that many instead of failing. A roster
+            // that cannot be fetched falls back to the group-bound call,
+            // which resolves the roster itself; only a large group then
+            // still meets the library's refusal, logged below.
+            let targets = match client.groups().fetch_metadata(&group).await {
+                Ok(metadata) => {
+                    let (targets, remote) =
+                        group_call_targets(&metadata.participants, &own_for_task);
+                    log::info!(
+                        "[CALL] group roster: {remote} other member(s), ringing {}",
+                        targets.len()
+                    );
+                    if remote == 0 {
+                        let _ = done
+                            .send(Err(GroupRefusal {
+                                not_enabled: false,
+                                detail: "this group has no other members to call yet".to_owned(),
+                            }))
+                            .await;
+                        return;
+                    }
+                    (remote > GROUP_CALL_MAX_REMOTE).then_some(targets)
+                }
+                Err(error) => {
+                    log::warn!(
+                        "[CALL] could not fetch the group roster before calling, ringing the group as it stands: {error}"
+                    );
+                    None
+                }
+            };
             let voip = client.voip();
-            let builder = voip.group_call_by_id(&group).audio(mic_rx, output_tx);
-            let started = match endpoints {
-                Some((source, sink)) => builder.video(source, sink).start().await,
-                None => builder.start().await,
+            let started = match (targets, endpoints) {
+                (Some(targets), Some((source, sink))) => {
+                    voip.group_call(&targets)
+                        .group(group.clone())
+                        .audio(mic_rx, output_tx)
+                        .video(source, sink)
+                        .start()
+                        .await
+                }
+                (Some(targets), None) => {
+                    voip.group_call(&targets)
+                        .group(group.clone())
+                        .audio(mic_rx, output_tx)
+                        .start()
+                        .await
+                }
+                (None, Some((source, sink))) => {
+                    voip.group_call_by_id(&group)
+                        .audio(mic_rx, output_tx)
+                        .video(source, sink)
+                        .start()
+                        .await
+                }
+                (None, None) => {
+                    voip.group_call_by_id(&group)
+                        .audio(mic_rx, output_tx)
+                        .start()
+                        .await
+                }
             };
             let started = started.map_err(|error| {
                 let refusal = GroupRefusal::of(&error, gate);
@@ -5343,6 +5446,48 @@ mod tests {
         assert_eq!(
             GroupRefusal::of(&unreadable(), Some(false)).detail,
             "call service response failed: missing group-call integer attribute"
+        );
+    }
+
+    /// A large group's call rings the first 31 other members, never us,
+    /// and nobody twice under their two ids; a small group rings all of
+    /// its other members, and an empty roster rings nobody.
+    #[test]
+    fn a_large_group_call_rings_at_most_31_others() {
+        use whatsapp_rust::GroupParticipant;
+        let own: Vec<Jid> = vec![
+            "100@lid".parse().unwrap(),
+            "15550000000@s.whatsapp.net".parse().unwrap(),
+        ];
+        let mut roster: Vec<GroupParticipant> = (0..40)
+            .map(|n| GroupParticipant::new(format!("{}@lid", 200 + n).parse().unwrap()))
+            .collect();
+        // Us, named by phone number with our privacy id beside it, and a
+        // repeat of the first member under their phone number.
+        let mut us = GroupParticipant::new("15550000000@s.whatsapp.net".parse().unwrap());
+        us.lid = Some("100@lid".parse().unwrap());
+        roster.insert(0, us);
+        let mut repeat = GroupParticipant::new("15550000001@s.whatsapp.net".parse().unwrap());
+        repeat.lid = Some("200@lid".parse().unwrap());
+        roster.push(repeat);
+
+        let (targets, remote) = group_call_targets(&roster, &own);
+        assert_eq!(remote, 40, "every other member, each counted once");
+        assert_eq!(targets.len(), GROUP_CALL_MAX_REMOTE);
+        assert_eq!(targets[0].to_string(), "200@lid");
+        assert_eq!(targets[30].to_string(), "230@lid");
+
+        let (targets, remote) = group_call_targets(&roster[..3], &own);
+        assert_eq!(
+            (targets.len(), remote),
+            (2, 2),
+            "a small group rings everyone else"
+        );
+        let (targets, remote) = group_call_targets(&roster[..1], &own);
+        assert_eq!(
+            (targets.len(), remote),
+            (0, 0),
+            "alone in the group rings nobody"
         );
     }
 

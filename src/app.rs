@@ -727,8 +727,15 @@ pub struct App {
     pub(crate) popout_rows: HashMap<String, RowHeight>,
     pub(crate) popout_key_scroll: Option<KeyScroll>,
     pub popout_reader_moved: bool,
-    /// Draft for posting a group status from the group info panel.
-    pub group_status_draft: Option<String>,
+    /// Draft for posting a group status from the group info panel, with
+    /// the group it belongs to, so it never posts to another group.
+    pub group_status_draft: Option<(ChatId, String)>,
+    /// Photo or video picked for that draft, with the group it was picked
+    /// for, so it can never post to another group.
+    pub group_status_media: Option<(ChatId, std::path::PathBuf)>,
+    /// The group-status media pick in flight; a late answer to an older
+    /// pick is ignored.
+    group_status_pick_token: u64,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -1812,6 +1819,8 @@ impl App {
             popout_key_scroll: None,
             popout_reader_moved: false,
             group_status_draft: None,
+            group_status_media: None,
+            group_status_pick_token: 0,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -4460,6 +4469,17 @@ impl App {
                 {
                     self.status_image = Some(path);
                     self.status_caption.clear();
+                }
+            }
+            Event::GroupStatusMediaPicked { chat, token, path } => {
+                if token == self.group_status_pick_token
+                    && self
+                        .group_status_draft
+                        .as_ref()
+                        .is_some_and(|(draft_for, _)| draft_for == &chat)
+                    && let Some(path) = path
+                {
+                    self.group_status_media = Some((chat, path));
                 }
             }
             Event::Labels(labels) => {
@@ -8681,21 +8701,35 @@ impl App {
                 self.send_text(chat, text, quoting, view_once);
                 self.reply_to = None;
             }
-            Action::SendGroupStatus { chat, text } => {
+            Action::PickGroupStatusMedia { chat } => {
+                self.group_status_pick_token += 1;
+                let token = self.group_status_pick_token;
+                self.backend
+                    .send(Command::PickGroupStatusMedia { chat, token });
+            }
+            Action::SendGroupStatus { chat, text, media } => {
                 let text = text.trim().to_owned();
-                if text.is_empty() {
+                if text.is_empty() && media.is_none() {
                     self.toast_error(crate::i18n::gettext(
                         self.locale,
                         "Write the group status in the message box first",
                     ));
                 } else {
-                    if self.composer.trim() == text {
+                    if media.is_none() && self.composer.trim() == text {
                         self.composer.clear();
                         self.store_draft(&chat, "");
+                    }
+                    if self
+                        .group_status_media
+                        .as_ref()
+                        .is_some_and(|(picked_for, _)| picked_for == &chat)
+                    {
+                        self.group_status_media = None;
                     }
                     self.backend.send(Command::SendGroupStatus {
                         chat: chat.clone(),
                         text,
+                        media,
                     });
                     self.toast(crate::i18n::gettext(
                         self.locale,

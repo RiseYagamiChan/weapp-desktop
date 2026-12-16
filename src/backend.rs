@@ -226,11 +226,20 @@ pub enum Command {
         /// Send as a view-once text.
         view_once: bool,
     },
-    /// Posts a text status only the members of this group see
-    /// (`groupStatusMessageV2` to the group itself).
+    /// Posts a status only the members of this group see
+    /// (`groupStatusMessageV2` to the group itself): the text alone, or
+    /// the photo or video at `media` with the text as its caption.
     SendGroupStatus {
         chat: ChatId,
         text: String,
+        media: Option<PathBuf>,
+    },
+    /// Picks a photo or video for a group status with the desktop picker;
+    /// `token` comes back with the answer, so a late pick cannot fill a
+    /// newer draft, and `chat` names the group it was picked for.
+    PickGroupStatusMedia {
+        chat: ChatId,
+        token: u64,
     },
     /// Internal: a group status post WhatsApp refused.
     GroupStatusFailed {
@@ -1773,6 +1782,14 @@ pub enum Event {
     /// The picture picked for a status post, under the pick that asked, or
     /// none when the picker closed.
     StatusImagePicked {
+        token: u64,
+        path: Option<PathBuf>,
+    },
+    /// The photo or video picked for a group status, under the pick that
+    /// asked and for the group it asked for, or none when the picker
+    /// closed.
+    GroupStatusMediaPicked {
+        chat: ChatId,
         token: u64,
         path: Option<PathBuf>,
     },

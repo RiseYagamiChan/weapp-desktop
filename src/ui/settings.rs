@@ -1177,11 +1177,12 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
             .height(320.0)
             .show_ui(ui, |ui| {
                 for &choice in ThemeChoice::ALL {
-                    if theme_option(
+                    if theme_swatch_option(
                         ui,
                         &palette,
                         &choice.said(app.locale),
                         app.settings.custom_theme.is_none() && app.settings.theme == choice,
+                        choice.swatch(),
                     ) {
                         app.actions.push(Action::SetTheme(choice));
                     }
@@ -1190,11 +1191,12 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
                     ui.separator();
                 }
                 for custom in app.custom_themes.picker_themes() {
-                    if theme_option(
+                    if theme_swatch_option(
                         ui,
                         &palette,
                         fastframe_theme::display_name(&custom.filename),
                         app.settings.custom_theme.as_deref() == Some(custom.filename.as_str()),
+                        custom.palette.accent,
                     ) {
                         app.actions
                             .push(Action::SetCustomTheme(custom.filename.clone()));
@@ -2347,22 +2349,53 @@ fn device_picker(ui: &mut egui::Ui, app: &mut App, kind: DeviceKind) {
 
 /// Theme filenames can contain emoji, so paint them through the shared line renderer.
 fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selected: bool) -> bool {
+    picker_option(ui, palette, text, selected, None)
+}
+
+/// A theme row, dotted with the theme's own accent colour.
+fn theme_swatch_option(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    text: &str,
+    selected: bool,
+    swatch: egui::Color32,
+) -> bool {
+    picker_option(ui, palette, text, selected, Some(swatch))
+}
+
+fn picker_option(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    text: &str,
+    selected: bool,
+    swatch: Option<egui::Color32>,
+) -> bool {
     let response = ui.add(
         egui::Button::selectable(selected, " ").min_size(egui::vec2(ui.available_width(), 28.0)),
     );
     let rect = response.rect;
+    // A dot in the theme's own accent (LINE green, Discord blurple, …)
+    // before its name.
+    let indent = if swatch.is_some() { 28.0 } else { 8.0 };
     let line = widgets::line(
         ui,
         text,
         theme::regular(14.0),
         palette.text,
-        rect.width() - 16.0,
+        rect.width() - indent - 8.0,
         1,
     );
     if ui.is_rect_visible(rect) {
+        if let Some(swatch) = swatch {
+            ui.painter().circle_filled(
+                egui::pos2(rect.left() + 14.0, rect.center().y),
+                6.0,
+                swatch,
+            );
+        }
         line.paint(
             ui,
-            egui::pos2(rect.left() + 8.0, rect.center().y - line.size().y / 2.0),
+            egui::pos2(rect.left() + indent, rect.center().y - line.size().y / 2.0),
             palette.text,
         );
     }

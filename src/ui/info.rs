@@ -832,6 +832,8 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
 
 /// Post a group status from the group info panel: only this group's
 /// members see it. The draft lives on the app so it survives redraws.
+/// A photo or video can ride along, with the draft as its caption; the
+/// picked file is tied to this group, so it never posts elsewhere.
 fn group_status_section(app: &mut App, ui: &mut egui::Ui, id: &str) {
     let palette = app.palette;
     theme::text(
@@ -841,15 +843,33 @@ fn group_status_section(app: &mut App, ui: &mut egui::Ui, id: &str) {
         palette.secondary,
     );
     ui.add_space(4.0);
-    if app.group_status_draft.is_none() {
+    if !app
+        .group_status_draft
+        .as_ref()
+        .is_some_and(|(chat, _)| chat == id)
+    {
         let label = crate::i18n::gettext(app.locale, "Post a group status");
         if widgets::menu_item(ui, &palette, Some(Icon::CircleDashed), label.as_ref()) {
-            app.group_status_draft = Some(String::new());
+            app.group_status_draft = Some((id.to_owned(), String::new()));
+            app.group_status_media = None;
         }
         return;
     }
-    let mut draft = app.group_status_draft.take().unwrap_or_default();
-    let hint = crate::i18n::gettext(app.locale, "Write a status for this group");
+    let media = app
+        .group_status_media
+        .as_ref()
+        .filter(|(chat, _)| chat == id)
+        .map(|(_, path)| path.clone());
+    let mut draft = app
+        .group_status_draft
+        .take()
+        .map(|(_, draft)| draft)
+        .unwrap_or_default();
+    let hint = if media.is_some() {
+        crate::i18n::gettext(app.locale, "Add a caption")
+    } else {
+        crate::i18n::gettext(app.locale, "Write a status for this group")
+    };
     ui.add(
         egui::TextEdit::multiline(&mut draft)
             .id(egui::Id::unique(("group-status-draft", id)))
@@ -858,26 +878,81 @@ fn group_status_section(app: &mut App, ui: &mut egui::Ui, id: &str) {
             .desired_width(f32::INFINITY),
     );
     ui.add_space(4.0);
+    if let Some(path) = &media {
+        let video = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"));
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        ui.horizontal(|ui| {
+            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+            theme::paint_icon(
+                ui,
+                if video { Icon::Video } else { Icon::Image },
+                icon_rect,
+                18.0,
+                palette.accent,
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(name)
+                        .font(theme::regular(13.0))
+                        .color(palette.text),
+                )
+                .truncate(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                if theme::icon_button(
+                    ui,
+                    Icon::X,
+                    15.0,
+                    palette.secondary,
+                    palette.text,
+                    &crate::i18n::gettext(app.locale, "Remove media"),
+                )
+                .clicked()
+                {
+                    app.group_status_media = None;
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+    let pick = if media.is_some() {
+        crate::i18n::gettext(app.locale, "Change photo or video")
+    } else {
+        crate::i18n::gettext(app.locale, "Add a photo or video")
+    };
+    if widgets::menu_item(ui, &palette, Some(Icon::Image), pick.as_ref()) {
+        app.actions.push(Action::PickGroupStatusMedia {
+            chat: id.to_owned(),
+        });
+    }
+    ui.add_space(4.0);
     let mut done = false;
     ui.horizontal(|ui| {
         let post = crate::i18n::gettext(app.locale, "Post");
         if theme::soft_button(ui, &palette, Some(Icon::CircleDashed), post.as_ref(), false)
             .clicked()
-            && !draft.trim().is_empty()
+            && (!draft.trim().is_empty() || media.is_some())
         {
             app.actions.push(Action::SendGroupStatus {
                 chat: id.to_owned(),
                 text: draft.clone(),
+                media: media.clone(),
             });
             done = true;
         }
         let cancel = crate::i18n::gettext(app.locale, "Cancel");
         if theme::soft_button(ui, &palette, None, cancel.as_ref(), false).clicked() {
+            app.group_status_media = None;
             done = true;
         }
     });
     if !done {
-        app.group_status_draft = Some(draft);
+        app.group_status_draft = Some((id.to_owned(), draft));
     }
 }
 

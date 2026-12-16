@@ -910,22 +910,75 @@ pub fn hue(seed: &str) -> f32 {
     (hash % 360) as f32
 }
 
-/// Embedded SVG app logo used across platform surfaces.
+/// The shipped SVG marks, for Linux packaging (the hicolor icon); the
+/// runtime icon below is the real logo artwork, not this redraw. Kept
+/// compiled in tests so the shipped files stay renderable and filter-free.
+#[cfg(test)]
 const MARK: &[u8] = include_bytes!("../packaging/icons/zapfast.svg");
-/// The same mark without its rim and shading, which blur below this size.
+#[cfg(test)]
 const SMALL_MARK: &[u8] = include_bytes!("../packaging/icons/zapfast-small.svg");
-const SMALL_BELOW: usize = 40;
 
-/// Rasterizes the logo to straight-alpha RGBA.
+/// Wynne's actual logo (the black ribbon W on the green tile), embedded
+/// base64 so it travels as text, as in `theme::logo_texture`. This is the
+/// one artwork every platform surface shows: window, taskbar, tray, Dock.
+const LOGO_PNG_B64: &str = include_str!("../assets/weapp-logo.png.b64");
+
+/// The decoded logo, read once.
+fn logo_image() -> Option<&'static image::RgbaImage> {
+    static LOGO: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        let bytes = base64_decode(LOGO_PNG_B64)?;
+        image::load_from_memory(&bytes).ok().map(|p| p.to_rgba8())
+    })
+    .as_ref()
+}
+
+/// A small base64 decoder for the embedded logo (whitespace ignored), so
+/// no decoder dependency rides along for one asset.
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let mut table = [255u8; 256];
+    for (value, byte) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        .iter()
+        .enumerate()
+    {
+        table[*byte as usize] = value as u8;
+    }
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for byte in text.bytes() {
+        if byte == b'=' {
+            break;
+        }
+        let value = table[byte as usize];
+        if value == 255 {
+            continue;
+        }
+        acc = (acc << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The logo at `size` pixels square, straight-alpha RGBA: the real PNG
+/// artwork decoded and scaled, never the old SVG redraw.
 pub fn app_icon_rgba(size: usize) -> Vec<u8> {
-    let mark = if size < SMALL_BELOW { SMALL_MARK } else { MARK };
-    match render_mark(mark, size) {
-        Some(rgba) => rgba,
-        // Fall back to an accent disc if the embedded SVG cannot render.
-        None => plain_disc(size),
+    let side = size.max(1) as u32;
+    match logo_image() {
+        Some(logo) if logo.width() == side && logo.height() == side => logo.as_raw().clone(),
+        Some(logo) => {
+            image::imageops::resize(logo, side, side, image::imageops::FilterType::Triangle)
+                .into_raw()
+        }
+        // Fall back to an accent disc if the embedded logo cannot decode.
+        None => plain_disc(size.max(1)),
     }
 }
 
+#[cfg(test)]
 fn render_mark(mark: &[u8], size: usize) -> Option<Vec<u8>> {
     let side = size.max(1) as u32;
     let tree = resvg::usvg::Tree::from_data(mark, &resvg::usvg::Options::default()).ok()?;
@@ -967,12 +1020,11 @@ fn plain_disc(size: usize) -> Vec<u8> {
     rgba
 }
 
-/// Converts the logo to a monochrome macOS menu-bar template: the disc,
-/// with the bubble cut out of it.
+/// Converts the logo to a monochrome macOS menu-bar template: the green
+/// tile, with the black ribbon W cut out of it.
 pub fn tray_template_rgba(size: usize) -> Vec<u8> {
-    // The flat mark at every size: a template has no room for shading.
-    let mut rgba = render_mark(SMALL_MARK, size).unwrap_or_else(|| plain_disc(size));
-    // The disc's green against the ink's says how much of a pixel is disc.
+    let mut rgba = app_icon_rgba(size);
+    // The tile's green against the ink's says how much of a pixel is tile.
     const INK: f32 = 10.0;
     const DISC: f32 = 248.0;
     for pixel in rgba.as_chunks_mut::<4>().0 {
@@ -1656,6 +1708,29 @@ mod tests {
         assert_eq!(icon[3], 0);
         let middle = (16 * 32 + 16) * 4;
         assert_eq!(icon[middle + 3], 255);
+    }
+
+    /// The runtime icon is the real logo artwork: the brand green tile
+    /// with the black ribbon W in it, at the sizes surfaces ask for.
+    #[test]
+    fn the_icon_is_the_real_logo() {
+        for size in [16, 32, 64, 256] {
+            let icon = app_icon_rgba(size);
+            assert_eq!(icon.len(), size * size * 4);
+            let pixels: Vec<&[u8]> = icon.as_chunks::<4>().0.iter().map(|p| &p[..]).collect();
+            // The tile's green (#01F85D) covers much of it…
+            let green = pixels
+                .iter()
+                .filter(|p| p[1] > 200 && p[0] < 80 && p[3] == 255)
+                .count();
+            assert!(green > size * size / 4, "{size}: {green} green pixels");
+            // …and the ribbon's black is in there too.
+            let black = pixels
+                .iter()
+                .filter(|p| p[0] < 60 && p[1] < 60 && p[2] < 60 && p[3] == 255)
+                .count();
+            assert!(black > size * size / 20, "{size}: {black} black pixels");
+        }
     }
 
     /// The menu-bar template is the disc with the bubble cut out: solid in
