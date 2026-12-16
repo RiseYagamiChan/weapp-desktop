@@ -6456,6 +6456,9 @@ fn bubble(
                             show_sender,
                             tailed,
                             max_width,
+                            // The avatar's column, when one is drawn, so
+                            // the menu's blur can leave it sharp too.
+                            show_avatar.then_some(space.min),
                             actions,
                         ));
                     });
@@ -6509,6 +6512,7 @@ fn bubble(
                     show_sender,
                     tailed,
                     max_width,
+                    None,
                     actions,
                 ));
             }
@@ -7136,8 +7140,97 @@ fn text_margin(palette: &Palette) -> Margin {
     }
 }
 
+/// What stays sharp while a message menu blurs the chat: the bubble, and
+/// the sender's avatar beside it when one is drawn. `avatar_at` is the
+/// avatar column's top-left; Messages levels the avatar with the bubble's
+/// bottom, WhatsApp with its top, as `bubble` paints it.
+fn sharp_rect(bubble: Rect, avatar_at: Option<egui::Pos2>, messages_style: bool) -> Rect {
+    match avatar_at {
+        Some(at) => {
+            let top = if messages_style {
+                (bubble.bottom() - SENDER_AVATAR).max(at.y)
+            } else {
+                at.y
+            };
+            bubble.union(Rect::from_min_size(
+                pos2(at.x, top),
+                Vec2::splat(SENDER_AVATAR),
+            ))
+        }
+        None => bubble,
+    }
+}
+
+/// Where a message menu of `menu` size goes so it does not cover the
+/// message (`bubble`, avatar included) it belongs to: below it first, as
+/// on the phone, then above, then beside it on the side away from its
+/// edge of the chat (left of an own bubble, right of an incoming one),
+/// then the other side. A tall menu that fits neither below nor above
+/// lands beside the bubble, slid up or down to stay on screen. When no
+/// side holds it whole, the clamped spot covering the least of the
+/// bubble wins, so the message stays as visible as the window allows.
+fn message_menu_pos(screen: Rect, bubble: Rect, menu: Vec2, own: bool) -> egui::Pos2 {
+    const GAP: f32 = 8.0;
+    const MARGIN: f32 = 8.0;
+    let clamp_x = |x: f32| {
+        x.clamp(
+            screen.left() + MARGIN,
+            (screen.right() - MARGIN - menu.x).max(screen.left() + MARGIN),
+        )
+    };
+    let clamp_y = |y: f32| {
+        y.clamp(
+            screen.top() + MARGIN,
+            (screen.bottom() - MARGIN - menu.y).max(screen.top() + MARGIN),
+        )
+    };
+    // Below and above, aligned with the bubble's own edge of the chat.
+    let aligned_x = clamp_x(if own {
+        bubble.right() - menu.x
+    } else {
+        bubble.left()
+    });
+    let below = pos2(aligned_x, bubble.bottom() + GAP);
+    let above = pos2(aligned_x, bubble.top() - GAP - menu.y);
+    // Beside, level with the bubble's top unless that runs off screen.
+    let beside_y = clamp_y(bubble.top());
+    let left = pos2(bubble.left() - GAP - menu.x, beside_y);
+    let right = pos2(bubble.right() + GAP, beside_y);
+    let (near, far) = if own { (left, right) } else { (right, left) };
+    let fits = |pos: egui::Pos2| {
+        pos.x >= screen.left() + MARGIN
+            && pos.y >= screen.top() + MARGIN
+            && pos.x + menu.x <= screen.right() - MARGIN
+            && pos.y + menu.y <= screen.bottom() - MARGIN
+    };
+    for pos in [below, above, near, far] {
+        if fits(pos) {
+            return pos;
+        }
+    }
+    // Nothing holds it whole: clamp each spot onto the screen and keep
+    // the one covering the least of the bubble.
+    let clamped = [
+        pos2(below.x, clamp_y(below.y)),
+        pos2(above.x, clamp_y(above.y)),
+        pos2(clamp_x(near.x), near.y),
+        pos2(clamp_x(far.x), far.y),
+    ];
+    clamped
+        .into_iter()
+        .min_by(|a, b| {
+            let covered = |pos: &egui::Pos2| {
+                let overlap = Rect::from_min_size(*pos, menu).intersect(bubble);
+                overlap.width().max(0.0) * overlap.height().max(0.0)
+            };
+            covered(a).total_cmp(&covered(b))
+        })
+        .unwrap_or(below)
+}
+
 /// Draws a message bubble and its menu. `view` is in the bubble's colours,
 /// `chat_palette` the conversation's, for what floats beside the bubble.
+/// `avatar_at` is the sender avatar's column when one is drawn beside it.
 #[allow(clippy::too_many_arguments)]
 fn bubble_frame(
     ui: &mut egui::Ui,
@@ -7148,6 +7241,7 @@ fn bubble_frame(
     show_sender: bool,
     tailed: bool,
     max_width: f32,
+    avatar_at: Option<egui::Pos2>,
     actions: &mut Vec<Action>,
 ) -> egui::Response {
     // What the contents ask for, to tell a click they took from one on the
@@ -7620,6 +7714,14 @@ fn bubble_frame(
     } else {
         None
     };
+    // The bubble and the avatar beside it stay sharp and uncovered:
+    // the blur cuts out around both, and the menu is placed clear of
+    // both below.
+    let sharp = sharp_rect(
+        inner.response.rect,
+        avatar_at,
+        palette.bubbles == theme::BubbleStyle::Messages,
+    );
     // iPhone style: while the menu is open the chat behind it blurs
     // and dims, and the message itself stays sharp in a cutout. The
     // blur is the header's own GL frost, drawn in four strips around
@@ -7655,7 +7757,7 @@ fn bubble_frame(
     };
     if view.menu_blur && blur_opacity > 0.01 {
         let screen = ui.ctx().content_rect();
-        let cutout = inner.response.rect.expand(6.0).intersect(screen);
+        let cutout = sharp.expand(6.0).intersect(screen);
         let strips = [
             Rect::from_min_max(screen.min, pos2(screen.right(), cutout.top())),
             Rect::from_min_max(pos2(screen.left(), cutout.bottom()), screen.max),
@@ -7724,10 +7826,23 @@ fn bubble_frame(
             (screen.right() - width - 468.0).max(screen.left() + 8.0),
         );
         popup.at_position(pos2(x, menu.top()))
-    } else if at_message {
-        popup.at_position(bubble.rect.left_top() + vec2(12.0, 8.0))
     } else {
-        popup.at_pointer_fixed()
+        // Clear of the bubble and its avatar, wherever the click
+        // landed: at the pointer, or over the bubble for a menu the
+        // keys opened, a tall menu covered the very message it
+        // belongs to. The size is the last frame's measured menu;
+        // the opening pass only measures, drawing nothing, so the
+        // menu first shows already placed. No align alternatives:
+        // the spot is already clamped to the screen, and egui must
+        // not flip it back over the bubble.
+        let screen = ui.ctx().content_rect();
+        let size = ui
+            .ctx()
+            .data(|data| data.get_temp::<Rect>(bubble_id.with("menu-rect")))
+            .map_or(vec2(width, 0.0), |menu| menu.size());
+        popup
+            .at_position(message_menu_pos(screen, sharp, size, own))
+            .align_alternatives(&[])
     };
     let menu = popup.show(|ui| {
         context_menu(ui, view, menu_target, MenuOrigin::Chat, actions);
@@ -9098,6 +9213,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Select"),
         gettext(locale, "Copy link"),
         gettext(locale, "Copy text"),
+        gettext(locale, "Copy chat link"),
         gettext(locale, "Edit"),
         gettext(locale, "Delete for everyone"),
         gettext(locale, "Delete for me"),
@@ -9622,6 +9738,19 @@ fn context_menu(
     {
         let mentions = mentions_of(view, message);
         actions.push(Action::CopyText(markup::plain(&text, &mentions)));
+    }
+    // The chat's own link, as in the chat list's menu: a person's wa.me
+    // link, or the group's invite link. The same entry in both menus,
+    // under the same name.
+    if (view.chat.phone().is_some() || view.chat.can_share_invite_link())
+        && widgets::menu_item(
+            ui,
+            &palette,
+            Some(Icon::Link),
+            &crate::i18n::gettext(view.locale, "Copy chat link"),
+        )
+    {
+        actions.push(Action::CopyChatLink(chat.clone()));
     }
     let age = view.now - message.timestamp;
     let can_edit = message.from_me
@@ -15155,6 +15284,71 @@ END:VCARD"
         assert_eq!(unread_divider_message(&rows, 1).unwrap().id, "newest");
         // Neither local row is counted, so the second real message is chosen.
         assert_eq!(unread_divider_message(&rows, 2).unwrap().id, "old");
+    }
+
+    #[test]
+    fn the_message_menu_never_covers_its_bubble_when_a_side_holds_it() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 800.0));
+        let menu = vec2(260.0, 500.0);
+        let clear = |bubble: Rect, own: bool| {
+            let pos = message_menu_pos(screen, bubble, menu, own);
+            let placed = Rect::from_min_size(pos, menu);
+            assert!(
+                !placed.intersects(bubble),
+                "menu {placed:?} covers bubble {bubble:?}"
+            );
+            assert!(
+                screen.shrink(8.0).contains_rect(placed),
+                "menu {placed:?} leaves the screen"
+            );
+            pos
+        };
+        // Room below: under the bubble, aligned with its own edge.
+        let top = Rect::from_min_max(pos2(600.0, 60.0), pos2(950.0, 110.0));
+        assert_eq!(clear(top, true), pos2(690.0, 118.0));
+        // A tall menu mid-screen fits neither below nor above an own
+        // bubble, so it stands to its left, slid up to stay on screen.
+        let middle = Rect::from_min_max(pos2(600.0, 350.0), pos2(950.0, 400.0));
+        assert_eq!(clear(middle, true), pos2(332.0, 292.0));
+        // The same for an incoming bubble: to its right, avatar and all.
+        let incoming = Rect::from_min_max(pos2(50.0, 350.0), pos2(400.0, 400.0));
+        assert_eq!(clear(incoming, false), pos2(408.0, 292.0));
+        // Near the bottom, above wins over beside.
+        let bottom = Rect::from_min_max(pos2(600.0, 650.0), pos2(950.0, 700.0));
+        assert_eq!(clear(bottom, true), pos2(690.0, 142.0));
+    }
+
+    #[test]
+    fn a_menu_no_side_holds_is_clamped_onto_the_screen() {
+        // A narrow, short window and a menu nearly its size: wherever
+        // it goes it covers some of the bubble, but it stays on screen.
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 500.0));
+        let bubble = Rect::from_min_max(pos2(50.0, 200.0), pos2(350.0, 260.0));
+        let menu = vec2(300.0, 450.0);
+        let pos = message_menu_pos(screen, bubble, menu, false);
+        let placed = Rect::from_min_size(pos, menu);
+        assert!(
+            screen.shrink(8.0).contains_rect(placed),
+            "menu {placed:?} leaves the screen"
+        );
+    }
+
+    #[test]
+    fn the_avatar_beside_the_bubble_stays_sharp_with_it() {
+        let bubble = Rect::from_min_max(pos2(80.0, 100.0), pos2(380.0, 220.0));
+        let avatar_at = pos2(44.0, 100.0);
+        // WhatsApp levels the avatar with the bubble's top.
+        let sharp = sharp_rect(bubble, Some(avatar_at), false);
+        assert!(sharp.contains_rect(Rect::from_min_size(avatar_at, Vec2::splat(SENDER_AVATAR))));
+        assert!(sharp.contains_rect(bubble));
+        // Messages levels it with the bubble's bottom.
+        let sharp = sharp_rect(bubble, Some(avatar_at), true);
+        assert!(sharp.contains_rect(Rect::from_min_size(
+            pos2(44.0, 220.0 - SENDER_AVATAR),
+            Vec2::splat(SENDER_AVATAR)
+        )));
+        // No avatar drawn, nothing extra kept sharp.
+        assert_eq!(sharp_rect(bubble, None, true), bubble);
     }
 
     #[test]
