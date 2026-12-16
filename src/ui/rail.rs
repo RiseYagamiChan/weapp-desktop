@@ -429,8 +429,13 @@ fn destination_button(
     height: f32,
 ) {
     let lit = destination.lit(app);
+    // The special themes dress the rail as their app does: plate shape,
+    // brand gradient and tints from the style, and a glyph or two swapped
+    // below (Telegram's paper plane for Chats, Instagram's heart for
+    // Updates).
+    let style = theme::AppIconStyle::from_choice(app.settings.theme);
     let mut badge = 0;
-    let (icon, filled, stop, label) = match destination {
+    let (mut icon, mut filled, stop, label) = match destination {
         Destination::Chats => {
             badge = app.unread_chats(crate::model::ChatFilter::All) as u32;
             (
@@ -537,6 +542,23 @@ fn destination_button(
             )
         }
     };
+    // Glyphs that follow the copied app: Telegram leads with its paper
+    // plane, Instagram marks Updates with its heart, and its Chats with
+    // the plain DM bubble. The tooltip still names the destination.
+    match (style, destination) {
+        (theme::AppIconStyle::Telegram, Destination::Chats) => {
+            icon = Icon::Send;
+            filled = Icon::NavPlaneFill;
+        }
+        (theme::AppIconStyle::Instagram, Destination::Updates) => {
+            icon = Icon::Heart;
+            filled = Icon::NavHeartFill;
+        }
+        (theme::AppIconStyle::Instagram, Destination::Chats) => {
+            icon = Icon::MessageCircle;
+        }
+        _ => {}
+    }
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
     let response = ui
@@ -553,35 +575,29 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
-        // Round plate like the example, in the theme's own colours: a wash
-        // of the theme's accent while lit (LINE green, Telegram sky,
-        // Discord blurple, Instagram pink, WhatsApp green), a soft surface
-        // wash under the pointer.
-        if lit {
-            ui.painter().circle_filled(
-                plate.center(),
-                PLATE / 2.0,
-                palette.accent.gamma_multiply(0.18),
-            );
-        } else if hovered {
-            ui.painter()
-                .circle_filled(plate.center(), PLATE / 2.0, palette.surface_hover);
-        }
+        // The plate follows the copied app (see `AppIconStyle`): a solid
+        // brand gradient in its own shape while lit — WhatsApp green
+        // circle, LINE bright-green extra-round, Telegram sky circle,
+        // Discord blurple squircle, Instagram pink-to-purple rounded
+        // square — a brand wash under the pointer, nothing at rest.
+        style.paint_plate(ui, plate, palette, lit, hovered);
         if response.has_focus() {
-            ui.painter().circle_stroke(
-                plate.center(),
-                PLATE / 2.0 - 0.5,
+            ui.painter().rect_stroke(
+                plate.shrink(0.5),
+                style.plate_radius(PLATE),
                 egui::Stroke::new(1.5, palette.accent),
+                egui::StrokeKind::Inside,
             );
         }
-        // The lit destination's icon carries the theme's accent, so the
-        // special themes are told apart by their navigation too.
+        // Every icon carries a pull toward the brand colour, so the
+        // whole rail visibly changes with the theme; the lit glyph is
+        // white on its solid plate, as the copied apps draw it.
         let tint = if lit {
-            palette.accent
+            style.lit_tint(palette)
         } else if hovered {
-            palette.text
+            style.hover_tint(palette)
         } else {
-            palette.secondary
+            style.unlit_tint(palette)
         };
         let scale = if response.is_pointer_button_down_on() {
             0.92
@@ -600,8 +616,8 @@ fn destination_button(
             // lit. A vibrant window's tint, or a translucent rail, would
             // paint that colour a second time, so the badge has no ring there.
             let behind = if lit {
-                // The lit plate is a translucent accent wash, so the rail
-                // behind it is what the badge's ring must match.
+                // The badge sits on the plate's corner, over the rail
+                // behind it, so the rail is what its ring must match.
                 palette.rail()
             } else if hovered {
                 palette.surface_hover

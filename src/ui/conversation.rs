@@ -3008,6 +3008,50 @@ pub(crate) fn scroll_metrics_id(chat: &ChatId) -> egui::Id {
     egui::Id::unique(("message-scroll-metrics", chat))
 }
 
+/// Where a message's "@" mention marker was painted, for layout tests.
+pub(crate) fn mention_marker_id(chat: &str, message: &str) -> egui::Id {
+    egui::Id::unique(("mention-marker", chat, message))
+}
+
+/// The floating "@" button that jumps to a mention of us in this chat.
+pub(crate) fn mention_jump_id(chat: &str) -> egui::Id {
+    egui::Id::unique(("mention-jump", chat))
+}
+
+/// Whether an incoming group message mentions us (or everyone). The chat's
+/// `unread_mention` counts too: it names the oldest unread mention even
+/// when that message's own mention list is missing, and opening the chat
+/// clears it, so the stored mentions are what keep the marker afterwards.
+fn mentions_us(message: &Message, ours: &[&str], unread_mention: Option<&str>) -> bool {
+    !message.from_me
+        && (unread_mention == Some(message.id.as_str())
+            || message
+                .mentions
+                .iter()
+                .any(|mention| crate::mentions::names_us(mention, ours)))
+}
+
+/// The mention the floating "@" button goes to: the first one not on
+/// screen after the last one the reader was looking at, wrapping back to
+/// the first, so repeated jumps walk every mention and scrolling away
+/// from the only one still offers the way back to it.
+fn next_mention<'a>(
+    mentions: &'a [String],
+    unseen: &HashSet<String>,
+    visited: Option<&str>,
+) -> Option<&'a str> {
+    if mentions.is_empty() {
+        return None;
+    }
+    let start = visited
+        .and_then(|visited| mentions.iter().position(|id| id == visited))
+        .map_or(0, |index| index + 1);
+    (0..mentions.len())
+        .map(|step| &mentions[(start + step) % mentions.len()])
+        .find(|id| unseen.contains(id.as_str()))
+        .map(String::as_str)
+}
+
 /// `points` rounded down to whole points, for an editor's [`Margin`].
 fn whole_points(points: f32) -> i8 {
     points.floor().clamp(0.0, f32::from(i8::MAX)) as i8
@@ -3889,6 +3933,33 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         .map(|index| starts[row_of(&starts, index)])
         .or(starts.last().copied());
     let cursor_id = cursor.map(|index| conversation.messages[index].id.clone());
+    // The loaded group messages that mention us, in transcript order: their
+    // rows carry an "@" marker, and the floating "@" button below jumps to
+    // the ones off screen. An unread mention older than the loaded page
+    // joins at the front, so the button can still reach it (the jump loads
+    // the history up to it, as a notification click does).
+    let ours: Vec<String> = app.our_ids().into_iter().map(str::to_owned).collect();
+    let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
+    let mut mention_ids: Vec<String> = if chat.is_group() {
+        conversation
+            .messages
+            .iter()
+            .filter(|message| mentions_us(message, &ours, chat.unread_mention.as_deref()))
+            .map(|message| message.id.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if chat.is_group()
+        && let Some(unread) = &chat.unread_mention
+        && !mention_ids.contains(unread)
+    {
+        mention_ids.insert(0, unread.clone());
+    }
+    let mention_set: HashSet<&str> = mention_ids.iter().map(String::as_str).collect();
+    // Mentions whose row is in the viewport this frame, filled in as rows
+    // lay out; the floating button offers only the rest.
+    let mut visible_mentions: HashSet<String> = HashSet::new();
     let typing = app.typing_in(&chat.id);
     let mut avatars = HashMap::new();
     let mut senders = HashSet::new();
@@ -4462,6 +4533,18 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         // the row's items keep the spacing they had in the
                         // parent, and the parent adds the usual gap after it.
                         let notices_before = placed;
+                        // This row mentions us when the message, or any
+                        // album item it draws, is one of the mentions.
+                        let row_mention_ids: Vec<String> = if mention_set.is_empty() {
+                            Vec::new()
+                        } else {
+                            album
+                                .unwrap_or(std::slice::from_ref(message))
+                                .iter()
+                                .filter(|item| mention_set.contains(item.id.as_str()))
+                                .map(|item| item.id.clone())
+                                .collect()
+                        };
                         // Its node is an item of the list's node, not of the
                         // scroll area's containers in between, and keeps its
                         // id while rows above it come and go from the layout.
@@ -4564,6 +4647,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     .map(|_| {
                                         (ui.painter().add(egui::Shape::Noop), ui.cursor().top())
                                     });
+                                // A mention of us keeps its mark after the
+                                // jump flash fades: a band under the row,
+                                // painted once its height is known, like
+                                // the flash's.
+                                let mention_mark = (!row_mention_ids.is_empty()).then(|| {
+                                    (ui.painter().add(egui::Shape::Noop), ui.cursor().top())
+                                });
                                 // While selecting, every row gains a check box in a
                                 // column on the left and a band behind it, as in
                                 // WhatsApp Web, painted under the row once its height
@@ -4640,6 +4730,40 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                     if jump_since.get().is_some() {
                                         crate::motion::request_frame(ui.ctx());
                                     }
+                                }
+                                if let Some((slot, top)) = mention_mark {
+                                    let bottom = ui.min_rect().bottom();
+                                    let band = Rect::from_x_y_ranges(
+                                        viewport.x_range(),
+                                        top - 3.0..=bottom + 3.0,
+                                    );
+                                    ui.painter().set(
+                                        slot,
+                                        egui::Shape::rect_filled(
+                                            band,
+                                            0.0,
+                                            palette.accent.gamma_multiply(0.10),
+                                        ),
+                                    );
+                                    // An accent bar at the view's edge and
+                                    // the chat list's "@" badge at the
+                                    // row's right, clear of the bubble.
+                                    ui.painter().rect_filled(
+                                        Rect::from_x_y_ranges(
+                                            viewport.left()..=viewport.left() + 3.0,
+                                            top - 3.0..=bottom + 3.0,
+                                        ),
+                                        0.0,
+                                        palette.accent,
+                                    );
+                                    let at = pos2(viewport.right() - 26.0, top + 13.0);
+                                    widgets::mention_badge(ui, &palette, at);
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(
+                                            mention_marker_id(&chat.id, &message.id),
+                                            Rect::from_center_size(at, Vec2::splat(20.0)),
+                                        );
+                                    });
                                 }
                                 if let (Some(selected), Some(response), Some((slot, top))) =
                                     (&selection, &response, band)
@@ -5035,6 +5159,12 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                         {
                             visible_day = Some((message.timestamp, day_separator_top));
                         }
+                        if !row_mention_ids.is_empty()
+                            && before + measured > viewport.top()
+                            && before < viewport.bottom()
+                        {
+                            visible_mentions.extend(row_mention_ids.iter().cloned());
+                        }
                         if before + height <= viewport.top() {
                             grew_above += measured - height;
                         }
@@ -5396,6 +5526,85 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     if edge_scrolled_up {
         // Scrolling up releases stick-to-bottom.
         app.scroll_to_bottom = false;
+    }
+    // The floating "@" button: while a mention of us in this group is off
+    // screen, it jumps to it (the next one, when several wait), stacked
+    // above the return-to-bottom button when that shows too. Opening the
+    // chat already lands on the oldest unread mention; this is the way
+    // back after scrolling away, and on to the mentions after it. While a
+    // jump to a mention is still landing, the button waits: the reader is
+    // already on their way there.
+    let mention_visited_id =
+        ui.make_persistent_id(("mention-visited", &app.account().id, &chat.id));
+    if let Some(visited) = mention_ids
+        .iter()
+        .rev()
+        .find(|id| visible_mentions.contains(*id))
+    {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(mention_visited_id, visited.clone()));
+    }
+    let visited = ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(mention_visited_id));
+    let unseen_mentions: HashSet<String> = mention_ids
+        .iter()
+        .filter(|id| !visible_mentions.contains(*id))
+        .cloned()
+        .collect();
+    let landing_on_mention = app
+        .jump_highlight
+        .as_ref()
+        .is_some_and(|jump| jump.chat == chat.id && mention_set.contains(jump.message.as_str()));
+    if !landing_on_mention
+        && let Some(target) = next_mention(&mention_ids, &unseen_mentions, visited.as_deref())
+    {
+        let target = target.to_owned();
+        let rect = output.inner_rect;
+        // Above the return-to-bottom button, or in its place at the bottom.
+        let lift = if at_bottom { 34.0 } else { 86.0 };
+        let center = pos2(rect.right() - 34.0, rect.bottom() - lift);
+        let button = Rect::from_center_size(center, Vec2::splat(40.0));
+        ui.painter().add(
+            egui::epaint::Shadow {
+                offset: [0, 3],
+                blur: 10,
+                spread: 0,
+                color: palette.lift_shadow(),
+            }
+            .as_shape(button, CornerRadius::same(20)),
+        );
+        let label = crate::i18n::gettext(app.locale, "Jump to mention").into_owned();
+        let response = ui.interact(button, mention_jump_id(&chat.id), Sense::click());
+        ui.painter().circle_filled(center, 20.0, palette.accent);
+        if response.hovered() {
+            ui.painter().circle_stroke(
+                center,
+                19.0,
+                Stroke::new(2.0, palette.on_accent.gamma_multiply(0.55)),
+            );
+        }
+        let galley =
+            ui.painter()
+                .layout_no_wrap("@".to_owned(), theme::semibold(18.0), palette.on_accent);
+        ui.painter()
+            .galley(center - galley.size() / 2.0, galley, palette.on_accent);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+        if response.on_hover_text(label).clicked() {
+            app.actions.push(Action::OpenMessage {
+                chat: chat.id.clone(),
+                message: target,
+            });
+        }
+        if unseen_mentions.len() > 1 {
+            widgets::badge(
+                ui,
+                &palette,
+                pos2(center.x + 14.0, center.y - 16.0),
+                unseen_mentions.len() as u32,
+                false,
+            );
+        }
     }
     // Show a return-to-bottom button while reading older messages.
     if !at_bottom {
@@ -13961,6 +14170,86 @@ mod tests {
         ));
         assert!(!selection_can_revoke(&[first], &selected, now));
         assert!(!selection_can_revoke(&[], &[], now));
+    }
+
+    #[test]
+    fn a_mention_of_us_is_marked_and_the_jump_walks_them() {
+        use super::{mentions_us, next_mention};
+        use crate::model::MentionRef;
+        use std::collections::HashSet;
+        let message = |id: &str, from_me: bool, mentions: Vec<MentionRef>| Message {
+            id: id.into(),
+            chat: "1-2@g.us".into(),
+            sender: "2@s.whatsapp.net".into(),
+            sender_name: None,
+            from_me,
+            timestamp: 0,
+            history_order: None,
+            content: Content::text("halo"),
+            status: Delivery::Sent,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions,
+            forwarded: false,
+            thumbnail: None,
+        };
+        let mention = |user: &str, id: &str| MentionRef {
+            user: user.into(),
+            id: id.into(),
+        };
+        let ours = ["628123@s.whatsapp.net", "98765@lid"];
+        // By number, by privacy id, and everyone: all name us.
+        assert!(mentions_us(
+            &message("a", false, vec![mention("628123", "628123@s.whatsapp.net")]),
+            &ours,
+            None
+        ));
+        assert!(mentions_us(
+            &message("b", false, vec![mention("98765", "98765@lid")]),
+            &ours,
+            None
+        ));
+        assert!(mentions_us(
+            &message("c", false, vec![crate::mentions::everyone_ref()]),
+            &ours,
+            None
+        ));
+        // Someone else, our own message, and nobody: no mark.
+        assert!(!mentions_us(
+            &message("d", false, vec![mention("628999", "628999@s.whatsapp.net")]),
+            &ours,
+            None
+        ));
+        assert!(!mentions_us(
+            &message("e", true, vec![mention("628123", "628123@s.whatsapp.net")]),
+            &ours,
+            None
+        ));
+        assert!(!mentions_us(&message("f", false, Vec::new()), &ours, None));
+        // The unread mention the chat names counts on its own.
+        assert!(mentions_us(
+            &message("g", false, Vec::new()),
+            &ours,
+            Some("g")
+        ));
+        assert!(!mentions_us(
+            &message("g", false, Vec::new()),
+            &ours,
+            Some("h")
+        ));
+
+        let mentions: Vec<String> = ["a", "b", "c"].iter().map(|id| id.to_string()).collect();
+        let unseen: HashSet<String> = ["a", "c"].iter().map(|id| id.to_string()).collect();
+        // First unseen, then the next after the one just visited, wrapping.
+        assert_eq!(next_mention(&mentions, &unseen, None), Some("a"));
+        assert_eq!(next_mention(&mentions, &unseen, Some("a")), Some("c"));
+        assert_eq!(next_mention(&mentions, &unseen, Some("c")), Some("a"));
+        // All on screen, or none at all: no button.
+        assert_eq!(next_mention(&mentions, &HashSet::new(), None), None);
+        assert_eq!(next_mention(&[], &unseen, None), None);
     }
 
     #[test]

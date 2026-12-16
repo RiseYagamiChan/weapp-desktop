@@ -1116,20 +1116,11 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         theme::regular(12.5),
         palette.secondary,
     );
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if theme::link(ui, "fastframe", theme::medium(13.0), palette.link).clicked() {
-            app.actions
-                .push(Action::OpenUrl("https://fastframe.dev".to_owned()));
-        }
-        theme::text(ui, "·", theme::regular(13.0), palette.dim);
-        if theme::link(ui, "whatsapp-rust", theme::medium(13.0), palette.link).clicked() {
-            app.actions.push(Action::OpenUrl(
-                "https://github.com/oxidezap/whatsapp-rust".to_owned(),
-            ));
-        }
-    });
-    ui.add_space(4.0);
+    ui.add_space(10.0);
+    if let Some(url) = super::widgets::brand_contacts(ui, &palette, app.locale) {
+        app.actions.push(Action::OpenUrl(url.to_owned()));
+    }
+    ui.add_space(2.0);
     if super::widgets::credit(ui, &palette, app.locale) {
         app.actions
             .push(Action::OpenUrl(super::widgets::AUTHOR_URL.to_owned()));

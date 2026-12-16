@@ -428,8 +428,18 @@ fn central_background(app: &App) -> egui::Color32 {
         app.settings.wallpaper_background(&app.palette)
     } else if chats {
         // No chat is open: the theme's own chat colour, not a wallpaper
-        // colour picked for conversations (#829).
-        app.palette.chat
+        // colour picked for conversations (#829), pulled a little toward
+        // the copied app's brand gradient so the empty pane is alive in
+        // the theme's colours (LINE green on its blue-grey, Telegram
+        // sky, Discord blurple, Instagram pink-purple, WhatsApp green)
+        // instead of dead flat. The empty view paints its centred logo
+        // column over this.
+        theme::vibrant_surface(
+            theme::AppIconStyle::from_choice(app.settings.theme),
+            &app.palette,
+            app.palette.chat,
+            0.12,
+        )
     } else {
         app.palette.panel
     }
@@ -941,22 +951,42 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             titlebar_drag(ui, rect);
-            // Responsive: on a narrow window the logo shrinks and the
-            // name drops before either can reach the window buttons.
+            // Responsive, and never under anything drawn over the strip:
+            // the window buttons at either end, and — while unlinked with
+            // several accounts — the account-switcher avatar floating at
+            // the top-left corner (`accounts::corner`, 34 points at
+            // 14 + traffic-light inset), which used to sit on the logo
+            // and name. The brand starts after whichever reaches furthest
+            // right, shrinks on a narrow window, and the name drops
+            // before it can reach the buttons on the right.
             let footprint = theme::caption_footprint(ui.ctx());
-            let room = rect.width() - footprint.left - footprint.right;
-            let logo = if room < 220.0 { 12.0 } else { LOGO };
-            let left = rect.left() + theme::traffic_light_inset(ui.ctx()) + 10.0;
-            let center = egui::pos2(left + logo / 2.0, rect.center().y);
-            theme::mark_choice(ui, center, logo, app.settings.logo_choice);
-            if room >= 180.0 {
-                ui.painter().text(
-                    egui::pos2(left + logo + 6.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "We-App",
+            let inset = theme::traffic_light_inset(ui.ctx());
+            let mut reserved_left = footprint.left.max(inset);
+            if !app.is_linked() && !app.app_lock.is_locked() && app.has_several_accounts() {
+                reserved_left = reserved_left.max(inset + 14.0 + 34.0);
+            }
+            let left_edge = rect.left() + reserved_left;
+            let right_edge = rect.right() - footprint.right;
+            let room = right_edge - left_edge;
+            if room >= 20.0 {
+                let logo = if room < 120.0 { 12.0 } else { LOGO };
+                let left = left_edge + 10.0;
+                let center = egui::pos2(left + logo / 2.0, rect.center().y);
+                theme::mark_choice(ui, center, logo, app.settings.logo_choice);
+                let name = ui.painter().layout_no_wrap(
+                    "We-App".to_owned(),
                     theme::semibold(12.0),
                     palette.text,
                 );
+                if left + logo + 6.0 + name.size().x + 8.0 <= right_edge {
+                    ui.painter().text(
+                        egui::pos2(left + logo + 6.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "We-App",
+                        theme::semibold(12.0),
+                        palette.text,
+                    );
+                }
             }
             // The hairline stops before the window buttons at either end,
             // so it never crosses them.
@@ -1236,9 +1266,23 @@ mod idle_tests {
             crate::theme::Palette::dark(),
         ] {
             app.palette = palette;
-            assert_eq!(central_background(&app), app.palette.chat);
-            assert_eq!(central_frame(&app).fill, app.palette.chat);
+            // The theme's chat colour pulled toward its brand gradient:
+            // derived from the palette, never the fixed wallpaper colour.
+            let expected = theme::vibrant_surface(
+                theme::AppIconStyle::from_choice(app.settings.theme),
+                &app.palette,
+                app.palette.chat,
+                0.12,
+            );
+            assert_eq!(central_background(&app), expected);
+            assert_eq!(central_frame(&app).fill, expected);
         }
+        // A special theme tints the empty pane in its own brand colour.
+        app.settings.theme = crate::settings::ThemeChoice::Instagram;
+        app.palette = crate::theme::Palette::instagram();
+        let instagram = central_background(&app);
+        assert_ne!(instagram, app.palette.chat);
+        assert!(instagram.r() > instagram.g(), "pink-purple, not flat black");
         let chat = crate::model::Chat::new("test-chat".into(), "Test".into());
         app.open_chat = Some(chat.id.clone());
         app.chats.push(chat);
