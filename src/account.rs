@@ -417,7 +417,8 @@ impl Account {
     }
 
     /// The name the switcher shows: the profile name, else the number,
-    /// else "Account" and its number here.
+    /// else "New account" for one that has not linked yet. Its roster
+    /// number ("Account 12") said nothing the reader could use.
     pub fn display_label(&self, locale: crate::i18n::Locale) -> String {
         if let Some(name) = self
             .me_name
@@ -429,10 +430,14 @@ impl Account {
         if let Some(phone) = self.phone() {
             return phone;
         }
-        crate::i18n::gettext(locale, "Account {id}").replace("{id}", self.id.as_str())
+        crate::i18n::gettext(locale, "New account").into_owned()
     }
 
     /// Returns or requests a cached profile picture from this account.
+    /// A picture already in the cache folder shows at once, before the
+    /// worker answers (and while offline or on the linking screen,
+    /// where the lookup waits for a connection): a known face should
+    /// not sit behind initials until the fetch lands.
     pub fn avatar(&mut self, id: &str) -> Option<PathBuf> {
         if let Some(known) = self.avatars.get(id) {
             return known.clone();
@@ -443,6 +448,35 @@ impl Account {
                 full: false,
                 force: false,
             });
+        }
+        let cached = self.cached_avatar_file(id);
+        if cached.is_some() {
+            // Remember it until the worker's answer replaces it, so
+            // drawing does not stat the cache folder every frame.
+            self.avatars.insert(id.to_owned(), cached.clone());
+        }
+        cached
+    }
+
+    /// The picture file already cached for `id`, when one is there.
+    fn cached_avatar_file(&self, id: &str) -> Option<PathBuf> {
+        if id.is_empty() {
+            return None;
+        }
+        let path = self.dirs.avatar_file(id, false);
+        path.metadata()
+            .ok()
+            .filter(|metadata| metadata.len() > 0)
+            .map(|_| path)
+    }
+
+    /// Our own profile picture, under whichever of our ids it was
+    /// cached: the phone-number id first, then the privacy id.
+    pub fn own_avatar(&mut self) -> Option<PathBuf> {
+        for id in [self.me.clone(), self.me_lid.clone()].into_iter().flatten() {
+            if let Some(picture) = self.avatar(&id) {
+                return Some(picture);
+            }
         }
         None
     }

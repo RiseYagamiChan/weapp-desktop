@@ -2146,6 +2146,46 @@ msgstr "Suara pesan masuk"
 msgid "Pidgin alert"
 msgstr "Pidgin alert"
 
+#: src/settings.rs:585
+msgid "Gentle bell"
+msgstr "Lonceng lembut"
+
+#: src/settings.rs:586
+msgid "Bright ding"
+msgstr "Ding cerah"
+
+#: src/settings.rs:587
+msgid "Marimba"
+msgstr "Marimba"
+
+#: src/settings.rs:588
+msgid "Water drop"
+msgstr "Tetes air"
+
+#: src/settings.rs:589
+msgid "Soft pop"
+msgstr "Pop lembut"
+
+#: src/settings.rs:590
+msgid "Rising notes"
+msgstr "Nada naik"
+
+#: src/settings.rs:591
+msgid "Double knock"
+msgstr "Ketuk dua kali"
+
+#: src/settings.rs:592
+msgid "Morning bird"
+msgstr "Burung pagi"
+
+#: src/settings.rs:593
+msgid "Small gong"
+msgstr "Gong kecil"
+
+#: src/settings.rs:594
+msgid "Sparkle"
+msgstr "Kilau bintang"
+
 #: src/ui/settings.rs:1966 src/ui/call.rs:597
 msgid "System default"
 msgstr "Default sistem"
@@ -3225,10 +3265,9 @@ msgstr "Chat pribadi"
 msgid "Direct messages and groups"
 msgstr "Chat pribadi dan grup"
 
-#: src/account.rs:342
-#, rust-format
-msgid "Account {id}"
-msgstr "Akun {id}"
+#: src/account.rs:432
+msgid "New account"
+msgstr "Akun baru"
 
 #: src/ui/accounts.rs:35
 msgid "Switch account"
@@ -5988,6 +6027,21 @@ msgstr "PDF tidak ditemukan. Coba kata lain, atau periksa folder Unduhan, Dokume
 
 msgid "Copy chat link"
 msgstr "Salin tautan chat"
+
+msgid "Channel"
+msgstr "Saluran"
+
+msgid "View channel"
+msgstr "Lihat saluran"
+
+msgid "Copy channel link"
+msgstr "Salin tautan saluran"
+
+msgid "Channel link copied"
+msgstr "Tautan saluran disalin"
+
+msgid "No channel link to copy yet"
+msgstr "Tautan saluran belum tersedia untuk disalin"
 
 msgid "Chat link copied"
 msgstr "Tautan chat disalin"

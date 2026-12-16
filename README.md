@@ -7,7 +7,7 @@
 <p align="center"><strong>WhatsApp, native and fast.</strong><br>A lightweight WhatsApp app for Linux, macOS, and Windows.</p>
 
 <p align="center">
-  <a href="https://zapfast.rocks/download/"><strong>Download</strong></a> ·
+  <a href="https://github.com/RiseYagamiChan/weapp-desktop/releases/latest"><strong>Download</strong></a> ·
   <a href="https://zapfast.rocks/getting-started/">Getting started</a> ·
   <a href="https://zapfast.rocks/using-zapfast/">User guide</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/2bf86b54-45fc-4add-8de7-c426c3cdad9b
 
 </details>
 
-[Features](#your-chats-on-your-desktop) · [Install](#install) · [Link your phone](#link-your-phone) · [Help](#guides-and-help)
+[Features](#your-chats-on-your-desktop) · [Download](#download) · [Link your phone](#link-your-phone) · [Help](#guides-and-help)
 
 ## Your chats, on your desktop
 
@@ -58,21 +58,38 @@ https://github.com/user-attachments/assets/2bf86b54-45fc-4add-8de7-c426c3cdad9b
 | **Themes** | Choose light, dark, system appearance, or custom colours. On Omarchy, follow your desktop theme. |
 | **Privacy** | Hide locked chats behind a code, or the whole window behind an app lock. Nothing goes to a server of ours. |
 
-## Install
+## Download
 
-On Linux and macOS, run:
+We-App releases are published on GitHub:
+**[latest release](https://github.com/RiseYagamiChan/weapp-desktop/releases/latest)**
+· [all releases](https://github.com/RiseYagamiChan/weapp-desktop/releases)
+
+| System | Download |
+|---|---|
+| **Windows** | [**We-App.exe**](https://github.com/RiseYagamiChan/weapp-desktop/releases/latest/download/We-App.exe) — one portable executable, no installer. Updates after that arrive inside the app. |
+| **Linux** | No ready-made We-App binary is published yet; build from source below. When a Linux asset appears on the [releases page](https://github.com/RiseYagamiChan/weapp-desktop/releases/latest), it will be listed here. |
+| **macOS** | No ready-made We-App app is published yet; build from source below. When a macOS asset appears on the [releases page](https://github.com/RiseYagamiChan/weapp-desktop/releases/latest), it will be listed here. |
+
+> The installers at zapfast.rocks belong to ZapFast, the upstream
+> project We-App is built from — they do not install We-App.
+
+### Build from source (Linux and macOS)
+
+With a Rust toolchain installed:
 
 ```sh
-curl -fsSL https://zapfast.rocks/install | sh
+git clone https://github.com/RiseYagamiChan/weapp-desktop.git
+cd weapp-desktop
+cargo build --release
+./target/release/We-App
 ```
 
-On Linux it adds Plenty's signed package repository and installs ZapFast,
-so it updates with your system; on a Mac it uses Homebrew. On Windows, run
-the installer from the [Download page](https://zapfast.rocks/download/#windows).
-If none of that fits, the Download page has
-[every other way to install](https://zapfast.rocks/download/#if-the-installer-doesnt-work),
-and [Getting started](https://zapfast.rocks/getting-started/) shows how to
-build from source.
+On Linux the build also needs the usual GUI development libraries
+(X11/Wayland, OpenGL, ALSA and PipeWire headers — see the
+`GUI build dependencies` step in `.github/workflows/release.yml`).
+Automatic in-app update currently covers the Windows executable
+only; on Linux and macOS, update by downloading or rebuilding from
+the releases page.
 
 ## Link your phone
 
