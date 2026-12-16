@@ -913,6 +913,9 @@ pub struct App {
     pub update: Option<crate::updates::Release>,
     last_update_check: Option<Instant>,
     pub show_update: bool,
+    /// The update version whose popup the reader closed this session, so
+    /// the periodic check does not reopen it; a newer version still does.
+    update_dismissed: Option<String>,
     pub update_download: crate::updates::DownloadState,
     pub update_support: Option<Result<crate::updates::Installation, String>>,
     update_inspecting: bool,
@@ -1898,6 +1901,7 @@ impl App {
             update: None,
             last_update_check: None,
             show_update: false,
+            update_dismissed: None,
             update_download: Default::default(),
             update_support: None,
             update_inspecting: false,
@@ -3852,19 +3856,22 @@ impl App {
         // The Favorites chip keeps the phone's order below the pinned chats.
         let favorites_order = self.favorites_order();
         let local_pins = self.settings.local_pins.clone();
+        let pin_order = self.pin_order();
         let is_pinned =
             |chat: &crate::model::Chat| chat.pinned || local_pins.iter().any(|id| id == &chat.id);
         chats.sort_by(|(_, a), (_, b)| {
             is_pinned(b).cmp(&is_pinned(a)).then_with(|| {
                 if is_pinned(a) && is_pinned(b) {
+                    // The dragged order, top first; a pin it does not name
+                    // yet (pinned on the phone since) keeps pin time below.
                     let rank = |chat: &crate::model::Chat| {
-                        local_pins
+                        pin_order
                             .iter()
                             .position(|id| id == &chat.id)
-                            .map(|pos| i64::MAX - pos as i64)
-                            .unwrap_or(chat.pinned_at)
+                            .map(|pos| pos as i64)
+                            .unwrap_or(i64::MAX - chat.pinned_at)
                     };
-                    rank(b).cmp(&rank(a)).then(a.id.cmp(&b.id))
+                    rank(a).cmp(&rank(b)).then(a.id.cmp(&b.id))
                 } else if favorites_order {
                     a.favorite_position
                         .cmp(&b.favorite_position)
@@ -5650,11 +5657,13 @@ impl App {
                     url,
                     published_at: None,
                 };
-                if self.update.as_ref() != Some(&notice) {
-                    self.toast(
-                        crate::i18n::gettext(self.locale, "We-App {} is available")
-                            .replace("{}", &notice.version),
-                    );
+                // The popup itself, as soon as the check on opening (or
+                // the periodic one) finds a newer release — not only a
+                // toast, and not only behind About. Closing it dismisses
+                // this version for the session.
+                if self.update_dismissed.as_deref() != Some(notice.version.as_str()) {
+                    self.show_update = true;
+                    self.inspect_update();
                 }
                 self.update = Some(notice);
             }
@@ -8499,6 +8508,11 @@ impl App {
                 self.new_call_search.clear();
             }
             Action::OpenStatusSender(sender) => {
+                // A ring on a chat avatar opens the viewer from wherever
+                // the person is, so the Updates page comes with it.
+                if self.page != Page::Updates {
+                    self.apply(Action::Open(Page::Updates), ctx);
+                }
                 self.status_composing = false;
                 self.status_viewer = Some(sender);
                 self.status_index = 0;
@@ -10245,44 +10259,79 @@ impl App {
             // `Event::ChatCleared`; the chat stays either way.
             Action::ClearChat(chat) => self.backend.send(Command::ClearChat(chat)),
             Action::SetPinned(chat, pinned) => {
-                // Beyond WhatsApp's pin limit, extra pins live only in
-                // We-App: kept in settings, never sent to WhatsApp.
-                if pinned && self.pinned_count() >= self.pin_limit {
-                    if !self.settings.local_pins.contains(&chat) {
-                        self.settings.local_pins.insert(0, chat.clone());
+                let already = self.chat(&chat).is_some_and(|known| self.is_pinned(known));
+                if pinned == already {
+                    return;
+                }
+                let mut order = self.pin_order();
+                if pinned {
+                    // Beyond WhatsApp's pin limit, extra pins live only in
+                    // We-App: kept in settings, never sent to WhatsApp, and
+                    // they join the end of the pinned order. Under the
+                    // limit a new pin goes to the top, as on the phone.
+                    if self.pinned_count() >= self.pin_limit {
+                        order.push(chat.clone());
+                        self.settings.pin_order = order;
+                        if !self.settings.local_pins.contains(&chat) {
+                            self.settings.local_pins.push(chat.clone());
+                        }
+                        if let Some(known) = self.chat_mut(&chat) {
+                            known.pinned = true;
+                            known.pinned_at = jiff::Timestamp::now().as_millisecond();
+                        }
                         self.mark_settings_dirty();
+                        self.toast(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Pinned in We-App only (WhatsApp limit reached)",
+                            )
+                            .into_owned(),
+                        );
+                        return;
                     }
+                    order.insert(0, chat.clone());
+                    self.settings.pin_order = order;
                     if let Some(known) = self.chat_mut(&chat) {
                         known.pinned = true;
                         known.pinned_at = jiff::Timestamp::now().as_millisecond();
                     }
-                    self.toast(
-                        crate::i18n::gettext(
-                            self.locale,
-                            "Pinned in We-App only (WhatsApp limit reached)",
-                        )
-                        .into_owned(),
-                    );
-                    return;
-                }
-                if !pinned && self.settings.local_pins.contains(&chat) {
-                    self.settings.local_pins.retain(|id| id != &chat);
                     self.mark_settings_dirty();
+                    self.backend.send(Command::SetPinned(chat, true));
+                } else {
+                    // Unpinning a synced pin promotes the first local pin
+                    // into the freed synced place (the fourth pin becomes
+                    // the third); unpinning a local pin just drops it.
+                    let was_local = self.settings.local_pins.contains(&chat);
+                    order.retain(|id| id != &chat);
+                    self.settings.pin_order = order;
+                    self.settings.local_pins.retain(|id| id != &chat);
                     if let Some(known) = self.chat_mut(&chat) {
                         known.pinned = false;
                         known.pinned_at = 0;
                     }
+                    self.mark_settings_dirty();
+                    if !was_local {
+                        self.backend.send(Command::SetPinned(chat, false));
+                    }
+                    self.reconcile_pins();
+                }
+            }
+            Action::MovePinned { chat, to } => {
+                let mut order = self.pin_order();
+                let Some(from) = order.iter().position(|id| id == &chat) else {
                     return;
-                }
-                if let Some(known) = self.chat_mut(&chat) {
-                    known.pinned = pinned;
-                    known.pinned_at = if pinned {
-                        jiff::Timestamp::now().as_millisecond()
-                    } else {
-                        0
-                    };
-                }
-                self.backend.send(Command::SetPinned(chat, pinned));
+                };
+                let to = to.min(order.len().saturating_sub(1));
+                // Even a drag that lands back where it started reconciles:
+                // the list already moved the order live while dragging, and
+                // this is the release that settles the synced split once.
+                let moved = order.remove(from);
+                order.insert(to, moved);
+                self.settings.pin_order = order;
+                self.mark_settings_dirty();
+                // Crossing WhatsApp's limit line promotes or demotes the
+                // chats the drag passed.
+                self.reconcile_pins();
             }
             Action::SetMessagePinned {
                 chat,
@@ -10895,7 +10944,10 @@ impl App {
                 self.show_update = self.update.is_some();
                 self.inspect_update();
             }
-            Action::CloseUpdate => self.show_update = false,
+            Action::CloseUpdate => {
+                self.show_update = false;
+                self.update_dismissed = self.update.as_ref().map(|release| release.version.clone());
+            }
             Action::DownloadUpdate => self.download_update(),
             Action::InstallUpdate => {
                 if matches!(
@@ -11778,11 +11830,125 @@ impl App {
         self.reload_lists();
     }
 
-    /// Chats pinned to the top, counted the way WhatsApp limits them.
+    /// The live status entry a chat's avatar ring opens, and whether a
+    /// post in it is unseen: a group's group statuses for a group chat,
+    /// the person's own statuses for a direct chat. `None` when the chat
+    /// has no live status, so no ring is drawn.
+    pub fn status_ring_for(&self, chat: &str) -> Option<(String, bool)> {
+        let now = crate::util::now();
+        let mut unseen = false;
+        let mut found = false;
+        for status in &self.statuses {
+            if status.entry_key() == chat && status.is_live(now) {
+                found = true;
+                unseen |= !status.viewed;
+            }
+        }
+        found.then(|| (chat.to_owned(), unseen))
+    }
+
+    /// Whether a chat is pinned here: synced to WhatsApp, or kept only in
+    /// We-App beyond WhatsApp's limit.
+    pub fn is_pinned(&self, chat: &crate::model::Chat) -> bool {
+        chat.pinned || self.settings.local_pins.iter().any(|id| id == &chat.id)
+    }
+
+    /// The pinned chats in list order, top first: the dragged order where
+    /// it names a pin, then the rest as they stood before dragging existed
+    /// (local pins newest first, then synced pins by pin time).
+    pub fn pin_order(&self) -> Vec<String> {
+        let pinned: Vec<&crate::model::Chat> = self
+            .chats
+            .iter()
+            .filter(|chat| self.is_pinned(chat))
+            .collect();
+        let mut order: Vec<String> = Vec::new();
+        for id in &self.settings.pin_order {
+            if pinned.iter().any(|chat| &chat.id == id) && !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        let mut rest: Vec<&crate::model::Chat> = pinned
+            .into_iter()
+            .filter(|chat| !order.contains(&chat.id))
+            .collect();
+        rest.sort_by(|a, b| {
+            let rank = |chat: &crate::model::Chat| {
+                self.settings
+                    .local_pins
+                    .iter()
+                    .position(|id| id == &chat.id)
+                    .map(|pos| i64::MAX - pos as i64)
+                    .unwrap_or(chat.pinned_at)
+            };
+            rank(b).cmp(&rank(a)).then(a.id.cmp(&b.id))
+        });
+        order.extend(rest.into_iter().map(|chat| chat.id.clone()));
+        order
+    }
+
+    /// Brings the synced/local split back in line with the pinned order:
+    /// the first pins up to WhatsApp's limit are synced to WhatsApp, the
+    /// rest live only in We-App. Crossing the line in either direction —
+    /// an unpin above a local pin, a drag past the limit — promotes the
+    /// next local pin or demotes the one pushed past it. Demotions go
+    /// first, so WhatsApp never holds more than its limit at once.
+    fn reconcile_pins(&mut self) {
+        let order = self.pin_order();
+        self.settings.pin_order = order.clone();
+        let mut rank = 0usize;
+        let mut demote: Vec<String> = Vec::new();
+        let mut promote: Vec<String> = Vec::new();
+        let mut local: Vec<String> = Vec::new();
+        for id in &order {
+            let Some(chat) = self.chat(id) else { continue };
+            if chat.archived {
+                if self.settings.local_pins.contains(id) {
+                    local.push(id.clone());
+                }
+                continue;
+            }
+            let synced = rank < self.pin_limit;
+            rank += 1;
+            let is_local = self.settings.local_pins.contains(id);
+            if synced && is_local {
+                promote.push(id.clone());
+            } else if !synced {
+                local.push(id.clone());
+                if !is_local {
+                    demote.push(id.clone());
+                }
+            }
+        }
+        self.settings.local_pins = local;
+        for id in &demote {
+            if let Some(known) = self.chat_mut(id) {
+                known.pinned = true;
+            }
+            self.backend.send(Command::SetPinned(id.clone(), false));
+        }
+        for id in &promote {
+            if let Some(known) = self.chat_mut(id) {
+                known.pinned = true;
+                if known.pinned_at == 0 {
+                    known.pinned_at = jiff::Timestamp::now().as_millisecond();
+                }
+            }
+            self.backend.send(Command::SetPinned(id.clone(), true));
+        }
+        self.mark_settings_dirty();
+    }
+
+    /// Chats pinned to the top and synced to WhatsApp, counted the way
+    /// WhatsApp limits them; local-only pins do not count.
     fn pinned_count(&self) -> usize {
         self.chats
             .iter()
-            .filter(|chat| chat.pinned && !chat.archived)
+            .filter(|chat| {
+                chat.pinned
+                    && !chat.archived
+                    && !self.settings.local_pins.iter().any(|id| id == &chat.id)
+            })
             .count()
     }
 
@@ -22404,6 +22570,104 @@ mod tests {
         assert!(app.chat("3@s.whatsapp.net").unwrap().pinned);
     }
 
+    /// A found update opens its popup by itself; closing it keeps that
+    /// version closed for the session, and a newer one opens again.
+    #[test]
+    fn an_available_update_opens_its_popup() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let available = |version: &str| Event::UpdateAvailable {
+            version: version.into(),
+            url: "https://example.invalid".into(),
+        };
+        app.apply_backend_event(available("0.23.3"), true);
+        assert!(app.show_update);
+        app.apply(Action::CloseUpdate, &ctx);
+        app.apply_backend_event(available("0.23.3"), true);
+        assert!(!app.show_update);
+        app.apply_backend_event(available("0.23.4"), true);
+        assert!(app.show_update);
+    }
+
+    /// Five pins, the top three synced: unpinning the second promotes
+    /// the fourth into the synced three, and dragging the fifth to the
+    /// top demotes the one pushed past the limit back to local-only.
+    #[test]
+    fn unpinning_and_dragging_promote_and_demote_pins() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        for index in 0..5 {
+            let mut chat = Chat::new(format!("{index}@s.whatsapp.net"), format!("Chat {index}"));
+            chat.pinned = true;
+            chat.pinned_at = (5 - index) as i64;
+            app.chats.push(chat);
+        }
+        app.settings.pin_order = (0..5)
+            .map(|index| format!("{index}@s.whatsapp.net"))
+            .collect();
+        app.settings.local_pins = vec!["3@s.whatsapp.net".into(), "4@s.whatsapp.net".into()];
+        let sent = |commands: &mut tokio::sync::mpsc::UnboundedReceiver<Command>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::SetPinned(chat, pinned) => Some((chat, pinned)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // Unpin the second: 2 becomes second, 3 becomes third and synced.
+        app.apply(Action::SetPinned("1@s.whatsapp.net".into(), false), &ctx);
+        assert_eq!(
+            app.pin_order(),
+            [
+                "0@s.whatsapp.net",
+                "2@s.whatsapp.net",
+                "3@s.whatsapp.net",
+                "4@s.whatsapp.net"
+            ]
+        );
+        assert_eq!(app.settings.local_pins, ["4@s.whatsapp.net"]);
+        assert_eq!(
+            sent(&mut commands),
+            [
+                ("1@s.whatsapp.net".to_owned(), false),
+                ("3@s.whatsapp.net".to_owned(), true)
+            ]
+        );
+        // Drag the local pin to the top: 3 is pushed past the limit and
+        // demoted to local-only, 4 becomes synced.
+        app.apply(
+            Action::MovePinned {
+                chat: "4@s.whatsapp.net".into(),
+                to: 0,
+            },
+            &ctx,
+        );
+        assert_eq!(
+            app.pin_order(),
+            [
+                "4@s.whatsapp.net",
+                "0@s.whatsapp.net",
+                "2@s.whatsapp.net",
+                "3@s.whatsapp.net"
+            ]
+        );
+        assert_eq!(app.settings.local_pins, ["3@s.whatsapp.net"]);
+        assert_eq!(
+            sent(&mut commands),
+            [
+                ("3@s.whatsapp.net".to_owned(), false),
+                ("4@s.whatsapp.net".to_owned(), true)
+            ],
+            "demote before promote, so WhatsApp never holds four"
+        );
+        assert!(
+            app.chat("3@s.whatsapp.net").unwrap().pinned,
+            "still pinned here"
+        );
+    }
+
     #[test]
     fn a_fourth_pinned_message_is_refused_here() {
         let mut app = app();
@@ -29376,6 +29640,7 @@ mod name_tests {
             background: None,
             viewed: false,
             download_failed: false,
+            group: None,
         }];
         app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
         let shown = || Action::MarkStatusViewed {
@@ -29429,6 +29694,7 @@ mod name_tests {
             background: None,
             viewed: true,
             download_failed: false,
+            group: None,
         }
     }
 
