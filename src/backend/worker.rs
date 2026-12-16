@@ -8814,7 +8814,7 @@ impl Worker {
                 chat,
                 path,
                 quoting,
-            } => self.send_sticker(chat, path, quoting),
+            } => self.send_sticker(chat, path, None, quoting),
             Command::SaveSticker { path } => self.favorite_sticker(&path),
             Command::RemoveRecentSticker { path } => self.remove_recent_sticker(&path),
             Command::ForgetSticker { path } => self.unfavorite_sticker(&path),
@@ -9112,7 +9112,7 @@ impl Worker {
                 }
                 self.emit(self.me_event());
             }
-            Command::PickNotificationSound { mention } => {
+            Command::PickNotificationSound { kind } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 let locale = self.locale;
@@ -9126,7 +9126,7 @@ impl Worker {
                         )
                         .pick_file()
                     {
-                        let _ = events.send(Event::NotificationSoundPicked { mention, path });
+                        let _ = events.send(Event::NotificationSoundPicked { kind, path });
                         waker.wake();
                     }
                 });
@@ -9320,29 +9320,118 @@ impl Worker {
                 Err(error) if error.is_empty() => {}
                 Err(error) => self.emit(Event::Error(sticker_failure(self.locale, &error))),
             },
+            Command::PickStickerVideo => {
+                let commands = self.commands.clone();
+                let locale = self.locale;
+                let dir = self.dirs.sticker_cache_dir().join("made");
+                tokio::task::spawn_blocking(move || {
+                    let result = match rfd::FileDialog::new()
+                        .set_title(crate::i18n::gettext(locale, "Make a sticker"))
+                        .add_filter(
+                            crate::i18n::gettext(locale, "Videos"),
+                            &["mp4", "mov", "m4v", "webm", "mkv", "avi", "gif", "webp"],
+                        )
+                        .pick_file()
+                    {
+                        Some(path) => super::sticker_maker::inspect_video(&path, &dir).map(
+                            |(poster, width, height, seconds)| {
+                                (path, poster, width, height, seconds)
+                            },
+                        ),
+                        // Ignore file-picker cancellation.
+                        None => Err(String::new()),
+                    };
+                    let _ = commands.send(Command::StickerVideoPicked { result });
+                });
+            }
+            Command::StickerVideoPicked { result } => match result {
+                Ok((path, poster, width, height, seconds)) => self.emit(Event::StickerVideo {
+                    path,
+                    poster,
+                    width,
+                    height,
+                    seconds,
+                }),
+                Err(error) if error.is_empty() => {}
+                Err(error) => self.emit(Event::Error(
+                    crate::i18n::gettext(self.locale, "Could not make the sticker: {error}")
+                        .replace("{error}", &sticker_failure(self.locale, &error)),
+                )),
+            },
+            Command::PickStickerSound => {
+                let commands = self.commands.clone();
+                let locale = self.locale;
+                let dir = self.dirs.sticker_cache_dir().join("made");
+                tokio::task::spawn_blocking(move || {
+                    let result = match rfd::FileDialog::new()
+                        .set_title(crate::i18n::gettext(locale, "Add a sound"))
+                        .add_filter(
+                            crate::i18n::gettext(locale, "Sounds"),
+                            &["mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "amr"],
+                        )
+                        .pick_file()
+                    {
+                        Some(path) => super::sticker_maker::make_sound(&path, &dir),
+                        // Ignore file-picker cancellation.
+                        None => Err(String::new()),
+                    };
+                    let _ = commands.send(Command::StickerSoundPicked { result });
+                });
+            }
+            Command::StickerSoundPicked { result } => match result {
+                Ok(sound) => self.emit(Event::StickerSound(sound)),
+                Err(error) if error.is_empty() => {}
+                Err(error) => self.emit(Event::Error(
+                    crate::i18n::gettext(self.locale, "Could not add the sound: {error}")
+                        .replace("{error}", &sticker_failure(self.locale, &error)),
+                )),
+            },
             Command::MakeSticker {
                 source,
                 crop,
                 transparent,
                 emojis,
+                sound,
+                video,
                 chat,
                 quoting,
             } => {
                 let commands = self.commands.clone();
                 let dir = self.dirs.sticker_cache_dir().join("made");
                 tokio::task::spawn_blocking(move || {
-                    let result = std::fs::read(&source)
-                        .map_err(|error| error.to_string())
-                        .and_then(|bytes| {
-                            super::sticker_maker::make(&bytes, crop, transparent, &emojis)
-                        })
-                        .and_then(|sticker| {
-                            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-                            let hash = super::sticker_store::content_hash(&sticker);
-                            let path = dir.join(format!("{hash}.webp"));
-                            std::fs::write(&path, sticker).map_err(|error| error.to_string())?;
-                            Ok(path)
-                        });
+                    let made = match &video {
+                        Some(video) => super::sticker_maker::make_video(video, crop, &emojis),
+                        None => std::fs::read(&source)
+                            .map_err(|error| error.to_string())
+                            .and_then(|bytes| {
+                                super::sticker_maker::make(&bytes, crop, transparent, &emojis)
+                            }),
+                    };
+                    let result = made.and_then(|sticker| {
+                        std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+                        let hash = super::sticker_store::content_hash(&sticker);
+                        let path = dir.join(format!("{hash}.webp"));
+                        std::fs::write(&path, sticker).map_err(|error| error.to_string())?;
+                        // The sound rides beside the sticker file, so
+                        // favorites, packs and later sends from here keep
+                        // it. No sound chosen means no stale one either.
+                        let sidecar = super::sticker_store::sound_sidecar(&path);
+                        let sound = match sound {
+                            Some(mut sound) => {
+                                std::fs::copy(&sound.path, &sidecar)
+                                    .map_err(|error| error.to_string())?;
+                                sound.path = sidecar;
+                                Some(sound)
+                            }
+                            None => {
+                                if sidecar.exists() {
+                                    let _ = std::fs::remove_file(&sidecar);
+                                }
+                                None
+                            }
+                        };
+                        Ok((path, sound))
+                    });
                     let _ = commands.send(Command::StickerMade {
                         result,
                         chat,
@@ -9355,8 +9444,10 @@ impl Worker {
                 chat,
                 quoting,
             } => match (result, chat) {
-                (Ok(path), Some(chat)) => self.send_sticker(chat, path, quoting),
-                (Ok(path), None) => {
+                (Ok((path, sound)), Some(chat)) => {
+                    self.send_sticker(chat, path, sound.map(|sound| sound.path), quoting)
+                }
+                (Ok((path, _)), None) => {
                     self.favorite_sticker(&path);
                     self.emit(Event::Info(
                         crate::i18n::gettext(self.locale, "Added to favorites").into_owned(),
@@ -12604,6 +12695,33 @@ impl Worker {
             self.fetch_channel_avatar(id, full, force, attempt);
             return;
         }
+        if crate::model::is_bot(&id) {
+            // A bot's picture answers only to a lookup naming its
+            // persona id (`bot_names`); the ordinary lookup would come
+            // back empty and paint initials over the real picture.
+            // Show the cached copy, and ask the profile for the rest.
+            if let Some(path) = last_avatar(&path) {
+                self.emit(Event::Avatar {
+                    id: id.clone(),
+                    full,
+                    path: Some(path),
+                });
+                if !force {
+                    return;
+                }
+            }
+            if force {
+                self.bot_names_asked.remove(&id);
+            }
+            if matches!(self.status, LinkStatus::Connected) {
+                self.ask_bot_names_for(vec![id]);
+            } else {
+                let pending = self.pending_avatars.entry((id, full)).or_default();
+                pending.attempts = pending.attempts.max(attempt);
+                pending.force |= force;
+            }
+            return;
+        }
         // Try both of our ids for our profile picture.
         let candidates: Vec<Jid> = if self.is_me(&id) || id == self.me() {
             [self.me_pn.clone(), self.me_lid.clone()]
@@ -13789,11 +13907,14 @@ impl Worker {
         });
     }
 
-    /// Dispatches a sticker with its explicit quote and returns both on refusal.
+    /// Dispatches a sticker with its explicit quote and returns both on
+    /// refusal. `sound` is the OGG/Opus file of an audio sticker; without
+    /// one, a sound kept beside the sticker file is sent with it.
     fn send_sticker(
         &mut self,
         chat: ChatId,
         path: PathBuf,
+        sound: Option<PathBuf>,
         quoting: Option<crate::model::ReplyTarget>,
     ) {
         let quote = match self.quote_target(&chat, quoting.as_ref()) {
@@ -13817,8 +13938,34 @@ impl Worker {
                 let bytes = tokio::fs::read(&path)
                     .await
                     .map_err(|error| error.to_string())?;
-                let prepared = prepare_sticker(&client, bytes).await?;
-                quoted_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new(), quote).await
+                let sound_path = sound.or_else(|| {
+                    let sidecar = super::sticker_store::sound_sidecar(&path);
+                    sidecar.exists().then_some(sidecar)
+                });
+                let sound = match &sound_path {
+                    Some(sound) => Some(
+                        tokio::fs::read(sound)
+                            .await
+                            .map_err(|error| error.to_string())?,
+                    ),
+                    None => None,
+                };
+                let prepared = prepare_sticker(&client, bytes, sound).await?;
+                let (mut row, raw) =
+                    quoted_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new(), quote)
+                        .await?;
+                // Our own bubble plays the sound from the file kept here,
+                // without downloading what we just sent.
+                if let (
+                    Content::Sticker {
+                        audio: Some(audio), ..
+                    },
+                    Some(sound_path),
+                ) = (&mut row.content, sound_path)
+                {
+                    audio.path = Some(sound_path);
+                }
+                Ok::<_, String>((row, raw))
             }
             .await;
             match outcome {
@@ -14251,9 +14398,26 @@ fn spell_out_content(content: &mut Content, names: &[(String, String)]) {
 
 fn apply_ephemeral_expiration(message: &mut wa::Message, expiration: Option<u32>) -> Option<u32> {
     let expiration = expiration.filter(|expiration| *expiration > 0)?;
-    message
-        .set_ephemeral_expiration(expiration)
-        .then_some(expiration)
+    if message.set_ephemeral_expiration(expiration) {
+        return Some(expiration);
+    }
+    // An audio or Lottie sticker keeps its sticker message inside a
+    // wrapper the library's setter does not look into; the timer belongs
+    // on that inner message, or the sticker would outlive the chat's
+    // disappearing timer.
+    for wrapper in [
+        &mut message.audio_sticker_message,
+        &mut message.lottie_sticker_message,
+    ] {
+        if let Some(inner) = wrapper
+            .as_option_mut()
+            .and_then(|wrapper| wrapper.message.as_option_mut())
+            && inner.set_ephemeral_expiration(expiration)
+        {
+            return Some(expiration);
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -16044,8 +16208,29 @@ async fn prepare_document(
     })
 }
 
-/// Uploads a WebP sticker and builds its message without a library builder.
-async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, String> {
+/// An audio sticker on the wire: the sticker message, sound inside it,
+/// in the future-proof wrapper phones put it in.
+fn audio_sticker_message(sticker: wa::message::StickerMessage) -> wa::Message {
+    let mut inner = wa::Message::default();
+    inner.sticker_message = MessageField::some(sticker);
+    let mut wrapper = wa::message::FutureProofMessage::default();
+    wrapper.message = MessageField::some(inner);
+    let mut proto = wa::Message::default();
+    proto.audio_sticker_message = MessageField::some(wrapper);
+    proto
+}
+
+/// Uploads a WebP sticker, and its sound when it has one, and builds its
+/// message without a library builder. An audio sticker is the sticker
+/// message carrying an audio message, wrapped as `audioStickerMessage`:
+/// the shape phones send, and the one [`sticker_of`] reads back. The
+/// sound uploads as ordinary audio media, which is how its download keys
+/// are derived on the receiving side too.
+async fn prepare_sticker(
+    client: &Client,
+    bytes: Vec<u8>,
+    sound: Option<Vec<u8>>,
+) -> Result<Prepared, String> {
     let (animated, width, height) = tokio::task::spawn_blocking({
         let bytes = bytes.clone();
         move || {
@@ -16062,25 +16247,66 @@ async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, St
         .upload(bytes.clone(), MediaType::Sticker, UploadOptions::default())
         .await
         .map_err(|error| error.to_string())?;
-    let message = {
-        let mut proto = wa::Message::default();
-        proto.sticker_message = MessageField::some({
-            let mut proto = wa::message::StickerMessage::default();
-            proto.url = Some(upload.url);
-            proto.direct_path = Some(upload.direct_path);
-            proto.media_key = Some(upload.media_key.to_vec());
-            proto.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
-            proto.file_sha256 = Some(upload.file_sha256.to_vec());
-            proto.file_length = Some(upload.file_length);
-            proto.mimetype = Some("image/webp".to_owned());
-            proto.media_key_timestamp = Some(upload.media_key_timestamp);
-            proto.is_animated = Some(animated);
-            proto.width = Some(width);
-            proto.height = Some(height);
-            proto
-        });
+    let mut sticker = {
+        let mut proto = wa::message::StickerMessage::default();
+        proto.url = Some(upload.url);
+        proto.direct_path = Some(upload.direct_path);
+        proto.media_key = Some(upload.media_key.to_vec());
+        proto.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+        proto.file_sha256 = Some(upload.file_sha256.to_vec());
+        proto.file_length = Some(upload.file_length);
+        proto.mimetype = Some("image/webp".to_owned());
+        proto.media_key_timestamp = Some(upload.media_key_timestamp);
+        proto.is_animated = Some(animated);
+        proto.width = Some(width);
+        proto.height = Some(height);
         proto
     };
+    let message = match sound {
+        Some(sound) => {
+            // The sound was trimmed when chosen; its length is read back
+            // from the file itself, and a longer one is refused rather
+            // than sent past WhatsApp's limit.
+            let seconds = tokio::task::spawn_blocking({
+                let sound = sound.clone();
+                move || {
+                    crate::voice::decode(&sound)
+                        .map(|samples| samples.len() as f32 / crate::voice::RATE as f32)
+                }
+            })
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|_| "The sticker's sound could not be read".to_owned())?;
+            if seconds > super::sticker_maker::SOUND_SECONDS + 0.5 {
+                return Err("The sticker's sound is longer than ten seconds".to_owned());
+            }
+            let upload = client
+                .upload(sound, MediaType::Audio, UploadOptions::default())
+                .await
+                .map_err(|error| error.to_string())?;
+            let mut audio = wa::message::AudioMessage::default();
+            audio.url = Some(upload.url);
+            audio.direct_path = Some(upload.direct_path);
+            audio.media_key = Some(upload.media_key.to_vec());
+            audio.file_enc_sha256 = Some(upload.file_enc_sha256.to_vec());
+            audio.file_sha256 = Some(upload.file_sha256.to_vec());
+            audio.file_length = Some(upload.file_length);
+            audio.mimetype = Some("audio/ogg; codecs=opus".to_owned());
+            audio.media_key_timestamp = Some(upload.media_key_timestamp);
+            audio.seconds = Some(seconds.round().max(1.0) as u32);
+            audio.ptt = Some(false);
+            sticker.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+                audio,
+            )));
+            audio_sticker_message(sticker)
+        }
+        None => {
+            let mut proto = wa::Message::default();
+            proto.sticker_message = MessageField::some(sticker);
+            proto
+        }
+    };
+    let has_sound = message.audio_sticker_message.is_set();
     Ok(Prepared {
         message,
         content: Content::Sticker {
@@ -16091,7 +16317,7 @@ async fn prepare_sticker(client: &Client, bytes: Vec<u8>) -> Result<Prepared, St
                 Some(height),
             ),
             animated,
-            audio: None,
+            audio: has_sound.then(Default::default),
         },
         thumbnail: None,
         bytes,
@@ -16376,6 +16602,28 @@ fn quoted_view_once(kind: Option<crate::model::OnceMedia>) -> wa::Message {
     message
 }
 
+/// Sets a message's context, looking inside an audio or Lottie
+/// sticker's wrapper, where the library's setter does not: the context
+/// rides on the sticker message in there.
+fn set_message_context(message: &mut wa::Message, context: wa::ContextInfo) -> bool {
+    if message.set_context_info(context.clone()) {
+        return true;
+    }
+    for wrapper in [
+        &mut message.audio_sticker_message,
+        &mut message.lottie_sticker_message,
+    ] {
+        if let Some(inner) = wrapper
+            .as_option_mut()
+            .and_then(|wrapper| wrapper.message.as_option_mut())
+            && inner.set_context_info(context.clone())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Puts a reply's quote on an outgoing message, returning what the reply's
 /// row shows. A message kind that cannot carry a quote is an error.
 fn attach_quote(
@@ -16385,10 +16633,10 @@ fn attach_quote(
     let Some((context, shown)) = quote else {
         return Ok(None);
     };
-    if !message.set_context_info(context) {
-        return Err("Could not attach the reply context".to_owned());
+    if set_message_context(message, context) {
+        return Ok(Some(shown));
     }
-    Ok(Some(shown))
+    Err("Could not attach the reply context".to_owned())
 }
 
 /// Mentions people in an attachment, keeping a reply context it carries.
@@ -16407,7 +16655,7 @@ fn add_mentions(message: &mut wa::Message, mentions: &[String]) {
     if mention_all {
         context.non_jid_mentions = Some(crate::mentions::with_flag(context.non_jid_mentions));
     }
-    message.set_context_info(context);
+    set_message_context(message, context);
 }
 
 /// Marks a prepared photo for WhatsApp's view-once send path. The protocol
@@ -28046,7 +28294,7 @@ mod receipt_tests {
             ),
             (
                 Command::StickerMade {
-                    result: Ok("/fixture/made-sticker.webp".into()),
+                    result: Ok(("/fixture/made-sticker.webp".into(), None)),
                     chat: Some(PEER.into()),
                     quoting: quoting.clone(),
                 },
@@ -31575,6 +31823,59 @@ mod lottie_sticker_tests {
         ));
         let sound = sticker_audio_of(message.base_message()).expect("sound");
         assert_eq!(sound.mimetype.as_deref(), Some("audio/ogg; codecs=opus"));
+    }
+
+    #[test]
+    fn a_made_audio_sticker_reads_back_and_carries_quote_and_timer() {
+        let mut audio = wa::message::AudioMessage::default();
+        audio.mimetype = Some("audio/ogg; codecs=opus".to_owned());
+        audio.seconds = Some(7);
+        let mut sticker = wa::message::StickerMessage::default();
+        sticker.mimetype = Some("image/webp".to_owned());
+        sticker.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+            audio,
+        )));
+        let mut message = audio_sticker_message(sticker);
+        // The shape we send is the shape classify reads, sound included.
+        assert!(matches!(
+            classify(&message),
+            Some(Content::Sticker { audio: Some(_), .. })
+        ));
+        assert_eq!(
+            sticker_audio_of(message.base_message()).and_then(|audio| audio.seconds),
+            Some(7)
+        );
+        // A quote and a disappearing timer land on the inner sticker.
+        let shown = Quoted {
+            chat: None,
+            id: "original".to_owned(),
+            sender: "peer".to_owned(),
+            sender_name: None,
+            summary: "hi".to_owned(),
+            labelled: None,
+            mentions: Vec::new(),
+        };
+        let mut context = wa::ContextInfo::default();
+        context.stanza_id = Some("original".to_owned());
+        attach_quote(&mut message, Some((context, shown))).expect("quotes");
+        assert_eq!(
+            context_of(message.base_message()).and_then(|context| context.stanza_id.as_deref()),
+            Some("original")
+        );
+        assert_eq!(
+            apply_ephemeral_expiration(&mut message, Some(86_400)),
+            Some(86_400)
+        );
+        assert_eq!(
+            context_of(message.base_message()).and_then(|context| context.expiration),
+            Some(86_400)
+        );
+        // And both survive the wire.
+        let decoded = wa::Message::decode_from_slice(&message.encode_to_vec()).expect("decodes");
+        assert!(matches!(
+            classify(&decoded),
+            Some(Content::Sticker { audio: Some(_), .. })
+        ));
     }
 
     #[test]
