@@ -85,6 +85,36 @@ fn unified_text(data: &[u8]) -> Option<String> {
             .ok()?;
         serde_json::from_slice(&decoded).ok()
     })?;
+    // An approval card (Muse asking before it acts) would ride in
+    // here as a primitive this reader does not know, and its reply
+    // protocol is not in the pinned library: standard interactive
+    // buttons already work through `interactive`, but inventing an
+    // answer for an unknown primitive could approve the wrong thing.
+    // Name the interactive-looking types in the log (schema names
+    // only, never the words) so a real card can be recognised and
+    // wired from evidence instead of guessed at.
+    let mut kinds = std::collections::BTreeSet::new();
+    collect_kinds(&json, &mut kinds);
+    let interactive: Vec<&str> = kinds
+        .iter()
+        .map(String::as_str)
+        .filter(|kind| {
+            let kind = kind.to_ascii_lowercase();
+            [
+                "button",
+                "action",
+                "approval",
+                "permission",
+                "interactive",
+                "card",
+            ]
+            .iter()
+            .any(|word| kind.contains(word))
+        })
+        .collect();
+    if !interactive.is_empty() {
+        log::info!("bot reply carries interactive primitives: {interactive:?}");
+    }
     let mut parts = Vec::new();
     collect_unified(&json, &mut parts);
     // The same words can ride twice (a section and its embedded screen);
@@ -92,6 +122,26 @@ fn unified_text(data: &[u8]) -> Option<String> {
     let mut seen = std::collections::HashSet::new();
     parts.retain(|part| seen.insert(part.clone()));
     (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// Every `__typename` in a unified response, for the log above.
+fn collect_kinds(value: &serde_json::Value, kinds: &mut std::collections::BTreeSet<String>) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_kinds(item, kinds);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if let Some(kind) = map.get("__typename").and_then(|kind| kind.as_str()) {
+                kinds.insert(kind.to_owned());
+            }
+            for child in map.values() {
+                collect_kinds(child, kinds);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Walks a unified response collecting readable text in document order:

@@ -8,8 +8,9 @@
 //! - The ringback is the ETSI one (ETSI ES 201 970, ITU-T E.180): 425 Hz, one second on and four
 //!   off. It is what most of Europe hears from a ringing line, and WhatsApp's own clients play a
 //!   ringback of that shape while the other phone rings.
-//! - The ringtone is two soft bell notes, E5 then B4, played twice and followed by a rest, every
-//!   [`RINGTONE_CYCLE`]: the cadence the ring of an unanswered call already had.
+//! - The ringtone is the tone chosen in Settings (the We-App call signature by default: a
+//!   D-major phrase up the scale and settling back), played over [`RINGTONE_CYCLE`] with a rest
+//!   after it, a short tone twice: the cadence the ring of an unanswered call already had.
 //!
 //! One cycle of each is rendered once into a buffer and repeated by rodio on the default output,
 //! on a thread of its own, so opening the device never waits on the interface thread. Each tone
@@ -33,12 +34,6 @@ const RINGBACK_OFF: f32 = 4.0;
 const RINGBACK_LEVEL: f32 = 0.18;
 /// How long one ring of the ringtone takes, rest included.
 pub const RINGTONE_CYCLE: Duration = Duration::from_secs(3);
-/// The ringtone's notes: E5 and B4, a fourth apart, and when each starts within the cycle.
-const RINGTONE_NOTES: [(f32, f32); 4] =
-    [(0.0, 659.25), (0.4, 493.88), (0.9, 659.25), (1.3, 493.88)];
-/// How long each note may ring before it is faded out, in seconds.
-const NOTE_LENGTH: f32 = 0.6;
-const RINGTONE_LEVEL: f32 = 0.28;
 /// The fade at either end of a tone, which keeps it from clicking.
 const EDGE: f32 = 0.02;
 /// How long a stopped tone takes to fade out.
@@ -55,8 +50,8 @@ const RETRY_LONGEST: Duration = Duration::from_secs(30);
 pub enum Tone {
     /// Our call is ringing at the other end.
     Ringback,
-    /// Someone is calling us.
-    Ringtone,
+    /// Someone is calling us, with this ringtone.
+    Ringtone(crate::settings::NotificationTone),
 }
 
 /// The call tone playing now, if any. At most one plays at a time.
@@ -190,7 +185,7 @@ fn wait_for_stop(
 pub fn cycle(tone: Tone) -> Vec<f32> {
     match tone {
         Tone::Ringback => ringback(),
-        Tone::Ringtone => ringtone(),
+        Tone::Ringtone(tone) => ringtone(tone),
     }
 }
 
@@ -210,26 +205,22 @@ fn ringback() -> Vec<f32> {
         .collect()
 }
 
-fn ringtone() -> Vec<f32> {
-    let rate = RATE as f32;
-    let total = (RINGTONE_CYCLE.as_secs_f32() * rate) as usize;
+fn ringtone(tone: crate::settings::NotificationTone) -> Vec<f32> {
+    let total = (RINGTONE_CYCLE.as_secs_f32() * RATE as f32) as usize;
     let mut samples = vec![0.0f32; total];
-    for (start, frequency) in RINGTONE_NOTES {
-        let first = (start * rate) as usize;
-        let length = (NOTE_LENGTH * rate) as usize;
-        for (offset, sample) in samples[first..(first + length).min(total)]
-            .iter_mut()
-            .enumerate()
-        {
-            let t = offset as f32 / rate;
-            // A struck bell: a quick rise, a decay, and a fade at the end of its slot so the
-            // next note starts from silence. Two quiet overtones give it some body.
-            let attack = (t / 0.008).min(1.0);
-            let decay = (-t / 0.18).exp();
-            let envelope = attack * decay * edge(t, NOTE_LENGTH);
-            let phase = TAU * frequency * t;
-            let bell = phase.sin() + 0.25 * (2.0 * phase).sin() + 0.08 * (3.0 * phase).sin();
-            *sample += RINGTONE_LEVEL * envelope * bell / 1.33;
+    let phrase = crate::notify::tone_samples(tone);
+    // The phrase, then a rest before the cycle repeats. A short tone
+    // plays twice, as a ring does; the signature phrase is long
+    // enough to stand alone.
+    let second = phrase.len() + (0.5 * RATE as f32) as usize;
+    let starts: &[usize] = if second + phrase.len() <= total {
+        &[0, second]
+    } else {
+        &[0]
+    };
+    for &start in starts {
+        for (sample, note) in samples[start..].iter_mut().zip(&phrase) {
+            *sample += note;
         }
     }
     samples
@@ -265,7 +256,10 @@ mod tests {
 
     #[test]
     fn the_tones_start_and_end_in_silence_and_never_clip() {
-        for tone in [Tone::Ringback, Tone::Ringtone] {
+        for tone in [
+            Tone::Ringback,
+            Tone::Ringtone(crate::settings::NotificationTone::WeAppCall),
+        ] {
             let samples = cycle(tone);
             assert!(samples[0].abs() < 1e-3, "{tone:?} starts silent");
             assert!(
@@ -281,7 +275,7 @@ mod tests {
             assert!(jump < 0.05, "{tone:?} jumps by {jump}");
         }
         assert_eq!(
-            cycle(Tone::Ringtone).len() as f32,
+            cycle(Tone::Ringtone(crate::settings::NotificationTone::WeAppCall)).len() as f32,
             RINGTONE_CYCLE.as_secs_f32() * RATE as f32
         );
     }

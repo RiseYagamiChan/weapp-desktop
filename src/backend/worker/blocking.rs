@@ -443,7 +443,7 @@ mod tests {
         worker.blocklist.ids = Some([PEER.into()].into());
         worker
             .handle_command(Command::StickerMade {
-                result: Ok("fixture-made-sticker.webp".into()),
+                result: Ok(("fixture-made-sticker.webp".into(), None)),
                 chat: Some(PEER.into()),
                 quoting: None,
             })

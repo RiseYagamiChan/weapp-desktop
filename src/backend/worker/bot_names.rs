@@ -1,23 +1,26 @@
-//! Names of AI bots' chats.
+//! Names and pictures of AI bots' chats.
 //!
 //! A chat with an AI bot (Meta AI, or an agent such as Muse) lives under an
 //! `@bot` id: no contact names it, and its replies may carry no push name,
 //! so the list could only call it "Unknown" (#1243). WhatsApp gives a bot's
-//! name in its profile, read through USync's bot protocol. Each bot chat
-//! still showing its bare id asks once a session; a failure waits for the
-//! next connection.
+//! name in its profile, read through USync's bot protocol. The profile
+//! also carries the persona id the profile-picture lookup needs before it
+//! answers for a bot, so the same answer fetches the picture too: without
+//! it Muse sat behind plain "MA" initials. Each bot chat asks once a
+//! session; a failure waits for the next connection.
 
 use super::*;
 
 impl Worker {
-    /// Asks the bot profile for every bot chat that has no name yet.
+    /// Asks the bot profile for every bot chat, named or not: a named
+    /// chat still needs its persona id for the picture.
     pub(super) fn ask_bot_names(&mut self) {
         let Ok(chats) = self.archive.chats() else {
             return;
         };
         let ids: Vec<String> = chats
             .into_iter()
-            .filter(needs_bot_name)
+            .filter(|chat| crate::model::is_bot(&chat.id))
             .map(|chat| chat.id)
             .collect();
         self.ask_bot_names_for(ids);
@@ -71,14 +74,14 @@ impl Worker {
                     return;
                 }
             };
-            let names: Vec<(String, String)> = response
+            let names: Vec<(String, String, String)> = response
                 .users
                 .iter()
                 .filter_map(|user| {
                     let id = user.id.as_ref()?.to_non_ad().to_string();
                     match user.protocol(UsyncProtocolKind::Bot)? {
                         UsyncProtocolResult::Bot(UsyncOutcome::Value(profile)) => {
-                            Some((id, profile.name.to_string()))
+                            Some((id, profile.name.to_string(), profile.persona_id.to_string()))
                         }
                         _ => None,
                     }
@@ -93,12 +96,13 @@ impl Worker {
         });
     }
 
-    /// Files the names the bot profiles gave. A failed query is asked again
-    /// on the next connection.
+    /// Files the names the bot profiles gave, and fetches each bot's
+    /// picture under its persona id. A failed query is asked again on
+    /// the next connection.
     pub(super) fn bot_names(
         &mut self,
         generation: u64,
-        names: Vec<(String, String)>,
+        names: Vec<(String, String, String)>,
         failed: bool,
     ) {
         if generation != self.privacy_generation {
@@ -108,7 +112,7 @@ impl Worker {
             self.bot_names_asked.clear();
             return;
         }
-        for (id, name) in names {
+        for (id, name, persona_id) in names {
             let name = name.trim();
             if name.is_empty() || !crate::model::is_bot(&id) {
                 continue;
@@ -119,7 +123,78 @@ impl Worker {
             if chat.name != name && self.archive.rename_chat(&id, name).is_ok() {
                 self.emit_chat(&id);
             }
+            let persona_id = persona_id.trim();
+            if !persona_id.is_empty() {
+                self.fetch_bot_picture(id, persona_id.to_owned());
+            }
         }
+    }
+
+    /// Fetches a bot's profile picture in both sizes. The ordinary
+    /// lookup answers nothing for an `@bot` id until the request names
+    /// the persona, which only the bot profile carries. A copy still
+    /// fresh is left alone, as for any other picture.
+    fn fetch_bot_picture(&mut self, id: String, persona_id: String) {
+        let Some(client) = self.client.clone().filter(|client| {
+            client.is_socket_connected() && matches!(self.status, LinkStatus::Connected)
+        }) else {
+            return;
+        };
+        let Some(jid) = Self::jid_of(&id) else {
+            return;
+        };
+        let mut wanted: Vec<(bool, PathBuf)> = Vec::new();
+        for full in [false, true] {
+            let path = self.avatar_file(&id, full);
+            let age = std::fs::metadata(&path)
+                .ok()
+                .filter(|metadata| metadata.len() > 0)
+                .and_then(|metadata| metadata.modified().ok())
+                .and_then(|modified| modified.elapsed().ok());
+            if avatar_lookup_due(age, false) {
+                wanted.push((full, path));
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            for (full, path) in wanted {
+                let size = if full {
+                    whatsapp_rust::ProfilePictureType::Full
+                } else {
+                    whatsapp_rust::ProfilePictureType::Preview
+                };
+                let request = whatsapp_rust::ProfilePictureRequest::new(
+                    whatsapp_rust::ProfilePictureTarget::Contact(&jid),
+                    size,
+                )
+                .persona_id(Some(&persona_id));
+                let fetched = match client
+                    .pictures()
+                    .lookup(request)
+                    .await
+                    .map(|lookup| lookup.into_found())
+                {
+                    Ok(Some(found)) => download_avatar(found.url, path).await.map(Some),
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                };
+                match fetched {
+                    Ok(path) => {
+                        let _ = commands.send(Command::AvatarFetched {
+                            id: id.clone(),
+                            full,
+                            path,
+                        });
+                    }
+                    Err(error) => {
+                        log::debug!("no bot picture yet: {error}");
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -149,7 +224,7 @@ mod tests {
         let generation = worker.privacy_generation;
         worker.bot_names(
             generation,
-            vec![(bot.to_owned(), " Fixture AI ".to_owned())],
+            vec![(bot.to_owned(), " Fixture AI ".to_owned(), String::new())],
             false,
         );
         let chat = worker.archive.chat(bot).unwrap().unwrap();
@@ -168,12 +243,12 @@ mod tests {
         worker.ensure_chat(person, None);
         worker.bot_names(
             generation,
-            vec![(person.to_owned(), "Bot".to_owned())],
+            vec![(person.to_owned(), "Bot".to_owned(), String::new())],
             false,
         );
         worker.bot_names(
             generation + 1,
-            vec![(bot.to_owned(), "Other".to_owned())],
+            vec![(bot.to_owned(), "Other".to_owned(), String::new())],
             false,
         );
         assert_ne!(worker.archive.chat(person).unwrap().unwrap().name, "Bot");
