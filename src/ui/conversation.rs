@@ -2466,7 +2466,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .size()
                 .y;
             // Every control sits in a band as tall as a one-line field at the
-            // bottom of the row, centred on it. The field grows to six lines
+            // bottom of the row, centred on it. The field grows to nine lines
             // above that band, so the buttons stay beside its last line.
             // A one-line field, like the composer before the rounded field:
             // the text line with padding, the send button as tall as that.
@@ -2487,7 +2487,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             let field_margin = ((line - line_height) / 2.0).round().max(0.0);
             // The text edit is at least one unrounded font row tall, a
             // fraction above the galley's rounded line. Measured in those rows,
-            // the scroll area shows its bar only past six lines.
+            // the scroll area shows its bar only past nine lines.
             let min_text_height =
                 ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(BODY_SIZE))).max(line_height);
             // Measure this frame's draft at the text column's width, so the
@@ -2512,7 +2512,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         .map(|painted| painted.height())
                 })
                 .unwrap_or(line_height)
-                .clamp(min_text_height, min_text_height * 6.0);
+                .clamp(min_text_height, min_text_height * 9.0);
             let row_height = (text_height + 2.0 * field_margin).max(line);
             let pill = widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
             ui.allocate_ui_with_layout(
@@ -2603,7 +2603,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         };
                         let overhang = f32::from(margin.top) + f32::from(margin.bottom);
                         ui.add_space(top - f32::from(margin.top));
-                        // Grow from one to six lines, then scroll. The height
+                        // Grow from one to nine lines, then scroll inside. The height
                         // is this frame's draft, measured above, rather than
                         // the scroll area's memory of the last frame.
                         egui::ScrollArea::vertical()
@@ -2782,7 +2782,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 .0
                                 .size()
                                 .y
-                                .clamp(min_text_height, min_text_height * 6.0);
+                                .clamp(min_text_height, min_text_height * 9.0);
                                 ui.ctx().data_mut(|data| {
                                     data.insert_temp(composer_text_id(), painted);
                                 });
@@ -7355,6 +7355,12 @@ fn bubble_frame(
         let forwarded = message
             .forwarded
             .then(|| forwarded_label(ui, view.locale, &palette));
+        // A post forwarded from a channel heads the bubble with the
+        // channel's name, as on WhatsApp; the button under the content
+        // opens the channel.
+        if let Some(channel) = &message.forwarded_channel {
+            forwarded_channel_header(ui, view, channel, (max_width - 20.0).max(0.0), actions);
+        }
         // Cards share the bubble's settled width: at least CARD_WIDTH and
         // no more than the cap. Text spans that width and stays left-aligned.
         // Bubbles without cards use the natural text width.
@@ -7461,6 +7467,9 @@ fn bubble_frame(
         } = &message.content
         {
             interactive_buttons(ui, view, message, card, settled.unwrap_or(cap), actions);
+        }
+        if let Some(channel) = &message.forwarded_channel {
+            view_channel_button(ui, view, channel, actions);
         }
         if let Some((reserved, galley)) = forwarded {
             let at = pos2(ui.min_rect().left(), reserved.top());
@@ -8540,6 +8549,122 @@ fn paint_forwarded_label(
     rect
 }
 
+/// The name a forwarded channel post heads its bubble with: the name
+/// WhatsApp sent, or a plain "Channel" when it sent none.
+fn forwarded_channel_name(
+    locale: crate::i18n::Locale,
+    channel: &crate::model::ForwardedChannel,
+) -> String {
+    channel
+        .name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| crate::i18n::gettext(locale, "Channel").into_owned())
+}
+
+/// Opens the channel a post was forwarded from. A followed channel opens
+/// with its posts; one we do not follow opens as an empty read-only chat
+/// (its posts are not fetched for a preview).
+fn open_forwarded_channel(
+    locale: crate::i18n::Locale,
+    channel: &crate::model::ForwardedChannel,
+    actions: &mut Vec<Action>,
+) {
+    actions.push(Action::StartChat {
+        id: channel.jid.clone(),
+        name: forwarded_channel_name(locale, channel),
+        dismiss_dialog: false,
+    });
+}
+
+/// The channel header at the top of a forwarded channel post: a megaphone
+/// mark and the channel's name, the whole row opening the channel.
+fn forwarded_channel_header(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    channel: &crate::model::ForwardedChannel,
+    room: f32,
+    actions: &mut Vec<Action>,
+) {
+    let palette = view.palette;
+    let name = forwarded_channel_name(view.locale, channel);
+    let line = widgets::line(
+        ui,
+        &name,
+        theme::semibold(13.5),
+        palette.accent,
+        (room - 24.0).max(1.0),
+        1,
+    );
+    let size = vec2((24.0 + line.size().x).min(room.max(24.0)), 20.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
+    if ui.is_rect_visible(rect) {
+        let icon = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), Vec2::splat(16.0));
+        theme::paint_icon(ui, Icon::Megaphone, icon, 16.0, palette.accent);
+        line.paint(
+            ui,
+            pos2(rect.left() + 24.0, rect.center().y - line.size().y / 2.0),
+            palette.accent,
+        );
+    }
+    if response.clicked() {
+        open_forwarded_channel(view.locale, channel, actions);
+    }
+}
+
+/// The "View channel" button under a forwarded channel post, as on
+/// WhatsApp: a divider across the bubble and the label centred under it.
+fn view_channel_button(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    channel: &crate::model::ForwardedChannel,
+    actions: &mut Vec<Action>,
+) {
+    let palette = view.palette;
+    let label = crate::i18n::gettext(view.locale, "View channel").into_owned();
+    let line = widgets::line(ui, &label, theme::medium(14.0), palette.accent, 400.0, 1);
+    let width = ui.min_rect().width().max(line.size().x + 32.0);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    if ui.is_rect_visible(rect) {
+        let divider = Rect::from_min_size(
+            pos2(rect.left() - 10.0, rect.top() + 2.0),
+            vec2(rect.width() + 20.0, 1.0),
+        );
+        ui.painter()
+            .rect_filled(divider, CornerRadius::ZERO, palette.outline);
+        if response.hovered() {
+            ui.painter().rect_filled(
+                Rect::from_min_max(
+                    pos2(rect.left() - 10.0, rect.top() + 3.0),
+                    pos2(rect.right() + 10.0, rect.bottom() + 4.0),
+                ),
+                CornerRadius {
+                    sw: 10,
+                    se: 10,
+                    ..CornerRadius::ZERO
+                },
+                palette.surface_hover,
+            );
+        }
+        line.paint(
+            ui,
+            pos2(
+                rect.center().x - line.size().x / 2.0,
+                rect.center().y - line.size().y / 2.0 + 2.0,
+            ),
+            palette.accent,
+        );
+    }
+    if response.clicked() {
+        open_forwarded_channel(view.locale, channel, actions);
+    }
+}
+
 /// Painted size of the star mark in the bubble footer.
 const FOOTER_MARK: f32 = 13.0;
 /// One gap: time to the mark.
@@ -9274,7 +9399,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Select"),
         gettext(locale, "Copy link"),
         gettext(locale, "Copy text"),
-        gettext(locale, "Copy chat link"),
         gettext(locale, "Salin tautan pesan"),
         gettext(locale, "Edit"),
         gettext(locale, "Delete for everyone"),
@@ -9800,19 +9924,6 @@ fn context_menu(
     {
         let mentions = mentions_of(view, message);
         actions.push(Action::CopyText(markup::plain(&text, &mentions)));
-    }
-    // The chat's own link, as in the chat list's menu: a person's wa.me
-    // link, or the group's invite link. The same entry in both menus,
-    // under the same name.
-    if (view.chat.phone().is_some() || view.chat.can_share_invite_link())
-        && widgets::menu_item(
-            ui,
-            &palette,
-            Some(Icon::Link),
-            &crate::i18n::gettext(view.locale, "Copy chat link"),
-        )
-    {
-        actions.push(Action::CopyChatLink(chat.clone()));
     }
     // This message's own link, Telegram style: pasted into any chat here,
     // clicking it opens this chat at this message. It names the chat and
@@ -11463,6 +11574,7 @@ fn carousel_row(message: &Message, index: usize, card: &crate::model::Interactiv
         edited: message.edited,
         mentions: message.mentions.clone(),
         forwarded: false,
+        forwarded_channel: None,
         thumbnail: None,
     }
 }
@@ -15060,6 +15172,7 @@ mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         let mut second = first.clone();
@@ -15116,6 +15229,7 @@ mod tests {
             edited: false,
             mentions,
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         let mention = |user: &str, id: &str| MentionRef {
@@ -15403,6 +15517,7 @@ END:VCARD"
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
@@ -15526,6 +15641,7 @@ END:VCARD"
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
             history_order: None,
         }
@@ -16922,6 +17038,7 @@ END:VCARD"
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         let mut widths = Vec::new();
@@ -17184,6 +17301,7 @@ mod reaction_tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
