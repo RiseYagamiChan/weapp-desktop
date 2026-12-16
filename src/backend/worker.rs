@@ -5642,6 +5642,10 @@ impl Worker {
 
     fn on_receipt(&mut self, receipt: &wa_events::Receipt) {
         self.learn_source(&receipt.source);
+        if receipt.source.chat.is_status_broadcast() {
+            self.on_status_receipt(receipt);
+            return;
+        }
         let chat = self.canonical(&receipt.source.chat);
         log::debug!(
             "receipt {:?} from {} (chat {chat}, from me: {}, offline: {}) for {:?}",
@@ -8260,6 +8264,32 @@ impl Worker {
                 receipts,
             } => self.mark_status_viewed(id, sender, receipts),
             Command::FetchStatusMedia { id } => self.fetch_status_media(id),
+            Command::DeleteStatus { id } => self.delete_status(id),
+            Command::EditStatusCaption { id, caption } => self.edit_status_caption(id, caption),
+            Command::ReplyToStatus { id, sender, text } => self.reply_to_status(id, sender, text),
+            Command::StatusDeleteSettled { session, id, error } => {
+                if session == self.account_session {
+                    self.status_delete_settled(id, error);
+                }
+            }
+            Command::StatusReposted {
+                session,
+                old_id,
+                id,
+                content,
+                background,
+                group,
+                revoke_error,
+            } => {
+                if session == self.account_session {
+                    self.status_reposted(old_id, id, content, background, group, revoke_error);
+                }
+            }
+            Command::StatusActionFailed { session, error } => {
+                if session == self.account_session {
+                    self.emit(Event::Error(error));
+                }
+            }
             Command::StatusPosted {
                 session,
                 attempt,
@@ -16581,6 +16611,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                         viewed: from_me,
                         download_failed: false,
                         group: Some(conversation.id.clone()),
+                        viewers: Vec::new(),
                     },
                     raw: inner.encode_to_vec(),
                 });
