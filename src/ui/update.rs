@@ -123,6 +123,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
             for line in [
+                "Nama pengirim di preview grup sekarang kelihatan juga di akun yang baru login",
+                "Tombol @ di grup hilang setelah ditandainya dilihat, nggak muncul terus",
+                "Update aplikasi sekarang mulus tanpa jendela CMD hitam, popup-nya bunyi ting pas muncul",
+                "Link api.whatsapp.com sekarang bisa langsung ngebuka We-App",
                 "Notifikasi desktop sekarang bisa diatur posisinya di 5 titik, ada preview, balas langsung, mode privasi, dan durasi tutup sendiri",
                 "PDF bisa dibuka dan disimpan langsung di aplikasi, ketik @pdf buat cari PDF di komputermu",
                 "Teks mono tinggal klik buat nyalin, tautan chat bisa disalin, menu klik kanan blur kayak iPhone",

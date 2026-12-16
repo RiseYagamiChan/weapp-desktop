@@ -344,11 +344,14 @@ impl Updater {
         #[cfg(windows)]
         {
             // A batch helper: wait for the old exe to unlock, move the
-            // new one over it, start it, delete itself.
-            let folder = current
-                .parent()
-                .ok_or_else(|| anyhow::anyhow!("We-App cannot find its folder."))?;
-            let script = folder.join(".weapp-update.cmd");
+            // new one over it, start it, delete itself. It lives in the
+            // temp folder, not beside the exe: launched through
+            // `cmd /C start /min <path>`, a spaced exe folder
+            // ("D:\\Mister Download Manager\\Download") split the path
+            // and left a visible console saying the batch file could
+            // not be found on every update.
+            let script =
+                std::env::temp_dir().join(format!(".weapp-update-{}.cmd", std::process::id()));
             let quoted = |path: &std::path::Path| format!("\"{}\"", path.display());
             let args = arguments
                 .iter()
@@ -369,9 +372,14 @@ impl Updater {
                 current = quoted(current),
             );
             std::fs::write(&script, body)?;
+            // Directly, and with no console window at all: the swap
+            // happens invisibly, as an update should.
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             std::process::Command::new("cmd")
-                .args(["/C", "start", "", "/min"])
+                .arg("/C")
                 .arg(&script)
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()?;
             log::info!("update {} handed to the swap helper", prepared.version);
             Ok(())

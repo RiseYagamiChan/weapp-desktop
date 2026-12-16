@@ -204,6 +204,58 @@ fn main() -> eframe::Result<()> {
     result
 }
 
+/// Registers this copy as the per-user handler for `whatsapp:` and
+/// `whatsapp-send:` links, under HKCU so no administrator is needed
+/// and a portable copy can claim them. Best effort, on a thread of
+/// its own: a refused registry write must not hold up the window,
+/// and the values are rewritten each start so a moved exe is
+/// followed. Windows may still ask once which app to open; choosing
+/// We-App there (with "always allow") settles it.
+#[cfg(windows)]
+fn register_whatsapp_protocol() {
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = executable.display().to_string();
+        for scheme in ["whatsapp", "whatsapp-send"] {
+            let base = format!(r"HKCU\Software\Classes\{scheme}");
+            let entries: [(String, Option<&str>, String); 4] = [
+                (base.clone(), None, "URL:WhatsApp Protocol".to_owned()),
+                (base.clone(), Some("URL Protocol"), String::new()),
+                (format!(r"{base}\DefaultIcon"), None, format!("{exe},0")),
+                (
+                    format!(r"{base}\shell\open\command"),
+                    None,
+                    format!("\"{exe}\" \"%1\""),
+                ),
+            ];
+            for (key, name, value) in entries {
+                let mut command = std::process::Command::new("reg");
+                command.arg("add").arg(key);
+                match name {
+                    Some(name) => {
+                        command.arg("/v").arg(name);
+                    }
+                    None => {
+                        command.arg("/ve");
+                    }
+                }
+                let _ = command
+                    .arg("/d")
+                    .arg(value)
+                    .arg("/f")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    });
+}
+
 fn run() -> eframe::Result<()> {
     // First, before parsing the command line or touching any state: run the
     // update helper when asked (`--apply-update <job>`, then exit), and take
@@ -336,6 +388,13 @@ fn run() -> eframe::Result<()> {
     if !demo && let Err(error) = dirs.adopt_single_account() {
         log::error!("could not move the linked account into its folder: {error}");
         return Err(eframe::Error::AppCreation(error.into()));
+    }
+    // Claim the whatsapp:// links on Windows, so api.whatsapp.com's
+    // "open in app" lands here instead of in a picker with no We-App
+    // in it. The link itself already parses as a launch target.
+    #[cfg(windows)]
+    if !demo {
+        register_whatsapp_protocol();
     }
     // The name and icon volume mixers show for every sound We-App plays or records; set before
     // anything opens or lists a device.
