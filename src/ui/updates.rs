@@ -204,12 +204,26 @@ fn row_summary(locale: Locale, group: &Group) -> String {
     } else {
         gettext(locale, "{count} updates").replace("{count}", &count.to_string())
     };
-    match group.unseen() {
+    let summary = match group.unseen() {
         0 => summary,
         unseen => format!(
             "{summary} · {}",
             gettext(locale, "{count} new").replace("{count}", &unseen.to_string())
         ),
+    };
+    // Our own entry says how many people saw its posts in all.
+    let viewers: usize = group
+        .statuses
+        .iter()
+        .map(|status| status.viewers.len())
+        .sum();
+    if group.ours() && viewers > 0 {
+        format!(
+            "{summary} · {}",
+            gettext(locale, "{count} viewers").replace("{count}", &viewers.to_string())
+        )
+    } else {
+        summary
     }
 }
 
@@ -465,9 +479,101 @@ pub(crate) fn card_rect_id() -> egui::Id {
     egui::Id::unique("updates-card")
 }
 
+/// The viewer's colours: the selected theme's, darkened into the dark
+/// stage a status plays on, with its accent and danger kept as chosen.
+fn viewer_palette(palette: &Palette) -> Palette {
+    let mut dark = *palette;
+    let stage = if palette.dark { 0.55 } else { 0.16 };
+    dark.window = palette.window.gamma_multiply(stage);
+    dark.panel = palette.panel.gamma_multiply(stage);
+    dark.surface = palette
+        .surface
+        .gamma_multiply(if palette.dark { 0.8 } else { 0.3 });
+    dark.surface_hover = dark.surface.gamma_multiply(1.25);
+    dark.surface_active = dark.surface.gamma_multiply(1.45);
+    dark.outline = Color32::from_white_alpha(70);
+    dark.text = Color32::WHITE;
+    dark.secondary = Color32::from_white_alpha(190);
+    dark.dim = Color32::from_white_alpha(140);
+    dark
+}
+
+/// One piece of viewer-local state (a panel open, a draft), kept in egui's
+/// memory under the post it belongs to, so stepping to another post and
+/// back keeps it and nothing outlives the window.
+fn viewer_state<T: Clone + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    kind: &'static str,
+    status_id: &str,
+) -> Option<T> {
+    ctx.data(|data| data.get_temp::<T>(egui::Id::unique((kind, status_id))))
+}
+
+fn set_viewer_state<T: Clone + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    kind: &'static str,
+    status_id: &str,
+    value: Option<T>,
+) {
+    ctx.data_mut(|data| {
+        let id = egui::Id::unique((kind, status_id));
+        match value {
+            Some(value) => {
+                data.insert_temp(id, value);
+            }
+            None => data.remove::<T>(id),
+        }
+    });
+}
+
+/// The height of the viewer's bottom action bar.
+const BOTTOM_BAR: f32 = 56.0;
+
+/// What the viewer is doing under the post: nothing, listing who saw our
+/// post, editing its words, or asking before deleting it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewerPanel {
+    None,
+    Viewers,
+    Edit,
+    ConfirmDelete,
+}
+
+impl ViewerPanel {
+    fn height(self, status: &StatusUpdate) -> f32 {
+        match self {
+            ViewerPanel::None => 0.0,
+            // A title and up to four viewers; the rest scroll.
+            ViewerPanel::Viewers => 40.0 + 48.0 * status.viewers.len().clamp(1, 4) as f32,
+            ViewerPanel::Edit => 172.0,
+            ViewerPanel::ConfirmDelete => 64.0,
+        }
+    }
+}
+
+/// Which panel is open under this post.
+fn open_panel(ctx: &egui::Context, status_id: &str) -> ViewerPanel {
+    match viewer_state::<u8>(ctx, "status-panel", status_id) {
+        Some(1) => ViewerPanel::Viewers,
+        Some(2) => ViewerPanel::Edit,
+        Some(3) => ViewerPanel::ConfirmDelete,
+        _ => ViewerPanel::None,
+    }
+}
+
+fn set_open_panel(ctx: &egui::Context, status_id: &str, panel: ViewerPanel) {
+    let value = match panel {
+        ViewerPanel::None => None,
+        ViewerPanel::Viewers => Some(1u8),
+        ViewerPanel::Edit => Some(2),
+        ViewerPanel::ConfirmDelete => Some(3),
+    };
+    set_viewer_state(ctx, "status-panel", status_id, value);
+}
+
 /// The poster's run of statuses, one at a time, with a bar for each.
 fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
-    let palette = app.palette;
+    let palette = viewer_palette(&app.palette);
     let locale = app.locale;
     let groups = grouped(&app.statuses);
     let Some(group) = groups
@@ -512,14 +618,22 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     ) {
         app.actions.push(Action::CloseStatusViewer);
     }
+    let panel = open_panel(ui.ctx(), &status.id);
     let mut actions = Vec::new();
     body(&palette, ui, |ui| {
         progress(ui, &palette, group.statuses.len(), index);
         ui.add_space(GAP);
-        let (card, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
+        let panel_height = panel.height(&status);
+        let card_height = (ui.available_height()
+            - BOTTOM_BAR
+            - panel_height
+            - GAP * if panel_height > 0.0 { 2.0 } else { 1.0 })
+        .max(0.0);
+        let (card, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), card_height), Sense::hover());
         ui.ctx()
             .data_mut(|data| data.insert_temp(card_rect_id(), card));
-        post(app, ui, card, &status, &mut actions);
+        post(app, ui, card, &status, &palette, &mut actions);
         // Previous and Next ride on the card's edges, as on the phone.
         let arrow = |ui: &mut egui::Ui, center: egui::Pos2, icon: Icon, label: &str| {
             let rect = Rect::from_center_size(center, Vec2::splat(ARROW));
@@ -561,6 +675,16 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         {
             actions.push(Action::NextStatus);
         }
+        if panel_height > 0.0 {
+            ui.add_space(GAP);
+            let (area, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), panel_height), Sense::hover());
+            viewer_panel(app, ui, area, &palette, &status, panel, &mut actions);
+        }
+        ui.add_space(GAP);
+        let (bar, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), BOTTOM_BAR), Sense::hover());
+        bottom_bar(app, ui, bar, &palette, &status, &title, panel, &mut actions);
     });
     // Arrow keys step through the run while no field holds the keyboard.
     if !ui.memory(|memory| memory.focused().is_some()) {
@@ -575,6 +699,312 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     app.actions.extend(actions);
 }
 
+/// The bar under the post: for our own post, who saw it and the edit and
+/// delete buttons; for somebody else's, the reply box.
+fn bottom_bar(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    bar: Rect,
+    palette: &Palette,
+    status: &StatusUpdate,
+    title: &str,
+    panel: ViewerPanel,
+    actions: &mut Vec<Action>,
+) {
+    let locale = app.locale;
+    ui.painter()
+        .rect_filled(bar, egui::CornerRadius::same(CARD_RADIUS), palette.surface);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(vec2(10.0, 6.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    let ui = &mut child;
+    ui.spacing_mut().item_spacing.x = 8.0;
+    if status.from_me {
+        // A group status has no broadcast read receipts, so it has no
+        // viewers list to offer; an ordinary post lists who saw it.
+        if status.group.is_none() {
+            let count = status.viewers.len();
+            let label = if count == 1 {
+                gettext(locale, "1 viewer").into_owned()
+            } else {
+                gettext(locale, "{count} viewers").replace("{count}", &count.to_string())
+            };
+            if theme::soft_button(
+                ui,
+                palette,
+                Some(Icon::Eye),
+                &label,
+                panel == ViewerPanel::Viewers,
+            )
+            .clicked()
+            {
+                set_open_panel(
+                    ui.ctx(),
+                    &status.id,
+                    if panel == ViewerPanel::Viewers {
+                        ViewerPanel::None
+                    } else {
+                        ViewerPanel::Viewers
+                    },
+                );
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if theme::soft_button(
+                ui,
+                palette,
+                Some(Icon::Trash),
+                gettext(locale, "Delete").as_ref(),
+                panel == ViewerPanel::ConfirmDelete,
+            )
+            .clicked()
+            {
+                set_open_panel(
+                    ui.ctx(),
+                    &status.id,
+                    if panel == ViewerPanel::ConfirmDelete {
+                        ViewerPanel::None
+                    } else {
+                        ViewerPanel::ConfirmDelete
+                    },
+                );
+            }
+            let editable = status.editable();
+            let edit = ui.add_enabled_ui(editable, |ui| {
+                theme::soft_button(
+                    ui,
+                    palette,
+                    Some(Icon::Pencil),
+                    gettext(locale, "Edit").as_ref(),
+                    panel == ViewerPanel::Edit,
+                )
+            });
+            let edit = if editable {
+                edit.inner
+            } else {
+                edit.inner.on_hover_text(
+                    gettext(
+                        locale,
+                        "This status cannot be edited here: its picture or video is not on this device",
+                    )
+                    .as_ref(),
+                )
+            };
+            if edit.clicked() {
+                if panel == ViewerPanel::Edit {
+                    set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+                } else {
+                    // The editor starts from the post's current words.
+                    set_viewer_state::<String>(
+                        ui.ctx(),
+                        "status-edit-draft",
+                        &status.id,
+                        Some(status.caption().unwrap_or_default().to_owned()),
+                    );
+                    set_open_panel(ui.ctx(), &status.id, ViewerPanel::Edit);
+                }
+            }
+        });
+        return;
+    }
+    // Somebody else's post: reply in a direct message quoting it.
+    let mut draft =
+        viewer_state::<String>(ui.ctx(), "status-reply-draft", &status.id).unwrap_or_default();
+    let send = ui
+        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let ready = !draft.trim().is_empty();
+            let clicked = ui
+                .add_enabled_ui(ready, |ui| {
+                    theme::icon_button(
+                        ui,
+                        Icon::Send,
+                        20.0,
+                        palette.accent,
+                        palette.accent_hover,
+                        gettext(locale, "Send reply").as_ref(),
+                    )
+                })
+                .inner
+                .clicked();
+            let hint = gettext(locale, "Reply to {name}…").replace("{name}", title);
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut draft)
+                    .hint_text(hint.as_str())
+                    .text_color(palette.text)
+                    .desired_width(ui.available_width()),
+            );
+            clicked || (field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
+        })
+        .inner;
+    if send && !draft.trim().is_empty() {
+        actions.push(Action::ReplyToStatus {
+            id: status.id.clone(),
+            sender: status.sender.clone(),
+            text: draft.trim().to_owned(),
+        });
+        draft.clear();
+    }
+    set_viewer_state::<String>(ui.ctx(), "status-reply-draft", &status.id, Some(draft));
+}
+
+/// The panel under the post, above the bottom bar.
+fn viewer_panel(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    area: Rect,
+    palette: &Palette,
+    status: &StatusUpdate,
+    panel: ViewerPanel,
+    actions: &mut Vec<Action>,
+) {
+    let locale = app.locale;
+    ui.painter()
+        .rect_filled(area, egui::CornerRadius::same(CARD_RADIUS), palette.surface);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(area.shrink2(vec2(14.0, 10.0)))
+            .layout(Layout::top_down(Align::Min)),
+    );
+    let ui = &mut child;
+    match panel {
+        ViewerPanel::None => {}
+        ViewerPanel::Viewers => {
+            theme::text(
+                ui,
+                gettext(locale, "Seen by").into_owned(),
+                theme::semibold(14.0),
+                palette.text,
+            );
+            if status.viewers.is_empty() {
+                ui.add_space(6.0);
+                theme::text(
+                    ui,
+                    gettext(locale, "Nobody has seen this status yet").into_owned(),
+                    theme::regular(13.5),
+                    palette.secondary,
+                );
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt(("status-viewers", &status.id))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for viewer in &status.viewers {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let name = app.display_name_or(&viewer.id, viewer.name.as_deref());
+                            let picture = app.avatar(&viewer.id);
+                            widgets::avatar(
+                                ui,
+                                palette,
+                                &name,
+                                &viewer.id,
+                                36.0,
+                                picture.as_deref(),
+                            );
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                widgets::rich_text(ui, &name, theme::medium(14.0), palette.text);
+                                widgets::rich_text(
+                                    ui,
+                                    &crate::util::chat_stamp(locale, viewer.at),
+                                    theme::regular(12.0),
+                                    palette.secondary,
+                                );
+                            });
+                        });
+                    }
+                });
+        }
+        ViewerPanel::Edit => {
+            let mut draft = viewer_state::<String>(ui.ctx(), "status-edit-draft", &status.id)
+                .unwrap_or_else(|| status.caption().unwrap_or_default().to_owned());
+            let label = if matches!(status.content, Content::Text { .. }) {
+                gettext(locale, "Status text")
+            } else {
+                gettext(locale, "Caption")
+            };
+            theme::text(ui, label.into_owned(), theme::semibold(14.0), palette.text);
+            ui.add_space(6.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut draft)
+                    .text_color(palette.text)
+                    .desired_width(ui.available_width()),
+            );
+            ui.add_space(6.0);
+            // Honest about the mechanism: there is no protocol edit, so
+            // saving posts a replacement and deletes this post.
+            widgets::paragraph(
+                ui,
+                gettext(
+                    locale,
+                    "WhatsApp has no status edit, so saving posts a new status with these words and deletes this one. Its 24 hours start again and its viewers start empty.",
+                )
+                .as_ref(),
+                theme::regular(12.0),
+                palette.secondary,
+                ui.available_width(),
+                Align::Min,
+            )
+            .show(ui, palette.secondary);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let changed = draft.trim() != status.caption().unwrap_or_default().trim()
+                    && !(matches!(status.content, Content::Text { .. }) && draft.trim().is_empty());
+                let save = ui.add_enabled_ui(changed, |ui| {
+                    theme::pill_button(ui, palette, gettext(locale, "Save").as_ref(), true)
+                });
+                if save.inner.clicked() {
+                    actions.push(Action::EditStatusCaption {
+                        id: status.id.clone(),
+                        caption: draft.trim().to_owned(),
+                    });
+                    set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+                }
+                if theme::pill_button(ui, palette, gettext(locale, "Cancel").as_ref(), false)
+                    .clicked()
+                {
+                    set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+                }
+            });
+            set_viewer_state::<String>(ui.ctx(), "status-edit-draft", &status.id, Some(draft));
+        }
+        ViewerPanel::ConfirmDelete => {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                theme::text(
+                    ui,
+                    gettext(locale, "Delete this status for everyone?").into_owned(),
+                    theme::medium(14.0),
+                    palette.text,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if theme::pill_button(ui, palette, gettext(locale, "Cancel").as_ref(), false)
+                        .clicked()
+                    {
+                        set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+                    }
+                    if theme::pill_button(ui, palette, gettext(locale, "Delete").as_ref(), true)
+                        .clicked()
+                    {
+                        actions.push(Action::DeleteStatus {
+                            id: status.id.clone(),
+                        });
+                        set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+                    }
+                });
+            });
+        }
+    }
+}
+
 /// The round buttons on a card's edges that step through a run.
 const ARROW: f32 = 36.0;
 
@@ -586,9 +1016,10 @@ fn post(
     ui: &mut egui::Ui,
     card: Rect,
     status: &StatusUpdate,
+    palette: &Palette,
     actions: &mut Vec<Action>,
 ) {
-    let palette = app.palette;
+    let palette = *palette;
     let locale = app.locale;
     let radius = egui::CornerRadius::same(CARD_RADIUS);
     // Room for the arrows on both sides of whatever the card holds.
@@ -712,6 +1143,7 @@ fn post(
                     status,
                     path,
                     playing,
+                    &palette,
                     actions,
                 ),
                 None => {
@@ -879,9 +1311,10 @@ fn clip(
     status: &StatusUpdate,
     path: &std::path::Path,
     playing: Option<crate::video::Status>,
+    palette: &Palette,
     actions: &mut Vec<Action>,
 ) {
-    let palette = app.palette;
+    let palette = *palette;
     let play = || Action::PlayVideo {
         message: status.id.clone(),
         path: path.to_owned(),
@@ -962,7 +1395,9 @@ fn progress(ui: &mut egui::Ui, palette: &Palette, count: usize, index: usize) {
     for position in 0..count {
         let left = strip.left() + position as f32 * (width + spacing);
         let bar = Rect::from_min_size(pos2(left, strip.top()), vec2(width, strip.height()));
-        let fill = if position <= index {
+        let fill = if position < index {
+            palette.text
+        } else if position == index {
             palette.accent
         } else {
             palette.outline
@@ -1168,6 +1603,7 @@ mod tests {
             viewed,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         }
     }
 
@@ -1225,6 +1661,45 @@ mod tests {
         assert_eq!(group.statuses.len(), 2);
         assert!(!group.ours(), "a group entry is not My status");
         assert_eq!(group.unseen(), 1);
+    }
+
+    /// Only our own posts offer edit/delete, and a media post only while
+    /// its file is here to post again.
+    #[test]
+    fn only_our_posts_with_their_file_are_editable() {
+        let now = crate::util::now();
+        let mut mine = status("mine", "me@s.whatsapp.net", now, true);
+        assert!(mine.editable());
+        assert_eq!(mine.caption(), Some("post mine"));
+        mine.content = Content::Image {
+            caption: Some("hi".into()),
+            media: crate::model::Media {
+                mime: "image/jpeg".into(),
+                size: 1,
+                width: None,
+                height: None,
+                album: None,
+                path: None,
+                state: Default::default(),
+            },
+            motion: None,
+        };
+        assert!(!mine.editable(), "no file here to repost");
+        assert_eq!(mine.caption(), Some("hi"));
+        let theirs = status("theirs", "ada@s.whatsapp.net", now, false);
+        assert!(!theirs.editable());
+    }
+
+    /// The viewer stage is dark under either theme, keeping the accent.
+    #[test]
+    fn the_viewer_stage_is_dark_and_keeps_the_accent() {
+        for palette in [Palette::dark(), Palette::light()] {
+            let stage = viewer_palette(&palette);
+            assert_eq!(stage.accent, palette.accent);
+            assert_eq!(stage.text, Color32::WHITE);
+            let [red, green, blue, _] = stage.panel.to_srgba_unmultiplied();
+            assert!(red < 90 && green < 90 && blue < 90, "dark stage");
+        }
     }
 
     #[test]

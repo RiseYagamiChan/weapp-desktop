@@ -2048,6 +2048,10 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(14.0);
+    if let Some(url) = widgets::brand_contacts(ui, &palette, app.locale) {
+        app.actions.push(Action::OpenUrl(url.to_owned()));
+    }
+    ui.add_space(2.0);
     if widgets::credit(ui, &palette, app.locale) {
         app.actions
             .push(Action::OpenUrl(widgets::AUTHOR_URL.to_owned()));

@@ -1267,30 +1267,219 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
 /// The author's website, linked from the credit line.
 pub const AUTHOR_URL: &str = "https://paolino.me";
 
-/// "© 2026 WE-APP · crafted with ❤️ by Wynne", the heart gently
-/// pulsing. Shown in Info/About where the old credit line sat.
+/// "© 2026 WE-APP · crafted with ❤️ by Wynne" with a shine sweeping
+/// across the whole line, not just the heart: the text is painted in
+/// thin vertical slices, each coloured by its distance from the moving
+/// highlight, over a faint accent gradient. Shown in Info/About where
+/// the old credit line sat.
 pub fn credit(ui: &mut Ui, palette: &Palette, _locale: crate::i18n::Locale) -> bool {
+    const TEXT: &str = "© 2026 WE-APP · crafted with ❤️ by Wynne";
+    // One sweep, then a rest, so it glints rather than strobes.
+    const SWEEP: f64 = 1.7;
+    const CYCLE: f64 = 3.6;
     let time = ui.input(|input| input.time);
-    let pulse = 0.5 + 0.5 * (time * 2.4).sin();
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(50));
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        theme::text(
-            ui,
-            "© 2026 WE-APP · crafted with ",
-            theme::regular(13.0),
-            palette.secondary,
-        );
-        theme::text(
-            ui,
-            "❤️",
-            theme::regular(13.0 + 2.5 * pulse as f32),
-            palette.accent,
-        );
-        theme::text(ui, " by Wynne", theme::regular(13.0), palette.secondary);
-    });
+    let phase = time % CYCLE;
+    let delay = if phase < SWEEP {
+        std::time::Duration::from_millis(33)
+    } else {
+        std::time::Duration::from_secs_f64(CYCLE - phase)
+    };
+    crate::motion::request_frame_after(ui.ctx(), delay);
+
+    // Shrink a touch rather than wrap or clip in a narrow dialog.
+    let available = ui.available_width().max(1.0);
+    let layout = |size: f32| {
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        job.wrap.max_rows = 1;
+        let mut placements = Vec::new();
+        // PLACEHOLDER lets each slice paint the galley in its own colour.
+        let format = egui::TextFormat::simple(theme::regular(size), Color32::PLACEHOLDER);
+        emoji::append(ui, &mut job, &mut placements, TEXT, &format);
+        (bidi::layout_job(ui, job), placements)
+    };
+    let (mut galley, mut placements) = layout(13.0);
+    if galley.size().x > available {
+        let size = (13.0 * available / galley.size().x).max(10.5);
+        (galley, placements) = layout(size);
+    }
+    let size = galley.size();
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), TEXT));
+    if ui.is_rect_visible(rect) {
+        // The highlight's centre, travelling past both ends of the line.
+        let travel = if phase < SWEEP {
+            let t = (phase / SWEEP) as f32;
+            // Ease in-out so the shine glides, not marches.
+            t * t * (3.0 - 2.0 * t)
+        } else {
+            1.0
+        };
+        let centre = rect.left() + (-0.25 + 1.5 * travel) * rect.width();
+        let shine = palette.accent.lerp_to_gamma(Color32::WHITE, 0.55);
+        let slices = ((rect.width() / 6.0).ceil() as usize).clamp(12, 56);
+        let slice_width = rect.width() / slices as f32;
+        for slice in 0..slices {
+            let left = rect.left() + slice as f32 * slice_width;
+            let mid = left + slice_width / 2.0;
+            // A soft band: full shine at the centre, fading either side.
+            let distance = (mid - centre) / (rect.width() * 0.20).max(1.0);
+            let glow = (-distance * distance).exp();
+            // Under it, a gentle left-to-right accent gradient so the
+            // whole line reads as one shimmering piece even at rest.
+            let along = (mid - rect.left()) / rect.width().max(1.0);
+            let base = palette
+                .secondary
+                .lerp_to_gamma(palette.accent, 0.10 + 0.18 * along);
+            let colour = base.lerp_to_gamma(shine, glow);
+            let clip = Rect::from_min_max(
+                pos2(left, rect.top()),
+                pos2(left + slice_width + 0.5, rect.bottom()),
+            );
+            ui.painter()
+                .with_clip_rect(clip.intersect(ui.clip_rect()))
+                .galley(rect.min, galley.clone(), colour);
+        }
+        emoji::paint(ui, &galley, rect.min, &placements);
+    }
     false
+}
+
+/// Wynne's own contacts for Info/About: tidy tappable rows with the
+/// proper brand icons. Returns the URL to open when a row is clicked.
+pub fn brand_contacts(
+    ui: &mut Ui,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+) -> Option<&'static str> {
+    theme::text(
+        ui,
+        crate::i18n::gettext(locale, "Contact Wynne"),
+        theme::semibold(13.0),
+        palette.secondary,
+    );
+    ui.add_space(6.0);
+    let mut open = None;
+    for (brand, value, url, icon) in [
+        (
+            "WhatsApp",
+            "+6285179808873",
+            "https://wa.me/6285179808873",
+            egui::include_image!("../../assets/icons/whatsapp.svg"),
+        ),
+        (
+            "Telegram",
+            "t.me/shinsoohyunn",
+            "https://t.me/shinsoohyunn",
+            egui::include_image!("../../assets/icons/telegram.svg"),
+        ),
+    ] {
+        let width = ui.available_width().max(1.0);
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
+        theme::reveal_focus(&response);
+        theme::focus_outline(ui, response.id, rect, 12.0);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                ui.is_enabled(),
+                format!("{brand} {value}"),
+            )
+        });
+        if ui.is_rect_visible(rect) {
+            let fill = if response.hovered() || response.has_focus() {
+                palette.surface_hover
+            } else {
+                palette.surface
+            };
+            ui.painter().rect_filled(rect, 12.0, palette.outline);
+            ui.painter().rect_filled(rect.shrink(1.0), 11.0, fill);
+            let icon_rect = Rect::from_center_size(
+                pos2(rect.left() + 30.0, rect.center().y),
+                Vec2::splat(32.0),
+            );
+            egui::Image::new(icon)
+                .fit_to_exact_size(Vec2::splat(32.0))
+                .paint_at(ui, icon_rect);
+            let text_x = rect.left() + 58.0;
+            ui.painter().text(
+                pos2(text_x, rect.center().y - 10.0),
+                egui::Align2::LEFT_CENTER,
+                brand,
+                theme::semibold(14.0),
+                palette.text,
+            );
+            ui.painter().text(
+                pos2(text_x, rect.center().y + 11.0),
+                egui::Align2::LEFT_CENTER,
+                value,
+                theme::regular(12.5),
+                palette.secondary,
+            );
+            let chevron = Rect::from_center_size(
+                pos2(rect.right() - 22.0, rect.center().y),
+                Vec2::splat(16.0),
+            );
+            Icon::ExternalLink
+                .image(palette.secondary, 16.0)
+                .paint_at(ui, chevron);
+        }
+        if response.clicked() {
+            open = Some(url);
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.add_space(8.0);
+    }
+    open
+}
+
+/// A progress bar with a shine sweeping along the filled part, for the
+/// update popup. `fraction` is the share done, or `None` while the size
+/// is still unknown, when the shine travels the whole track instead.
+pub fn shimmer_bar(ui: &mut Ui, palette: &Palette, fraction: Option<f32>) {
+    let width = ui.available_width().max(1.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
+    crate::motion::request_frame_after(ui.ctx(), std::time::Duration::from_millis(33));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.painter().rect_filled(rect, 3.0, palette.surface_hover);
+    let filled = match fraction {
+        Some(fraction) => rect.width() * fraction.clamp(0.0, 1.0),
+        None => rect.width(),
+    };
+    if filled <= 0.0 {
+        return;
+    }
+    let bar = Rect::from_min_size(rect.min, vec2(filled, rect.height()));
+    let base = if fraction.is_some() {
+        palette.accent
+    } else {
+        palette.accent.gamma_multiply(0.45)
+    };
+    ui.painter().rect_filled(bar, 3.0, base);
+    // The shine: a bright band gliding left to right, clipped to the bar.
+    let time = ui.input(|input| input.time);
+    let travel = ((time % 1.4) / 1.4) as f32;
+    let centre = bar.left() + (-0.2 + 1.4 * travel) * bar.width();
+    let shine = palette.accent.lerp_to_gamma(Color32::WHITE, 0.75);
+    let slices = 24;
+    let slice_width = bar.width() / slices as f32;
+    for slice in 0..slices {
+        let left = bar.left() + slice as f32 * slice_width;
+        let mid = left + slice_width / 2.0;
+        let distance = (mid - centre) / (bar.width() * 0.16).max(1.0);
+        let glow = (-distance * distance).exp();
+        if glow < 0.02 {
+            continue;
+        }
+        let clip = Rect::from_min_max(
+            pos2(left, bar.top()),
+            pos2(left + slice_width + 0.5, bar.bottom()),
+        );
+        ui.painter()
+            .with_clip_rect(clip.intersect(ui.clip_rect()))
+            .rect_filled(bar, 3.0, shine.gamma_multiply(glow * 0.85));
+    }
 }
 
 /// Labeled settings row.
