@@ -5806,6 +5806,9 @@ impl App {
                 // toast, and not only behind About. Closing it dismisses
                 // this version for the session.
                 if self.update_dismissed.as_deref() != Some(notice.version.as_str()) {
+                    if !self.show_update {
+                        self.play_update_sound();
+                    }
                     self.show_update = true;
                     self.inspect_update();
                 }
@@ -8087,6 +8090,19 @@ impl App {
                     .any(|row| row.id == *id && row.expires_at > stamp)
             });
         }
+    }
+
+    /// The little "ting" as the update popup appears, in the mention
+    /// sound the reader chose (silence stays silent; the system
+    /// default takes the bundled alert, as a toast does).
+    fn play_update_sound(&self) {
+        if cfg!(test) {
+            return;
+        }
+        crate::notify::play_sound(match self.settings.mention_sound.clone() {
+            crate::settings::NotificationSound::System => crate::settings::NotificationSound::Alert,
+            sound => sound,
+        });
     }
 
     fn inspect_update(&mut self) {
@@ -11152,6 +11168,9 @@ impl App {
                 self.request_chat_search();
             }
             Action::ShowUpdate => {
+                if self.update.is_some() && !self.show_update {
+                    self.play_update_sound();
+                }
                 self.show_update = self.update.is_some();
                 self.inspect_update();
             }
