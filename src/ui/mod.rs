@@ -53,7 +53,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The message list sets it again when it is drawn with focus.
     app.messages_focused = false;
     brand_bar(app, ui);
-    app_footer(app, ui);
     // Locked, nothing else is drawn: no chat list, no messages, no dialogs,
     // no toasts, and no shortcut reaches them.
     if app.app_lock.is_locked() {
@@ -972,59 +971,6 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
                     0.0,
                     palette.outline,
                 );
-            }
-        });
-}
-
-/// The animated footer along the very bottom: the heart pulses gently.
-fn app_footer(app: &App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    egui::Panel::bottom("weapp-footer")
-        .exact_size(22.0)
-        .show_separator_line(false)
-        .frame(Frame::new().fill(palette.rail()))
-        .show(ui, |ui| {
-            let rect = ui.max_rect();
-            ui.painter().rect_filled(
-                egui::Rect::from_min_max(
-                    rect.left_top(),
-                    egui::pos2(rect.right(), rect.top() + 1.0),
-                ),
-                0.0,
-                palette.outline,
-            );
-            let time = ui.input(|input| input.time);
-            let pulse = 0.5 + 0.5 * (time * 2.4).sin();
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(50));
-            let font = theme::regular(11.0);
-            let before = "© 2026 WE-APP · crafted with ";
-            let after = " by Wynne";
-            let measure = |text: &str, font: egui::FontId| {
-                ui.painter()
-                    .layout_no_wrap(text.to_owned(), font, palette.secondary)
-                    .size()
-                    .x
-            };
-            let heart_size = 11.0 + 2.5 * pulse as f32;
-            let heart_font = theme::regular(heart_size);
-            let total = measure(before, font.clone())
-                + measure("❤️", heart_font.clone())
-                + measure(after, font.clone());
-            let mut x = rect.center().x - total / 2.0;
-            for (text, font, color) in [
-                (before, font.clone(), palette.secondary),
-                ("❤️", heart_font, palette.accent),
-                (after, font, palette.secondary),
-            ] {
-                let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-                let width = galley.size().x;
-                ui.painter().galley(
-                    egui::pos2(x, rect.center().y - galley.size().y / 2.0),
-                    galley,
-                    color,
-                );
-                x += width;
             }
         });
 }

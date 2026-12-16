@@ -79,6 +79,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
             for line in [
+                "Tulisan © WE-APP crafted with love by Wynne sekarang di Info, hatinya berdenyut",
                 "Popup update sekarang langsung muncul pas aplikasi dibuka",
                 "Foto sekarang kelihatan beneran di preview chat, lengkap sama captionnya",
                 "Status grup masuk tab Pembaruan, cincin status di avatar bisa diklik dan warnanya ngikutin tema",
