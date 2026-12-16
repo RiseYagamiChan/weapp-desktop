@@ -527,6 +527,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                     picture.as_deref(),
                                 );
                                 avatar = avatar_response.rect;
+                                if let Some((_, unseen)) = app.status_ring_for(&chat.id) {
+                                    widgets::paint_status_ring(
+                                        ui,
+                                        &palette,
+                                        avatar_response.rect,
+                                        unseen,
+                                    );
+                                }
                                 if chat.disappearing_timer().is_some() {
                                     widgets::paint_disappearing_badge(
                                         ui,
@@ -649,7 +657,27 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if block.clicked() {
+                // A ringed header avatar opens the status; the name beside
+                // it still opens the info.
+                let ring_clicked = match app.status_ring_for(&chat.id) {
+                    Some((key, _)) if avatar.is_positive() => {
+                        let ring = ui
+                            .interact(
+                                avatar.expand(4.0),
+                                ui.scope_id().with("chat-header-status-ring"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if ring.clicked() {
+                            app.actions.push(Action::OpenStatusSender(key));
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if block.clicked() && !ring_clicked {
                     app.actions.push(Action::OpenInfo(chat.id.clone()));
                 }
                 // The item and the width that has to hold it are measured from
@@ -682,7 +710,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             .set(more_glass, glass_button(&palette, more.rect));
                     }
                     let info_label = crate::i18n::gettext(app.locale, "Info");
-                    let pin_label = if chat.pinned {
+                    let pin_label = if app.is_pinned(chat) {
                         crate::i18n::gettext(app.locale, "Unpin")
                     } else {
                         crate::i18n::gettext(app.locale, "Pin to top")
@@ -755,11 +783,15 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             }
                             if super::menu::item(
                                 ui,
-                                Some(if chat.pinned { Icon::PinOff } else { Icon::Pin }),
+                                Some(if app.is_pinned(chat) {
+                                    Icon::PinOff
+                                } else {
+                                    Icon::Pin
+                                }),
                                 pin_label.as_ref(),
                             ) {
                                 app.actions
-                                    .push(Action::SetPinned(chat.id.clone(), !chat.pinned));
+                                    .push(Action::SetPinned(chat.id.clone(), !app.is_pinned(chat)));
                             }
                             if super::menu::item(ui, Some(Icon::Archive), archive_label.as_ref()) {
                                 app.actions
