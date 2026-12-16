@@ -536,6 +536,11 @@ pub struct Settings {
     /// never synced to WhatsApp. Newest first.
     #[serde(default)]
     pub local_pins: Vec<String>,
+    /// The pinned chats' order in the list, top first, synced and local
+    /// pins together. Empty until a pin is dragged (or pinned or unpinned
+    /// under the ordered model); the list then falls back to pin time.
+    #[serde(default)]
+    pub pin_order: Vec<String>,
     /// Filter chip order (keys), draggable in the chat list.
     #[serde(default)]
     pub chip_order: Vec<String>,
@@ -798,6 +803,7 @@ impl Default for Settings {
             logo_choice: LogoChoice::WeApp,
             ui_design: UiDesign::Web,
             local_pins: Vec::new(),
+            pin_order: Vec::new(),
             chip_order: Vec::new(),
             custom_titlebar: false,
             interface_language: None,

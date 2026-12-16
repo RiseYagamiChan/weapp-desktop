@@ -69,7 +69,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 theme::semibold(14.0),
                 palette.text,
             );
+            // The list scrolls inside the popup, capped to the window,
+            // so a long changelog never overlaps the app or pushes the
+            // buttons off screen.
+            let list_height = (ctx.content_rect().height() - 320.0).clamp(120.0, 360.0);
+            egui::ScrollArea::vertical()
+                .id_salt("update-changelog")
+                .max_height(list_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
             for line in [
+                "Popup update sekarang langsung muncul pas aplikasi dibuka",
+                "Foto sekarang kelihatan beneran di preview chat, lengkap sama captionnya",
+                "Status grup masuk tab Pembaruan, cincin status di avatar bisa diklik dan warnanya ngikutin tema",
+                "Chat yang dipin bisa digeser urutannya, 3 teratas sinkron ke WhatsApp sisanya lokal",
                 "Tema Discord sekarang hitam pekat, teksnya lebih gede dan jelas, ada pemisah hari kayak Discord asli",
                 "Update sekarang beneran bisa langsung dari dalam aplikasi, nggak download ulang lagi",
                 "Tema spesial ngubah ikon, warna, dan tampilan ngikutin aplikasi aslinya",
@@ -109,6 +122,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     );
                 });
             }
+                });
             ui.add_space(20.0);
             let mut action = None;
             let mut release_link = crate::i18n::gettext(locale, "Release notes");

@@ -305,7 +305,7 @@ impl Shown {
             can_manage: chat.can_manage_group(),
             muted_until: chat.muted_until,
             muted: chat.muted(crate::util::now()),
-            pinned: chat.pinned,
+            pinned: app.is_pinned(chat),
             archived: chat.archived,
             left: chat.left,
             description: chat
@@ -386,20 +386,40 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     let mut renaming = app.group_name_edit.take().filter(|_| group_editable);
     let mut group_action = None;
     ui.vertical_centered(|ui| {
+        let photo_rect;
         if group_editable {
             group_action = group_photo(app, ui, name, id, photo, picture.as_deref());
+            photo_rect = ui
+                .ctx()
+                .data(|data| data.get_temp::<egui::Rect>(group_photo_id()));
         } else if let Some(picture) = picture.as_deref() {
             let label = crate::i18n::gettext(app.locale, "View photo");
-            if widgets::clickable_avatar(ui, &palette, name, id, photo, Some(picture), &label)
-                .tab_stop(Stop::InfoControl(PHOTO_STOP))
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(label.as_ref())
-                .clicked()
-            {
+            let response =
+                widgets::clickable_avatar(ui, &palette, name, id, photo, Some(picture), &label)
+                    .tab_stop(Stop::InfoControl(PHOTO_STOP))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(label.as_ref());
+            photo_rect = Some(response.rect);
+            if response.clicked() {
                 app.actions.push(view_photo(picture));
             }
         } else {
-            widgets::avatar(ui, &palette, name, id, photo, None);
+            photo_rect = Some(widgets::avatar(ui, &palette, name, id, photo, None).rect);
+        }
+        // A ringed big avatar opens the status — the group's, or the
+        // person's — instead of the photo or its menu.
+        if let (Some(rect), Some((key, unseen))) = (photo_rect, app.status_ring_for(id)) {
+            widgets::paint_status_ring(ui, &palette, rect, unseen);
+            let ring = ui
+                .interact(
+                    rect.expand(5.0),
+                    egui::Id::unique(("info-status-ring", id)),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if ring.clicked() {
+                app.actions.push(Action::OpenStatusSender(key));
+            }
         }
         ui.add_space(6.0);
         if let Some(draft) = renaming.as_mut() {

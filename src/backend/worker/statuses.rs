@@ -126,6 +126,39 @@ impl Worker {
         } else {
             self.canonical(&info.source.sender)
         };
+        self.file_status(message, info, sender, None);
+    }
+
+    /// Files one group status: the content inside `groupStatusMessageV2`,
+    /// under its group in the Updates feed. The poster stays on the post,
+    /// so the viewer can name who in the group posted it.
+    pub(super) fn ingest_group_status(
+        &mut self,
+        message: &Arc<wa::Message>,
+        info: &MessageInfo,
+        group: &str,
+    ) {
+        let Some(inner) = group_status_inner(message) else {
+            return;
+        };
+        let sender = if info.source.is_from_me {
+            self.me()
+        } else {
+            self.canonical(&info.source.sender)
+        };
+        let inner = Arc::new(inner.clone());
+        self.file_status(&inner, info, sender, Some(group.to_owned()));
+    }
+
+    /// Files a status post whose content is `message` itself: an ordinary
+    /// status, or a group status's inner content with its `group`.
+    fn file_status(
+        &mut self,
+        message: &Arc<wa::Message>,
+        info: &MessageInfo,
+        sender: String,
+        group: Option<String>,
+    ) {
         let from_me = info.source.is_from_me || self.is_me(&sender);
         let base = message.get_base_message();
         // A revoke takes the post back; a reaction is not part of the feed.
@@ -178,6 +211,7 @@ impl Worker {
             background,
             viewed: from_me,
             download_failed: false,
+            group,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store a status update: {error}");
@@ -194,6 +228,33 @@ impl Worker {
         // are never opened.
         if !already_downloaded && let Some(image) = base.image_message.as_option() {
             self.download_status_media(&status.id, &sender, StatusMedia::Image(image.clone()));
+        }
+        self.emit_statuses();
+    }
+
+    /// Files a group status we posted, so it shows under its group in the
+    /// Updates feed like one that arrived.
+    pub(super) fn group_status_posted(
+        &mut self,
+        group: String,
+        id: String,
+        content: Content,
+        background: Option<u32>,
+    ) {
+        let status = StatusUpdate {
+            id,
+            sender: self.me(),
+            sender_name: self.me_name.clone(),
+            timestamp: crate::util::now(),
+            from_me: true,
+            content,
+            background,
+            viewed: true,
+            download_failed: false,
+            group: Some(group),
+        };
+        if let Err(error) = self.archive.put_status(&status) {
+            log::warn!("could not store our group status update: {error}");
         }
         self.emit_statuses();
     }
@@ -494,6 +555,7 @@ impl Worker {
             background,
             viewed: true,
             download_failed: false,
+            group: None,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our status update: {error}");
@@ -506,6 +568,18 @@ impl Worker {
     /// account privacy allows them, tells WhatsApp so its poster sees it.
     pub(super) fn mark_status_viewed(&mut self, id: String, sender: String, receipts: bool) {
         let _ = self.archive.mark_status_viewed(&id);
+        // A group status has no `status@broadcast` receipt: it is marked
+        // viewed here only, never told to the broadcast audience.
+        if self
+            .archive
+            .status(&id)
+            .ok()
+            .flatten()
+            .is_some_and(|status| status.group.is_some())
+        {
+            self.emit_statuses();
+            return;
+        }
         if let (Some(client), Ok(jid)) = (self.client.clone(), sender.parse::<Jid>()) {
             let commands = self.commands.clone();
             tokio::spawn(async move {
@@ -608,6 +682,7 @@ mod tests {
             background: None,
             viewed: false,
             download_failed: false,
+            group: None,
         };
         // Filed without its protobuf, so there is nothing to download from.
         worker.archive.put_status(&status).expect("stored");

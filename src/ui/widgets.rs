@@ -462,6 +462,24 @@ fn placeholder(name: &str, id: &str) -> Placeholder {
     }
 }
 
+/// The status ring around an avatar: the active theme's accent while a
+/// post is unseen, the outline once seen — never a fixed green, so it
+/// follows the theme like the rest of the interface.
+pub fn paint_status_ring(ui: &Ui, palette: &Palette, avatar: Rect, unseen: bool) {
+    ui.painter().circle_stroke(
+        avatar.center(),
+        avatar.width() / 2.0 + 2.0 + 1.0,
+        (
+            2.0,
+            if unseen {
+                palette.accent
+            } else {
+                palette.outline
+            },
+        ),
+    );
+}
+
 pub fn paint_disappearing_badge(ui: &Ui, palette: &Palette, avatar: Rect) {
     let size = (avatar.width() * 0.38).clamp(14.0, 18.0);
     let rect = Rect::from_center_size(

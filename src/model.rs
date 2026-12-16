@@ -2339,6 +2339,12 @@ pub struct StatusUpdate {
     /// a retry while the post is live.
     #[serde(default)]
     pub download_failed: bool,
+    /// The group this status belongs to, for a group status
+    /// (`groupStatusMessageV2`): only that group's members see it, and the
+    /// Updates page files it under the group, not the poster. `None` for an
+    /// ordinary status from `status@broadcast`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<ChatId>,
 }
 
 impl StatusUpdate {
@@ -2355,6 +2361,12 @@ impl StatusUpdate {
                     .unwrap_or(&self.sender)
                     .to_owned()
             })
+    }
+
+    /// The Updates entry this post belongs to: its group for a group
+    /// status, otherwise its poster.
+    pub fn entry_key(&self) -> &str {
+        self.group.as_deref().unwrap_or(&self.sender)
     }
 
     /// Whether the post is still within its 24-hour life at `now` (unix secs).
@@ -3608,6 +3620,14 @@ pub enum Action {
     /// Clears a chat's messages here and on the phone, keeping the chat.
     ClearChat(ChatId),
     SetPinned(ChatId, bool),
+    /// Drags a pinned chat to a new place in the pinned order (0 is the
+    /// top). The order is We-App's own; the first pins up to WhatsApp's
+    /// limit stay synced to WhatsApp, the rest stay local, so crossing
+    /// that line promotes or demotes the chats it passes.
+    MovePinned {
+        chat: ChatId,
+        to: usize,
+    },
     /// Pins or unpins one message for everyone in the chat.
     SetMessagePinned {
         chat: ChatId,

@@ -61,11 +61,15 @@ fn schedule_expiry(ctx: &egui::Context, statuses: &[StatusUpdate]) {
     }
 }
 
-/// One poster's run of statuses, oldest first, with their newest time.
+/// One entry's run of statuses, oldest first, with their newest time: a
+/// poster's own statuses, or a group's group statuses under the group.
 #[derive(Clone, Debug)]
 pub struct Group {
+    /// The entry's key: the poster, or the group for a group status.
     pub sender: ChatId,
     pub name: String,
+    /// The group, when this entry is a group's statuses.
+    pub group: Option<ChatId>,
     pub statuses: Vec<StatusUpdate>,
 }
 
@@ -78,9 +82,10 @@ impl Group {
             .unwrap_or(0)
     }
 
-    /// Whether these are our own posts.
+    /// Whether these are our own posts. A group's entry is the group's,
+    /// even when every post in it is ours.
     pub fn ours(&self) -> bool {
-        self.statuses.iter().any(|status| status.from_me)
+        self.group.is_none() && self.statuses.iter().any(|status| status.from_me)
     }
 
     /// The name the list and the viewer give the poster: ours are "My
@@ -108,12 +113,19 @@ pub fn grouped(statuses: &[StatusUpdate]) -> Vec<Group> {
     for status in statuses.iter().filter(|status| status.is_live(now)) {
         match groups
             .iter_mut()
-            .find(|group| group.sender == status.sender)
+            .find(|group| group.sender == status.entry_key())
         {
             Some(group) => group.statuses.push(status.clone()),
             None => groups.push(Group {
-                sender: status.sender.clone(),
-                name: status.display_name(),
+                sender: status.entry_key().to_owned(),
+                // A group's title comes from its chat where the row is
+                // drawn; the poster's name would name the wrong entry.
+                name: if status.group.is_some() {
+                    String::new()
+                } else {
+                    status.display_name()
+                },
+                group: status.group.clone(),
                 statuses: vec![status.clone()],
             }),
         }
@@ -219,7 +231,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
     let unseen = group.unseen() > 0;
     let stamp = crate::util::chat_stamp(locale, group.latest());
     let summary = row_summary(locale, group);
-    let name = group.title(locale);
+    let name = entry_title(app, group);
     let spoken = format!("{name}, {summary}, {stamp}");
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -249,23 +261,11 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
         ui,
         &palette,
         avatar_rect,
-        &group.name,
+        &name,
         &group.sender,
         picture.as_deref(),
     );
-    // The ring stands clear of the picture, inside the row's highlight.
-    ui.painter().circle_stroke(
-        avatar_rect.center(),
-        layout::AVATAR / 2.0 + RING_GAP + RING_WIDTH / 2.0,
-        (
-            RING_WIDTH,
-            if unseen {
-                palette.accent
-            } else {
-                palette.outline
-            },
-        ),
-    );
+    widgets::paint_status_ring(ui, &palette, avatar_rect, unseen);
     let left = rect.left() + layout::TEXT_LEFT;
     let right = rect.right() - layout::RIGHT_INSET;
     let (stamp_color, line_color) = if unseen {
@@ -304,9 +304,24 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
     .paint(ui, pos2(left, rect.top() + layout::LINE_TOP), line_color);
 }
 
-/// The ring around a poster's picture: its width, and its gap to the picture.
-const RING_WIDTH: f32 = 2.0;
-const RING_GAP: f32 = 2.0;
+/// An entry's title: the group's own name for a group status entry,
+/// "My status" for ours, else the poster's name.
+fn entry_title(app: &App, group: &Group) -> String {
+    if let Some(group_id) = &group.group
+        && let Some(chat) = app.chat(group_id)
+    {
+        return app.chat_title(chat);
+    }
+    if group.group.is_some() {
+        return group
+            .sender
+            .split('@')
+            .next()
+            .unwrap_or(&group.sender)
+            .to_owned();
+    }
+    group.title(app.locale)
+}
 
 /// The pane beside the list: the viewer, the composer, or what Updates is.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
@@ -472,17 +487,28 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     if !status.viewed {
         app.actions.push(Action::MarkStatusViewed {
             id: status.id.clone(),
-            sender: group.sender.clone(),
+            sender: status.sender.clone(),
         });
     }
     let stamp = crate::util::chat_stamp(locale, status.timestamp);
-    let title = group.title(locale);
+    let title = entry_title(app, &group);
+    // A group status names its poster under the group's name.
+    let subtitle = if group.group.is_some() {
+        let poster = if status.from_me {
+            gettext(locale, "You").into_owned()
+        } else {
+            app.display_name_or(&status.sender, status.sender_name.as_deref())
+        };
+        format!("{poster} · {stamp}")
+    } else {
+        stamp
+    };
     if header(
         app,
         ui,
-        Some((&group.name, &group.sender)),
+        Some((&title, &group.sender)),
         &title,
-        Some(&stamp),
+        Some(&subtitle),
     ) {
         app.actions.push(Action::CloseStatusViewer);
     }
@@ -1141,6 +1167,7 @@ mod tests {
             background: None,
             viewed,
             download_failed: false,
+            group: None,
         }
     }
 
@@ -1175,6 +1202,29 @@ mod tests {
         );
         assert_eq!(ada.unseen(), 1);
         assert_eq!(ada.latest(), now - 100);
+    }
+
+    #[test]
+    fn group_statuses_file_under_their_group_not_the_poster() {
+        let now = crate::util::now();
+        let mut group_post = status("g1", "ada@s.whatsapp.net", now - 100, false);
+        group_post.group = Some("123@g.us".into());
+        let mut own_group_post = status("g2", "me@s.whatsapp.net", now - 50, true);
+        own_group_post.group = Some("123@g.us".into());
+        let groups = grouped(&[
+            group_post,
+            own_group_post,
+            status("a1", "ada@s.whatsapp.net", now - 10, false),
+        ]);
+        assert_eq!(groups.len(), 2);
+        let group = groups
+            .iter()
+            .find(|group| group.sender == "123@g.us")
+            .expect("the group's entry");
+        assert_eq!(group.group.as_deref(), Some("123@g.us"));
+        assert_eq!(group.statuses.len(), 2);
+        assert!(!group.ours(), "a group entry is not My status");
+        assert_eq!(group.unseen(), 1);
     }
 
     #[test]

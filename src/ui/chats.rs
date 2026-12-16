@@ -1117,6 +1117,7 @@ fn all_unread_row(app: &App, ui: &mut egui::Ui, row: &crate::app::UnreadRow) -> 
                 community: None,
                 muted: row.muted,
                 pinned: false,
+                status_ring: None,
             },
         );
         // The account it came to, ringed in the row's own colour, where
@@ -2048,7 +2049,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                     .as_ref()
                     .map(|(name, color)| (name.as_str(), *color)),
                 muted,
-                pinned: chat.pinned,
+                pinned: app.is_pinned(chat),
+                status_ring: app.status_ring_for(&chat.id).map(|(_, unseen)| unseen),
             },
         );
         let mut x = left;
@@ -2161,9 +2163,189 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     if let Some((area, prefix, full)) = full_preview {
         full_preview_tooltip(app, ui, &chat.id, area, &prefix, &full);
     }
+    // Drag a pinned chat up or down to reorder the pins, like the filter
+    // chips: press and slide past a neighbour's centre and the order
+    // follows live, saved as it changes; the synced/local split settles
+    // once on release. The avatar is left out — it previews and opens
+    // statuses — and search, Archived and the locked folder do not drag.
+    let frame = ui.ctx().cumulative_frame_nr();
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(pin_row_rect_id(&chat.id), (rect, frame)));
+    let drag_id = egui::Id::unique("pin-drag");
+    let dragging = ui.ctx().data(|data| data.get_temp::<String>(drag_id));
+    let can_drag = app.is_pinned(chat)
+        && app.search.trim().is_empty()
+        && !app.show_archived
+        && !app.locked_folder_open();
+    let (pointer_down, pointer_pressed, pointer_pos) = ui.input(|input| {
+        (
+            input.pointer.primary_down(),
+            input.pointer.primary_pressed(),
+            input.pointer.hover_pos(),
+        )
+    });
+    let start_id = egui::Id::unique(("pin-drag-start", &chat.id));
+    if can_drag
+        && pointer_pressed
+        && dragging.is_none()
+        && pointer_pos
+            .is_some_and(|pos| rect.contains(pos) && !row_avatar(rect).expand(4.0).contains(pos))
+    {
+        if let Some(pos) = pointer_pos {
+            ui.ctx().data_mut(|data| data.insert_temp(start_id, pos.y));
+        }
+    } else if can_drag
+        && pointer_down
+        && dragging.is_none()
+        && let Some(start_y) = ui.ctx().data(|data| data.get_temp::<f32>(start_id))
+        && let Some(pos) = pointer_pos
+        && (pos.y - start_y).abs() > 10.0
+    {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(drag_id, chat.id.clone()));
+    }
+    if !pointer_down && dragging.as_deref() != Some(chat.id.as_str()) {
+        ui.ctx().data_mut(|data| data.remove::<f32>(start_id));
+    }
+    let mut pin_dragging = false;
+    if dragging.as_deref() == Some(chat.id.as_str()) {
+        pin_dragging = true;
+        ui.ctx().request_repaint();
+        if let Some(pos) = pointer_pos {
+            // The row stays lifted and stable under the pointer until the
+            // click is released: it follows the pointer directly (no
+            // laggy animation), drawn raised with a shadow, while its
+            // slot stays put.
+            let ghost = Rect::from_center_size(
+                pos2(rect.center().x, pos.y),
+                vec2(rect.width() - 8.0, rect.height() - 4.0),
+            );
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::unique("pin-drag-ghost"),
+            ));
+            painter.rect_filled(
+                ghost.translate(vec2(0.0, 4.0)),
+                12.0,
+                egui::Color32::from_black_alpha(90),
+            );
+            painter.rect_filled(ghost, 12.0, palette.surface_active);
+            painter.rect_stroke(
+                ghost,
+                12.0,
+                egui::Stroke::new(1.0, palette.accent),
+                egui::StrokeKind::Inside,
+            );
+            let avatar_rect = Rect::from_center_size(
+                pos2(ghost.left() + row_layout::AVATAR_CENTER, ghost.center().y),
+                Vec2::splat(row_layout::AVATAR),
+            );
+            let picture = app.avatar(&chat.id);
+            // Painted on the ghost's own layer through a child ui, so it
+            // rides above the list with the rest of the ghost.
+            let ghost_ui = ui.new_child(egui::UiBuilder::new().max_rect(ghost).layer_id(
+                egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("pin-drag-ghost")),
+            ));
+            widgets::paint_avatar(
+                &ghost_ui,
+                &palette,
+                avatar_rect,
+                &title,
+                &chat.id,
+                picture.as_deref(),
+            );
+            painter.text(
+                pos2(ghost.left() + row_layout::TEXT_LEFT, ghost.center().y),
+                egui::Align2::LEFT_CENTER,
+                &title,
+                theme::semibold(row_layout::NAME_SIZE),
+                palette.text,
+            );
+            let pin_rect = Rect::from_center_size(
+                pos2(ghost.right() - 22.0, ghost.center().y),
+                Vec2::splat(16.0),
+            );
+            Icon::Pin
+                .image(palette.accent, 16.0)
+                .paint_at(&ghost_ui, pin_rect);
+            // Live reorder when crossing another pinned row's centre.
+            let mut order = app.pin_order();
+            if let Some(from) = order.iter().position(|id| id == &chat.id) {
+                let mut to = from;
+                for (index, other) in order.iter().enumerate() {
+                    if other == &chat.id {
+                        continue;
+                    }
+                    // Only rows drawn this frame or the last: a pin the
+                    // current filter hides keeps no stale place here.
+                    let Some((other_rect, drawn)) = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<(Rect, u64)>(pin_row_rect_id(other)))
+                    else {
+                        continue;
+                    };
+                    if frame.saturating_sub(drawn) > 1 {
+                        continue;
+                    }
+                    if pos.y > other_rect.center().y {
+                        to = to.max(index);
+                    } else if pos.y < other_rect.center().y {
+                        to = to.min(index);
+                    }
+                }
+                if to != from {
+                    let moved = order.remove(from);
+                    order.insert(to, moved);
+                    app.settings.pin_order = order;
+                    app.mark_settings_dirty();
+                }
+            }
+        }
+        if !pointer_down {
+            ui.ctx().data_mut(|data| {
+                data.remove::<String>(drag_id);
+                data.remove::<f32>(start_id);
+                data.insert_temp(egui::Id::unique("pin-dragged"), true);
+            });
+            // Settle the synced/local split once, now the drag is over.
+            let to = app
+                .pin_order()
+                .iter()
+                .position(|id| id == &chat.id)
+                .unwrap_or(0);
+            app.actions.push(Action::MovePinned {
+                chat: chat.id.clone(),
+                to,
+            });
+        }
+    }
     // Long-press the profile picture: preview the chat without opening it.
-    let previewing = long_press_preview(app, ui, chat, &title, rect);
-    if response.clicked() && !previewing {
+    let previewing = !pin_dragging && long_press_preview(app, ui, chat, &title, rect);
+    // A ringed avatar opens the status instead of the chat; the rest of
+    // the row still opens the chat. A long-press preview wins over both.
+    let ring_clicked = match app.status_ring_for(&chat.id) {
+        Some((key, _)) if !previewing => {
+            let ring = ui
+                .interact(
+                    row_avatar(rect).expand(4.0),
+                    egui::Id::unique(("status-ring", &chat.id)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if ring.clicked() {
+                app.actions.push(Action::OpenStatusSender(key));
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    let pin_dragged = ui
+        .ctx()
+        .data_mut(|data| data.remove_temp::<bool>(egui::Id::unique("pin-dragged")))
+        .unwrap_or(false);
+    if response.clicked() && !previewing && !ring_clicked && !pin_dragging && !pin_dragged {
         app.actions.push(Action::OpenChat(chat.id.clone()));
     }
     // fastframe's menu measures its rows in the reader's language, so it is
@@ -2183,6 +2365,64 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     };
     menu.show_context(&response, |menu| context_menu(app, menu, chat));
     response
+}
+
+/// A photo, clip thumbnail or sticker inside a preview bubble, from the
+/// downloaded file when it is here and the message's own thumbnail until
+/// then — the same sources the conversation bubble draws from.
+#[allow(clippy::too_many_arguments)]
+fn preview_media(
+    ui: &mut egui::Ui,
+    chat: &str,
+    id: &str,
+    path: Option<&std::path::Path>,
+    thumbnail: Option<&[u8]>,
+    width: Option<u32>,
+    height: Option<u32>,
+    video: bool,
+    sticker: bool,
+    max_width: f32,
+) {
+    let max_width = if sticker {
+        max_width.min(140.0)
+    } else {
+        max_width
+    };
+    let size = match (width, height) {
+        (Some(width), Some(height)) if width > 0 && height > 0 => {
+            let natural = vec2(width as f32, height as f32);
+            natural * (max_width / natural.x).min(260.0 / natural.y).min(1.0)
+        }
+        _ => vec2(max_width, max_width * 0.75),
+    };
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let image = match (path, thumbnail) {
+        (Some(path), _) => Some(
+            widgets::scaled_image(ui, path, size)
+                .fit_to_exact_size(size)
+                .corner_radius(8),
+        ),
+        (None, Some(bytes)) => Some(
+            egui::Image::new(conversation::thumbnail_uri(
+                ui.ctx(),
+                chat,
+                &format!("{id}-preview"),
+                bytes,
+            ))
+            .fit_to_exact_size(size)
+            .corner_radius(8),
+        ),
+        (None, None) => None,
+    };
+    if let Some(image) = image {
+        ui.put(rect, image);
+    }
+    if video {
+        let disc = Rect::from_center_size(rect.center(), Vec2::splat(42.0));
+        ui.painter()
+            .circle_filled(disc.center(), 21.0, egui::Color32::from_black_alpha(130));
+        theme::paint_icon(ui, Icon::Play, disc, 20.0, egui::Color32::WHITE);
+    }
 }
 
 /// Holding the profile picture for a moment opens a floating preview of
@@ -2247,9 +2487,28 @@ fn long_press_preview(
     // chat is never opened and never marked read.
     app.preview_load(&chat.id);
     // The preview is the room whole, so every bubble carries the full
-    // message: every line of a text, and media with its label and whole
-    // caption — never the one-line summary a chat row shows.
-    let messages: Vec<(bool, Option<String>, String)> = app
+    // message: every line of a text, a photo or clip as the picture
+    // itself with its whole caption — never the one-line summary a chat
+    // row shows, and never a bare "Photo" label while the picture or its
+    // thumbnail is here to show.
+    struct PreviewMedia {
+        id: String,
+        path: Option<std::path::PathBuf>,
+        thumbnail: Option<Vec<u8>>,
+        width: Option<u32>,
+        height: Option<u32>,
+        video: bool,
+        sticker: bool,
+    }
+    struct PreviewMessage {
+        from_me: bool,
+        sender: Option<String>,
+        text: String,
+        media: Option<PreviewMedia>,
+    }
+    let auto_download = app.settings.auto_download;
+    let mut downloads: Vec<String> = Vec::new();
+    let messages: Vec<PreviewMessage> = app
         .conversations
         .get(&chat.id)
         .map(|conversation| {
@@ -2257,20 +2516,71 @@ fn long_press_preview(
                 .messages
                 .iter()
                 .map(|message| {
-                    (
-                        message.from_me,
-                        message.sender_name.clone(),
-                        crate::markup::plain(
-                            &app.resolve_mention_tokens(
-                                &message.content.full_summary_in(app.locale),
-                            ),
-                            &[],
-                        ),
-                    )
+                    use crate::model::{Content, MediaState};
+                    let plain =
+                        |text: &str| crate::markup::plain(&app.resolve_mention_tokens(text), &[]);
+                    let (caption, media) = match message.content.effective() {
+                        Content::Image { caption, media, .. } => {
+                            (caption.clone(), Some((media, false, false)))
+                        }
+                        Content::Video { caption, media, .. } => {
+                            (caption.clone(), Some((media, true, false)))
+                        }
+                        Content::Sticker { media, .. } => (None, Some((media, false, true))),
+                        _ => (None, None),
+                    };
+                    let media = media.and_then(|(media, video, sticker)| {
+                        // A lottie sticker's file is not a picture this
+                        // preview can draw; its thumbnail stands in.
+                        let path = media
+                            .path
+                            .clone()
+                            .filter(|path| path.is_file() && media.mime != "application/was");
+                        // The same automatic download the bubble itself
+                        // starts: stickers always, other media by the
+                        // setting, nothing over the size limit.
+                        if path.is_none()
+                            && matches!(media.state, MediaState::Idle)
+                            && media.is_within_download_limit()
+                            && (sticker || auto_download)
+                        {
+                            downloads.push(message.id.clone());
+                        }
+                        (path.is_some() || message.thumbnail.is_some()).then(|| PreviewMedia {
+                            id: message.id.clone(),
+                            path,
+                            thumbnail: message.thumbnail.clone(),
+                            width: media.width,
+                            height: media.height,
+                            video,
+                            sticker,
+                        })
+                    });
+                    // With the picture shown, the caption alone is the
+                    // text; without it, the full label stays as fallback.
+                    let text = if media.is_some() {
+                        caption.as_deref().map(plain).unwrap_or_default()
+                    } else {
+                        plain(&message.content.full_summary_in(app.locale))
+                    };
+                    PreviewMessage {
+                        from_me: message.from_me,
+                        sender: message.sender_name.clone(),
+                        text,
+                        media,
+                    }
                 })
                 .collect()
         })
         .unwrap_or_default();
+    for message in downloads {
+        app.actions.push(Action::Download {
+            manual: false,
+            card: None,
+            chat: chat.id.clone(),
+            message,
+        });
+    }
     let picture = app.avatar(&chat.id);
     let locale = app.locale;
     let screen = ui.ctx().content_rect();
@@ -2352,8 +2662,10 @@ fn long_press_preview(
                                     palette.secondary,
                                 );
                             }
-                            for (from_me, sender, text) in &messages {
-                                if text.is_empty() {
+                            for message in &messages {
+                                let (from_me, sender, text) =
+                                    (&message.from_me, &message.sender, &message.text);
+                                if text.is_empty() && message.media.is_none() {
                                     continue;
                                 }
                                 let align = if *from_me {
@@ -2382,14 +2694,30 @@ fn long_press_preview(
                                                         palette.accent,
                                                     );
                                                 }
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(text)
-                                                            .font(theme::regular(13.5))
-                                                            .color(palette.text),
-                                                    )
-                                                    .wrap(),
-                                                );
+                                                if let Some(media) = &message.media {
+                                                    preview_media(
+                                                        ui,
+                                                        &chat.id,
+                                                        media.id.as_str(),
+                                                        media.path.as_deref(),
+                                                        media.thumbnail.as_deref(),
+                                                        media.width,
+                                                        media.height,
+                                                        media.video,
+                                                        media.sticker,
+                                                        preview_width - 104.0,
+                                                    );
+                                                }
+                                                if !text.is_empty() {
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(text)
+                                                                .font(theme::regular(13.5))
+                                                                .color(palette.text),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                }
                                             });
                                         });
                                 });
@@ -2458,6 +2786,8 @@ struct RowHead<'a> {
     community: Option<(&'a str, egui::Color32)>,
     muted: bool,
     pinned: bool,
+    /// A live status ring on the avatar: `Some(unseen)`.
+    status_ring: Option<bool>,
 }
 
 /// Where a row's preview line goes, once [`paint_row_head`] drew the rest.
@@ -2483,6 +2813,9 @@ fn paint_row_head(
     }
     let avatar_rect = row_avatar(rect);
     widgets::paint_avatar(ui, palette, avatar_rect, head.title, head.id, head.picture);
+    if let Some(unseen) = head.status_ring {
+        widgets::paint_status_ring(ui, palette, avatar_rect, unseen);
+    }
     if head.disappearing {
         widgets::paint_disappearing_badge(ui, palette, avatar_rect);
     }
@@ -2585,6 +2918,11 @@ fn paint_row_head(
         badge_right,
         preview_color,
     }
+}
+
+/// Where a pinned row was last drawn, for drag reordering.
+fn pin_row_rect_id(chat: &str) -> egui::Id {
+    egui::Id::unique(("pin-row-rect", chat))
 }
 
 /// A chat row's avatar, centred in the row's height.
@@ -2991,18 +3329,22 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     {
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
-    let pin_label = if chat.pinned {
+    let pin_label = if app.is_pinned(chat) {
         crate::i18n::gettext(locale, "Unpin")
     } else {
         crate::i18n::gettext(locale, "Pin to top")
     };
     if super::menu::item(
         ui,
-        Some(if chat.pinned { Icon::PinOff } else { Icon::Pin }),
+        Some(if app.is_pinned(chat) {
+            Icon::PinOff
+        } else {
+            Icon::Pin
+        }),
         pin_label.as_ref(),
     ) {
         app.actions
-            .push(Action::SetPinned(chat.id.clone(), !chat.pinned));
+            .push(Action::SetPinned(chat.id.clone(), !app.is_pinned(chat)));
     }
     // Channels cannot be favorites, as on the phone.
     if !chat.is_channel() {

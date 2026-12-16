@@ -245,6 +245,14 @@ pub enum Command {
     GroupStatusFailed {
         error: String,
     },
+    /// Internal: a group status post WhatsApp accepted, filed under its
+    /// group in the Updates feed like one that arrived.
+    GroupStatusPosted {
+        chat: ChatId,
+        id: String,
+        content: crate::model::Content,
+        background: Option<u32>,
+    },
     /// Reads the page behind a link in the composer; answered by
     /// [`Event::LinkPreview`]. A newer request replaces an unfinished one.
     FetchLinkPreview {
