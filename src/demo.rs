@@ -296,6 +296,7 @@ fn message(chat: &str, id: &str, from_me: bool, timestamp: i64, content: Content
         edited: false,
         mentions: Vec::new(),
         forwarded: false,
+        forwarded_channel: None,
         thumbnail: None,
     }
 }
