@@ -2507,9 +2507,11 @@ fn long_press_preview(
     }
     struct PreviewMessage {
         from_me: bool,
-        /// Group sender: display name, id, and profile picture, so the
-        /// preview shows who sent it like the room itself does.
-        sender: Option<(String, String, Option<std::path::PathBuf>)>,
+        /// Group sender: display name, id, profile picture, and the
+        /// phone number an unsaved sender (`~name`) shows at the
+        /// bubble's top right, so the preview shows who sent it like
+        /// the room itself does.
+        sender: Option<(String, String, Option<std::path::PathBuf>, Option<String>)>,
         text: String,
         media: Option<PreviewMedia>,
     }
@@ -2602,16 +2604,19 @@ fn long_press_preview(
                         // group previews showed no sender at all while
                         // the room named everyone.
                         sender: (chat.is_group() && !message.from_me).then(|| {
+                            let name = app
+                                .display_name_or(&message.sender, message.sender_name.as_deref());
+                            // The same rule as the room: an unsaved
+                            // sender's number, never a privacy id's.
+                            let phone = conversation::unsaved_sender_phone(&name, &message.sender);
                             (
-                                app.display_name_or(
-                                    &message.sender,
-                                    message.sender_name.as_deref(),
-                                ),
+                                name,
                                 message.sender.clone(),
                                 sender_pictures
                                     .get(&message.sender)
                                     .cloned()
                                     .unwrap_or_default(),
+                                phone,
                             )
                         }),
                         text,
@@ -2798,7 +2803,7 @@ fn long_press_preview(
                                 // The sender's profile beside an incoming
                                 // group bubble, as in the room; without it
                                 // the preview named nobody visually.
-                                if let Some((name, id, picture)) = sender {
+                                if let Some((name, id, picture, _)) = sender {
                                     let (avatar_rect, _) =
                                         ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
                                     // A ring in the edge colour, so a pale
@@ -2850,18 +2855,75 @@ fn long_press_preview(
                                         );
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 1.0;
-                                            if !from_me && let Some((name, id, _)) = sender {
-                                                theme::text(
-                                                    ui,
-                                                    name,
-                                                    theme::semibold(12.0),
-                                                    theme::readable_on(
+                                            // An unsaved group sender's
+                                            // number at the bubble's top
+                                            // right, as in the room: the
+                                            // row is reserved at the width
+                                            // name + gap + number need, so
+                                            // a short message's bubble
+                                            // widens to fit both, and the
+                                            // number is painted against
+                                            // the settled right edge below.
+                                            let mut sender_phone = None;
+                                            if !from_me && let Some((name, id, _, phone)) = sender {
+                                                let name_color = theme::readable_on(
+                                                    fill,
+                                                    palette.sender(crate::util::hue(id)),
+                                                    ink,
+                                                    4.5,
+                                                );
+                                                if let Some(phone) = phone {
+                                                    let room = (preview_width - 120.0).max(1.0);
+                                                    let phone_color = theme::readable_on(
                                                         fill,
-                                                        palette.sender(crate::util::hue(id)),
+                                                        palette.secondary,
                                                         ink,
                                                         4.5,
-                                                    ),
-                                                );
+                                                    );
+                                                    let phone_line = widgets::line(
+                                                        ui,
+                                                        phone,
+                                                        theme::regular(11.5),
+                                                        phone_color,
+                                                        room,
+                                                        1,
+                                                    );
+                                                    let name_room = (room
+                                                        - conversation::SENDER_PHONE_GAP
+                                                        - phone_line.size().x)
+                                                        .max(1.0);
+                                                    let name_line = widgets::line(
+                                                        ui,
+                                                        name,
+                                                        theme::semibold(12.0),
+                                                        name_color,
+                                                        name_room,
+                                                        1,
+                                                    );
+                                                    let row = vec2(
+                                                        (name_line.size().x
+                                                            + conversation::SENDER_PHONE_GAP
+                                                            + phone_line.size().x)
+                                                            .min(room),
+                                                        name_line.size().y.max(phone_line.size().y),
+                                                    );
+                                                    let (reserved, _) =
+                                                        ui.allocate_exact_size(row, Sense::hover());
+                                                    sender_phone = Some((
+                                                        reserved,
+                                                        name_line,
+                                                        phone_line,
+                                                        name_color,
+                                                        phone_color,
+                                                    ));
+                                                } else {
+                                                    theme::text(
+                                                        ui,
+                                                        name,
+                                                        theme::semibold(12.0),
+                                                        name_color,
+                                                    );
+                                                }
                                             }
                                             if let Some(media) = &message.media {
                                                 preview_media(
@@ -2886,6 +2948,40 @@ fn long_press_preview(
                                                     )
                                                     .wrap(),
                                                 );
+                                            }
+                                            if let Some((
+                                                reserved,
+                                                name_line,
+                                                phone_line,
+                                                name_color,
+                                                phone_color,
+                                            )) = sender_phone
+                                            {
+                                                let content = ui.min_rect();
+                                                let name_rect = Rect::from_min_size(
+                                                    pos2(content.left(), reserved.top()),
+                                                    name_line.size(),
+                                                );
+                                                let phone_at = pos2(
+                                                    (content.right() - phone_line.size().x).max(
+                                                        name_rect.right()
+                                                            + conversation::SENDER_PHONE_GAP,
+                                                    ),
+                                                    reserved.top()
+                                                        + (name_line.size().y
+                                                            - phone_line.size().y)
+                                                            .max(0.0)
+                                                            / 2.0,
+                                                );
+                                                if ui.is_rect_visible(name_rect.union(
+                                                    Rect::from_min_size(
+                                                        phone_at,
+                                                        phone_line.size(),
+                                                    ),
+                                                )) {
+                                                    name_line.paint(ui, name_rect.min, name_color);
+                                                    phone_line.paint(ui, phone_at, phone_color);
+                                                }
                                             }
                                         });
                                     });
