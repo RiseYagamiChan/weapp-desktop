@@ -475,7 +475,10 @@ impl App {
                 if call.phase == CallPhase::Incoming
                     && self.call_rings == Some(call.generation) =>
             {
-                Some(Tone::Ringtone)
+                Some(Tone::Ringtone(match self.settings.call_sound {
+                    NotificationSound::Tone(tone) => tone,
+                    _ => crate::settings::NotificationTone::WeAppCall,
+                }))
             }
             _ => None,
         };
@@ -527,12 +530,13 @@ impl App {
                 self.call_avatar(),
             )
         };
-        // A call rings with the ringtone whenever its notification would make
-        // a sound at all, whichever sound that is; with sounds off it only
-        // shows. The notification itself stays quiet so the two never play
+        // A call rings with its own ringtone, unless the ringtone is
+        // off or this chat's own sound is silence; then it only shows.
+        // The notification itself stays quiet so the two never play
         // over each other.
-        let sound = notification_sound(&self.settings, chat_sound, false, false);
-        if sound != NotificationSound::None {
+        if chat_sound != Some(NotificationSound::None)
+            && self.settings.call_sound != NotificationSound::None
+        {
             self.call_rings = Some(call.generation);
         }
         let waker = self.waker.clone();
@@ -1508,7 +1512,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = app(directory.path());
         app.handle_call_update(update(1, CallPhase::Incoming));
-        assert_eq!(app.call_tone(), Some(Tone::Ringtone));
+        assert_eq!(
+            app.call_tone(),
+            Some(Tone::Ringtone(crate::settings::NotificationTone::WeAppCall))
+        );
         assert_eq!(
             app.notifications.shown[0].sound,
             NotificationSound::None,
@@ -1550,10 +1557,10 @@ mod tests {
     }
 
     #[test]
-    fn with_notification_sounds_off_a_call_shows_without_ringing() {
+    fn with_the_ringtone_off_a_call_shows_without_ringing() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _) = app(directory.path());
-        app.settings.message_sound = NotificationSound::None;
+        app.settings.call_sound = NotificationSound::None;
         app.handle_call_update(update(1, CallPhase::Incoming));
         assert_eq!(app.notifications.shown.len(), 1, "still announced");
         assert_eq!(app.call_tone(), None);

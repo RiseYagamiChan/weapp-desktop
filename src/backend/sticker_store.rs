@@ -50,6 +50,25 @@ pub fn content_hash(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// The sound file that rides beside an audio sticker's WebP, named after
+/// it: `abc.webp` carries `abc.ogg`. It is a local pairing only; the
+/// sticker itself, and what syncs to the phone, is still the WebP.
+pub fn sound_sidecar(sticker: &Path) -> PathBuf {
+    sticker.with_extension("ogg")
+}
+
+/// Copies a sticker's sound beside its copy at `target`, when it has
+/// one. A sound already at the target stays: saving the same picture
+/// from a chat, where its sound is not beside it, must not lose the
+/// sound an earlier save kept.
+fn carry_sound(source: &Path, target: &Path) {
+    let from = sound_sidecar(source);
+    let to = sound_sidecar(target);
+    if from != to && from.exists() {
+        let _ = std::fs::copy(&from, &to);
+    }
+}
+
 fn is_webp(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "webp")
@@ -157,12 +176,17 @@ pub fn set_member(pack: &Path, sticker: &Path, member: bool) -> Result<(), Strin
         if !target.exists() {
             std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
         }
+        carry_sound(sticker, &target);
         if !manifest.stickers.contains(&file) {
             manifest.stickers.push(file);
         }
     } else {
         if target.exists() {
             std::fs::remove_file(&target).map_err(|error| error.to_string())?;
+        }
+        let sound = sound_sidecar(&target);
+        if sound.exists() {
+            let _ = std::fs::remove_file(&sound);
         }
         manifest.stickers.retain(|listed| *listed != file);
     }
@@ -194,6 +218,7 @@ pub fn save(dir: &Path, path: &Path) -> Result<String, String> {
     if !target.exists() {
         std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
     }
+    carry_sound(path, &target);
     Ok(hash)
 }
 
@@ -279,6 +304,38 @@ mod tests {
         create_local_pack(&packs_root, "Futebol", 30).expect("creates");
         assert_eq!(packs(&packs_root).len(), 3);
         assert!(create_local_pack(&packs_root, "   ", 40).is_err());
+    }
+
+    #[test]
+    fn a_stickers_sound_travels_with_its_copies() {
+        let root = tempfile::tempdir().expect("temp");
+        let made = sticker(&root.path().join("made"), "abc.webp", b"sun");
+        std::fs::write(sound_sidecar(&made), b"ogg").expect("sound");
+        let saved_dir = root.path().join("saved");
+        let hash = save(&saved_dir, &made).expect("saves");
+        let favorite = saved_dir.join(format!("{hash}.webp"));
+        assert_eq!(
+            std::fs::read(sound_sidecar(&favorite)).expect("sound saved"),
+            b"ogg"
+        );
+        // Saving the same picture from somewhere without its sound does
+        // not lose the sound already kept.
+        let bare = sticker(&root.path().join("cache"), "msg.webp", b"sun");
+        save(&saved_dir, &bare).expect("saves again");
+        assert!(sound_sidecar(&favorite).exists());
+        // Filing into a local pack carries it too, and taking it out
+        // removes the pack's copy.
+        let packs_root = root.path().join("packs");
+        let pack = create_local_pack(&packs_root, "Sons", 10).expect("creates");
+        set_member(&pack, &favorite, true).expect("adds");
+        let member = pack.join(format!("{hash}.webp"));
+        assert!(sound_sidecar(&member).exists());
+        set_member(&pack, &favorite, false).expect("removes");
+        assert!(!member.exists() && !sound_sidecar(&member).exists());
+        assert!(
+            sound_sidecar(&favorite).exists(),
+            "the favorite keeps its sound"
+        );
     }
 
     #[test]

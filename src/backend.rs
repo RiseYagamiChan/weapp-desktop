@@ -756,11 +756,13 @@ pub enum Command {
     FirstNamesRecovered {
         complete: bool,
     },
-    /// Internal: the names of bot chats, from their profiles; `failed` when
-    /// the query failed and should be asked again on the next connection.
+    /// Internal: the profiles of bot chats (id, name, persona id), from
+    /// USync; `failed` when the query failed and should be asked again on
+    /// the next connection. The persona id is what the profile-picture
+    /// lookup needs to answer for a bot.
     BotNames {
         generation: u64,
-        names: Vec<(String, String)>,
+        names: Vec<(String, String, String)>,
         failed: bool,
     },
     /// Internal: the one-time replay of the phone's stars, for those made
@@ -789,7 +791,7 @@ pub enum Command {
     PickStickerArchive,
     /// Asks for an audio file to use as a notification sound.
     PickNotificationSound {
-        mention: bool,
+        kind: crate::settings::SoundKind,
     },
     /// Stores a chat's own notification sound.
     SetChatSound {
@@ -986,19 +988,39 @@ pub enum Command {
     StickerPicturePicked {
         result: Result<(PathBuf, u32, u32, bool), String>,
     },
-    /// Makes a sticker from a picture, then adds it to favorites or, with a
-    /// chat, sends it there.
+    /// Chooses a video to make a sticker from.
+    PickStickerVideo,
+    /// Internal: the chosen video, a poster frame for the cropper, its size
+    /// as shown, and its length in seconds; or an empty error when the
+    /// choice was cancelled.
+    StickerVideoPicked {
+        result: Result<(PathBuf, PathBuf, u32, u32, f32), String>,
+    },
+    /// Chooses a sound to send with the drafted sticker. It is trimmed to
+    /// ten seconds and converted when chosen.
+    PickStickerSound,
+    /// Internal: the trimmed sound; or an empty error when the choice was
+    /// cancelled.
+    StickerSoundPicked {
+        result: Result<crate::model::StickerSound, String>,
+    },
+    /// Makes a sticker from a picture or a video, then adds it to favorites
+    /// or, with a chat, sends it there. `sound` is the trimmed OGG/Opus
+    /// file chosen for it, if any.
     MakeSticker {
         source: PathBuf,
         crop: crate::model::StickerCrop,
         transparent: bool,
         emojis: Vec<String>,
+        sound: Option<crate::model::StickerSound>,
+        video: Option<PathBuf>,
         chat: Option<ChatId>,
         quoting: Option<crate::model::ReplyTarget>,
     },
-    /// Internal: a made sticker, and where it goes.
+    /// Internal: a made sticker and its sound file, if any, and where it
+    /// goes.
     StickerMade {
-        result: Result<PathBuf, String>,
+        result: Result<(PathBuf, Option<crate::model::StickerSound>), String>,
         chat: Option<ChatId>,
         quoting: Option<crate::model::ReplyTarget>,
     },
@@ -1651,6 +1673,17 @@ pub enum Event {
         height: u32,
         transparent: bool,
     },
+    /// A video chosen for the sticker maker: its file, a poster frame for
+    /// the cropper, its size as shown, and its length in seconds.
+    StickerVideo {
+        path: PathBuf,
+        poster: PathBuf,
+        width: u32,
+        height: u32,
+        seconds: f32,
+    },
+    /// A sound chosen for the drafted sticker, trimmed and converted.
+    StickerSound(crate::model::StickerSound),
     /// Bounded preview pixels; only the UI uploads the texture.
     PicturePreviewReady {
         target: crate::app::AttachmentId,
@@ -1757,7 +1790,7 @@ pub enum Event {
     WallpaperImagePicked(Result<std::path::PathBuf, String>),
     /// An audio file chosen as a notification sound.
     NotificationSoundPicked {
-        mention: bool,
+        kind: crate::settings::SoundKind,
         path: std::path::PathBuf,
     },
     /// The group behind an invite link.
