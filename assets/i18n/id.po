@@ -3275,6 +3275,10 @@ msgstr "Info saluran"
 msgid "Contact info"
 msgstr "Info kontak"
 
+#: src/ui/widgets.rs
+msgid "Contact Wynne"
+msgstr "Hubungi Wynne"
+
 #: src/ui/info.rs:335
 msgid "View photo"
 msgstr "Lihat foto"
