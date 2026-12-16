@@ -5879,3 +5879,124 @@ msgstr "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri"
 
 msgid "Desain web warnanya ngikutin tema yang dipilih, nggak maksa hijau"
 msgstr "Desain web warnanya ngikutin tema yang dipilih, nggak maksa hijau"
+
+#: src/settings.rs src/ui/settings.rs src/ui/toast.rs src/notify.rs src/app.rs
+msgid "Top left"
+msgstr "Kiri atas"
+
+msgid "Top right"
+msgstr "Kanan atas"
+
+msgid "Bottom left"
+msgstr "Kiri bawah"
+
+msgid "Bottom right"
+msgstr "Kanan bawah"
+
+msgid "Top center"
+msgstr "Tengah atas"
+
+msgid "Show name and message"
+msgstr "Tampilkan nama dan pesan"
+
+msgid "Show name only"
+msgstr "Tampilkan nama saja"
+
+msgid "Hide name and message"
+msgstr "Sembunyikan nama dan pesan"
+
+msgid "{sender} mentioned you"
+msgstr "{sender} menyebut kamu"
+
+msgid "Custom notification toasts"
+msgstr "Popup notifikasi custom"
+
+msgid "We-App's own popups, where you put them, with a reply box. When off, the desktop shows its notifications instead. While We-App is hidden in the tray or minimized, the desktop's are used either way."
+msgstr "Popup bawaan We-App, posisinya bisa kamu atur, ada kolom balasnya. Kalau mati, yang tampil notifikasi dari sistem. Selama We-App sembunyi di tray atau diminimize, notifikasi sistem tetap dipakai."
+
+msgid "Notification position"
+msgstr "Posisi notifikasi"
+
+msgid "Where the popups stack on your screen."
+msgstr "Di mana popup notifikasi muncul di layar kamu."
+
+msgid "Notification privacy"
+msgstr "Privasi notifikasi"
+
+msgid "How much a popup shows. The app lock, and hiding message content above, still hide everything."
+msgstr "Seberapa banyak yang ditampilkan popup. Kunci aplikasi, dan menyembunyikan isi pesan di atas, tetap menyembunyikan semuanya."
+
+msgid "Notification duration"
+msgstr "Durasi notifikasi"
+
+msgid "How long a popup stays before it closes itself. Hovering it, or typing a reply, pauses the count."
+msgstr "Berapa lama popup tampil sebelum menutup sendiri. Mengarahkan kursor ke popup, atau mengetik balasan, menghentikan hitungannya."
+
+msgid "{seconds} seconds"
+msgstr "{seconds} detik"
+
+msgid "Preview notification"
+msgstr "Pratinjau notifikasi"
+
+msgid "Shows a sample popup in the chosen position, with the chosen privacy."
+msgstr "Menampilkan contoh popup di posisi yang dipilih, dengan privasi yang dipilih."
+
+msgid "Ada Lovelace"
+msgstr "Ada Lovelace"
+
+msgid "This is how a notification looks. You can reply right here."
+msgstr "Begini tampilan notifikasinya. Kamu bisa langsung balas dari sini."
+
+msgid "Tap to copy"
+msgstr "Ketuk untuk menyalin"
+
+msgid "View PDF"
+msgstr "Lihat PDF"
+
+msgid "PDF document"
+msgstr "Dokumen PDF"
+
+msgid "Page {page} of {pages}"
+msgstr "Halaman {page} dari {pages}"
+
+msgid "Reading the PDF…"
+msgstr "Membaca PDF…"
+
+msgid "Could not read this PDF: {error}"
+msgstr "PDF ini tidak bisa dibaca: {error}"
+
+msgid "This page has no text We-App can read. Save it or open it in another app to see it as it looks."
+msgstr "Halaman ini tidak punya teks yang bisa dibaca We-App. Simpan atau buka di aplikasi lain untuk melihat tampilan aslinya."
+
+msgid "We-App shows a PDF's text, not its layout or pictures."
+msgstr "We-App menampilkan teks PDF, bukan tata letak atau gambarnya."
+
+msgid "Previous page"
+msgstr "Halaman sebelumnya"
+
+msgid "Next page"
+msgstr "Halaman berikutnya"
+
+msgid "PDFs on this computer"
+msgstr "PDF di komputer ini"
+
+msgid "Pick one, add a caption, then send"
+msgstr "Pilih satu, tambahkan keterangan, lalu kirim"
+
+msgid "No PDF found. Try another word, or check Downloads, Documents and Desktop."
+msgstr "PDF tidak ditemukan. Coba kata lain, atau periksa folder Unduhan, Dokumen, dan Desktop."
+
+msgid "Copy chat link"
+msgstr "Salin tautan chat"
+
+msgid "Chat link copied"
+msgstr "Tautan chat disalin"
+
+msgid "No link to copy for this chat"
+msgstr "Tidak ada tautan untuk disalin dari chat ini"
+
+msgid "Blur behind the message menu"
+msgstr "Blur di belakang menu pesan"
+
+msgid "Right-click or long-press a message and the chat behind its menu blurs, iPhone style. The message and menu stay sharp."
+msgstr "Klik kanan atau tekan lama pesan, lalu chat di belakang menunya menjadi blur ala iPhone. Pesan dan menunya tetap tajam."
