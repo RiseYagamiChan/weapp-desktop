@@ -1841,6 +1841,7 @@ fn statuses_sample(app: &mut App) {
             background: Some(BACKGROUNDS[(minutes as usize) % BACKGROUNDS.len()]),
             viewed,
             download_failed: false,
+            group: None,
         }
     };
     let picture = |path: Option<std::path::PathBuf>, caption: Option<&str>| {
@@ -1934,6 +1935,7 @@ fn rtl_statuses_sample(app: &mut App) {
         background: Some(crate::ui::updates::BACKGROUNDS[2]),
         viewed: false,
         download_failed: false,
+        group: None,
     };
     app.statuses.retain(|status| status.sender != SAMPLES[3].id);
     app.statuses
