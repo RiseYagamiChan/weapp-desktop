@@ -123,6 +123,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
             for line in [
+                "Notifikasi desktop sekarang bisa diatur posisinya di 5 titik, ada preview, balas langsung, mode privasi, dan durasi tutup sendiri",
+                "PDF bisa dibuka dan disimpan langsung di aplikasi, ketik @pdf buat cari PDF di komputermu",
+                "Teks mono tinggal klik buat nyalin, tautan chat bisa disalin, menu klik kanan blur kayak iPhone",
                 "Ikon desain spesial sekarang berubah ngikutin aplikasi yang dipilih",
                 "Status saya bisa dihapus, captionnya diedit, dan kelihatan siapa aja yang nonton; status orang bisa dibales",
                 "Ditandai di grup sekarang ada penanda @ di pesannya dan masuk notifikasi",

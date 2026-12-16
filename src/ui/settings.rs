@@ -404,6 +404,14 @@ fn sections(app: &App) -> Vec<Section> {
         ),
         design_picker,
     );
+    appearance.toggle(
+        translated(locale, "Blur behind the message menu"),
+        translated(
+            locale,
+            "Right-click or long-press a message and the chat behind its menu blurs, iPhone style. The message and menu stay sharp.",
+        ),
+        |settings| &mut settings.menu_blur,
+    );
     appearance.row(
         translated(locale, "Font"),
         translated(
@@ -583,6 +591,93 @@ fn sections(app: &App) -> Vec<Section> {
             translated(locale, "When off, they say only “New message”."),
             |settings| &mut settings.notification_content,
         );
+        notifications.toggle(
+            translated(locale, "Custom notification toasts"),
+            translated(
+                locale,
+                "We-App's own popups, where you put them, with a reply box. When off, the desktop shows its notifications instead. While We-App is hidden in the tray or minimized, the desktop's are used either way.",
+            ),
+            |settings| &mut settings.custom_notifications,
+        );
+        if app.settings.custom_notifications {
+            notifications.row(
+                translated(locale, "Notification position"),
+                translated(locale, "Where the popups stack on your screen."),
+                |ui, app| toast_position_picker(ui, app),
+            );
+            notifications.row(
+                translated(locale, "Notification privacy"),
+                translated(
+                    locale,
+                    "How much a popup shows. The app lock, and hiding message content above, still hide everything.",
+                ),
+                |ui, app| {
+                    let palette = app.palette;
+                    let locale = app.locale;
+                    let selected = app.settings.toast_privacy;
+                    let response = egui::ComboBox::from_id_salt("toast_privacy")
+                        .selected_text(selected.label(locale))
+                        .width(220.0_f32.min(ui.available_width()))
+                        .show_ui(ui, |ui| {
+                            for privacy in crate::settings::ToastPrivacy::ALL {
+                                if theme_option(
+                                    ui,
+                                    &palette,
+                                    privacy.label(locale).as_ref(),
+                                    privacy == selected,
+                                ) {
+                                    app.settings.toast_privacy = privacy;
+                                    app.actions.push(Action::SettingsChanged);
+                                }
+                            }
+                        });
+                    theme::reveal_focus(&response.response);
+                },
+            );
+            notifications.row(
+                translated(locale, "Notification duration"),
+                translated(
+                    locale,
+                    "How long a popup stays before it closes itself. Hovering it, or typing a reply, pauses the count.",
+                ),
+                |ui, app| {
+                    let palette = app.palette;
+                    let mut seconds = app.settings.toast_duration_secs.clamp(3, 30);
+                    let label = crate::i18n::gettext(app.locale, "{seconds} seconds")
+                        .replace("{seconds}", &seconds.to_string());
+                    widgets::rich_text(ui, &label, theme::medium(13.0), palette.text);
+                    let response = ui.add(
+                        egui::Slider::new(&mut seconds, 3..=30)
+                            .show_value(false)
+                            .text(crate::i18n::gettext(app.locale, "Notification duration")),
+                    );
+                    theme::reveal_focus(&response);
+                    if response.changed() {
+                        app.settings.toast_duration_secs = seconds;
+                        app.actions.push(Action::SettingsChanged);
+                    }
+                },
+            );
+            notifications.row(
+                translated(locale, "Preview notification"),
+                translated(
+                    locale,
+                    "Shows a sample popup in the chosen position, with the chosen privacy.",
+                ),
+                |ui, app| {
+                    if theme::pill_button(
+                        ui,
+                        &app.palette,
+                        &crate::i18n::gettext(app.locale, "Preview notification"),
+                        true,
+                    )
+                    .clicked()
+                    {
+                        app.preview_toast();
+                    }
+                },
+            );
+        }
         notifications.row(title, description, |ui, app| sound_control(ui, app, false));
         notifications.row(
             translated(locale, "Limit repeat notifications"),
@@ -2136,6 +2231,113 @@ fn sound_text(locale: Locale, mention: bool) -> (Text, Text) {
 }
 
 /// The sound menu, with a button that plays the current choice.
+/// The five places a custom toast can stack, picked on a small monitor:
+/// the chosen corner carries a lit miniature of the toast itself.
+fn toast_position_picker(ui: &mut egui::Ui, app: &mut App) {
+    use crate::settings::ToastPosition;
+    let palette = app.palette;
+    let locale = app.locale;
+    let selected = app.settings.toast_position;
+    ui.with_layout(egui::Layout::top_down(Align::Max), |ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(216.0, 128.0), Sense::hover());
+        let screen = Rect::from_min_size(rect.min, vec2(216.0, 118.0));
+        let painter = ui.painter();
+        painter.rect_filled(screen, CornerRadius::same(10), palette.surface);
+        painter.rect_stroke(
+            screen,
+            CornerRadius::same(10),
+            Stroke::new(1.0, palette.outline),
+            egui::StrokeKind::Inside,
+        );
+        // The monitor's stand.
+        painter.line_segment(
+            [
+                egui::pos2(screen.center().x - 26.0, rect.bottom() - 1.0),
+                egui::pos2(screen.center().x + 26.0, rect.bottom() - 1.0),
+            ],
+            Stroke::new(3.0, palette.outline),
+        );
+        let spot = |position: ToastPosition| {
+            let size = vec2(56.0, 28.0);
+            let inset = 8.0;
+            let min = match position {
+                ToastPosition::TopLeft => screen.min + vec2(inset, inset),
+                ToastPosition::TopRight => {
+                    egui::pos2(screen.right() - inset - size.x, screen.top() + inset)
+                }
+                ToastPosition::BottomLeft => {
+                    egui::pos2(screen.left() + inset, screen.bottom() - inset - size.y)
+                }
+                ToastPosition::BottomRight => egui::pos2(
+                    screen.right() - inset - size.x,
+                    screen.bottom() - inset - size.y,
+                ),
+                ToastPosition::TopCenter => {
+                    egui::pos2(screen.center().x - size.x / 2.0, screen.top() + inset)
+                }
+            };
+            Rect::from_min_size(min, size)
+        };
+        for position in ToastPosition::ALL {
+            let rect = spot(position);
+            let response = ui.interact(
+                rect,
+                egui::Id::unique((
+                    "toast-position",
+                    position.label(Locale::English).into_owned(),
+                )),
+                Sense::click(),
+            );
+            let chosen = position == selected;
+            let fill = if chosen {
+                palette.accent
+            } else if response.hovered() {
+                palette.surface_hover
+            } else {
+                palette.surface_active
+            };
+            let painter = ui.painter();
+            painter.rect_filled(rect, CornerRadius::same(6), fill);
+            // The miniature toast's avatar dot and two lines of text.
+            let ink = if chosen {
+                palette.on_accent
+            } else {
+                palette.secondary
+            };
+            painter.circle_filled(rect.min + vec2(11.0, 14.0), 5.0, ink);
+            for (row, width) in [(9.0, 30.0), (17.0, 22.0)] {
+                painter.line_segment(
+                    [
+                        rect.min + vec2(20.0, row),
+                        rect.min + vec2(20.0 + width, row),
+                    ],
+                    Stroke::new(2.5, ink),
+                );
+            }
+            theme::reveal_focus(&response);
+            let label = position.label(locale);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    ui.is_enabled(),
+                    chosen,
+                    label.as_ref(),
+                )
+            });
+            if response.clicked() && !chosen {
+                app.settings.toast_position = position;
+                app.actions.push(Action::SettingsChanged);
+            }
+        }
+        widgets::rich_text(
+            ui,
+            &selected.label(locale),
+            theme::medium(12.5),
+            palette.secondary,
+        );
+    });
+}
+
 fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
     use crate::i18n::{gettext, pgettext};
     use crate::settings::NotificationSound;
