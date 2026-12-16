@@ -4669,6 +4669,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     crop: crop.moved(0, 130, 900, 1200),
                     keep_transparent: false,
                     emojis: "🌅 🌊".into(),
+                    sound: Some(crate::model::StickerSound {
+                        path: std::path::PathBuf::from("ding.ogg"),
+                        name: "ding.mp3".into(),
+                        seconds: 10.0,
+                        trimmed_from: Some(12.0),
+                    }),
+                    video: None,
+                    video_seconds: 0.0,
                 });
                 app.dialog = Some(Dialog::StickerMaker);
             }
