@@ -27,7 +27,7 @@ use super::widgets;
 const SENDER_AVATAR: f32 = 28.0;
 /// Room between an unsaved group sender's `~name` and their phone number
 /// at the bubble's top right.
-const SENDER_PHONE_GAP: f32 = 12.0;
+pub(super) const SENDER_PHONE_GAP: f32 = 12.0;
 const BODY_SIZE: f32 = widgets::MESSAGE_TEXT_SIZE;
 /// Extra space above the first message of a run from one side. With the
 /// list's 3 points between rows, runs stand 8 points apart and a run's
@@ -826,6 +826,20 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                     )));
                             }
                             ui.separator();
+                            // A channel's shareable link, for its admins
+                            // and owner, as in the info panel and the
+                            // chat list: `channel_link` is only there
+                            // while we run the channel and the server
+                            // has given its invite code.
+                            if chat.channel_link().is_some()
+                                && super::menu::item(
+                                    ui,
+                                    Some(Icon::Link),
+                                    crate::i18n::gettext(app.locale, "Copy channel link").as_ref(),
+                                )
+                            {
+                                app.actions.push(Action::CopyChannelLink(chat.id.clone()));
+                            }
                             if chat.can_leave(&app.our_ids())
                                 && super::menu::item(ui, Some(Icon::LogOut), leave_label.as_ref())
                             {
@@ -10257,7 +10271,7 @@ fn copyable_link(url: &str) -> Option<&str> {
 /// tilde marks a profile name, so a saved contact (no tilde) and a sender
 /// already named by their number show nothing extra. A privacy id carries
 /// no number to show.
-fn unsaved_sender_phone(name: &str, sender: &str) -> Option<String> {
+pub(super) fn unsaved_sender_phone(name: &str, sender: &str) -> Option<String> {
     if !name.starts_with('~') {
         return None;
     }
