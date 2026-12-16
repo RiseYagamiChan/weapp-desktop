@@ -571,9 +571,6 @@ pub struct App {
     pub pdf_results: Option<(String, Vec<crate::pdf::Found>)>,
     /// A PDF open in the in-app viewer, over the chat.
     pub pdf_viewer: Option<crate::pdf::Viewer>,
-    /// A group whose invite link is being fetched only to copy it
-    /// (Copy chat link before the link was known).
-    pub copy_link_waiting: Option<ChatId>,
     /// Keyboard-highlighted member in the mention suggestions.
     pub mention_selected: usize,
     /// Private quotes kept with their direct chat while switching conversations.
@@ -1760,7 +1757,6 @@ impl App {
             pdf_selected: 0,
             pdf_results: None,
             pdf_viewer: None,
-            copy_link_waiting: None,
             reply_to: None,
             editing: None,
             unsent_voice: None,
@@ -6021,6 +6017,21 @@ impl App {
 
     /// Updates one account's link state, discarding its drafts when it is unlinked.
     fn handle_link(&mut self, status: LinkStatus, live: bool) {
+        // Whether this account had ever linked, judged before the
+        // LoggedOut arm clears its chats: an identity or chats of its
+        // own, or a link that had got as far as Connected. A pairing
+        // attempt that was cancelled (Starting/Connecting/Unlinked,
+        // no identity) was never linked, so its logout — removing the
+        // abandoned account logs its pairing client out, and the
+        // worker answers LoggedOut for that hidden account — is not
+        // news for the account on screen.
+        let was_linked = self.me.is_some()
+            || !self.chats.is_empty()
+            || matches!(
+                self.link,
+                LinkStatus::Connected | LinkStatus::Disconnected { .. }
+            );
+        let already_logged_out = matches!(self.link, LinkStatus::LoggedOut);
         // Only a drop after being connected is news; the startup sequence
         // (Starting, Connecting, Connected) stays silent. An account that is
         // not on screen is never announced.
@@ -6155,10 +6166,18 @@ impl App {
                 if !self.any_linked() {
                     self.forget_app_lock();
                 }
-                self.toast_error(crate::i18n::gettext(
-                    self.locale,
-                    "This device was unlinked from your phone",
-                ));
+                // Only the account on screen, only when it had really
+                // linked, and only on the change: a hidden account's
+                // logout (above all a cancelled pairing being removed)
+                // and repeats of the same LoggedOut used to re-raise
+                // this persistent error toast over the main account
+                // again and again, though it stayed connected.
+                if live && was_linked && !already_logged_out {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "This device was unlinked from your phone",
+                    ));
+                }
                 return;
             }
             LinkStatus::Failed(message) => self.toast_error(message.clone()),
@@ -9337,35 +9356,17 @@ impl App {
                 self.pdf_viewer = None;
                 self.refocus_composer(ctx);
             }
-            Action::CopyChatLink(chat) => {
-                if let Some(phone) = self
-                    .chat(&chat)
-                    .and_then(|chat| chat.phone().map(str::to_owned))
-                {
-                    ctx.copy_text(format!("https://wa.me/{phone}"));
-                    let said = crate::i18n::gettext(self.locale, "Chat link copied");
+            Action::CopyChannelLink(chat) => match self.chat(&chat).and_then(Chat::channel_link) {
+                Some(link) => {
+                    ctx.copy_text(link);
+                    let said = crate::i18n::gettext(self.locale, "Channel link copied");
                     self.toast(said.into_owned());
-                } else if self.chat(&chat).is_some_and(Chat::can_share_invite_link) {
-                    // The invite link is the group's chat link. Copy it
-                    // when known; ask WhatsApp for it when not, and copy
-                    // the moment it lands (see `group_invite_link`).
-                    let known = matches!(
-                        self.info_invite.as_ref(),
-                        Some((shown, crate::group_admin::LinkState::Known(_))) if shown == &chat
-                    );
-                    if known {
-                        self.apply(Action::CopyInviteLink(chat), ctx);
-                    } else {
-                        self.copy_link_waiting = Some(chat.clone());
-                        self.apply(Action::FetchInviteLink(chat), ctx);
-                        let said = crate::i18n::gettext(self.locale, "Getting the link…");
-                        self.toast(said.into_owned());
-                    }
-                } else {
-                    let said = crate::i18n::gettext(self.locale, "No link to copy for this chat");
+                }
+                None => {
+                    let said = crate::i18n::gettext(self.locale, "No channel link to copy yet");
                     self.toast_error(said.into_owned());
                 }
-            }
+            },
             Action::AttachPdf { path, start, end } => {
                 // The `@pdf …` command goes, what is left is the caption,
                 // and the file stages as a document ready to send from
@@ -11840,12 +11841,7 @@ impl App {
         }
         match result {
             Ok(link) => {
-                let waiting = self.copy_link_waiting.as_deref() == Some(chat.as_str());
                 self.info_invite = Some((chat.clone(), LinkState::Known(link)));
-                if waiting && !reset {
-                    self.copy_link_waiting = None;
-                    self.actions.push(Action::CopyInviteLink(chat));
-                }
                 if reset {
                     let said = crate::i18n::gettext(
                         self.locale,
@@ -11855,11 +11851,6 @@ impl App {
                 }
             }
             Err(failure) => {
-                if self.copy_link_waiting.as_deref() == Some(chat.as_str()) {
-                    self.copy_link_waiting = None;
-                    let said = failure.message(self.locale);
-                    self.toast_error(said);
-                }
                 self.info_invite = Some((chat, LinkState::Failed(failure)));
                 if reset {
                     let said = failure.message(self.locale);
@@ -17463,6 +17454,50 @@ mod tests {
         );
     }
 
+    /// Removing a cancelled pairing logs its client out, and that
+    /// hidden account's LoggedOut must not warn over the connected
+    /// main account — nor may repeats of it. The account on screen
+    /// being unlinked after really linking still warns, once.
+    #[test]
+    fn only_the_active_linked_account_warns_when_unlinked() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _commands) = two_accounts(directory.path());
+        let warned = |app: &App| {
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("unlinked from your phone"))
+        };
+        // The cancelled new account: never linked, not on screen.
+        app.accounts[1].link = LinkStatus::Unlinked {
+            qr: None,
+            pair_code: None,
+            pairing_phone: None,
+        };
+        app.active = 1;
+        app.events_hidden = true;
+        app.handle_link(LinkStatus::LoggedOut, false);
+        app.handle_link(LinkStatus::LoggedOut, false);
+        app.events_hidden = false;
+        app.active = 0;
+        assert!(!warned(&app), "a cancelled pairing warns nobody");
+        // Even on screen, a never-linked account's logout is silent.
+        app.link = LinkStatus::Unlinked {
+            qr: None,
+            pair_code: None,
+            pairing_phone: None,
+        };
+        app.handle_link(LinkStatus::LoggedOut, true);
+        assert!(!warned(&app), "never linked, nothing to warn about");
+        // The linked account on screen warns once, not per repeat.
+        app.me = Some("15550001111@s.whatsapp.net".into());
+        app.link = LinkStatus::Connected;
+        app.handle_link(LinkStatus::LoggedOut, true);
+        assert!(warned(&app), "the active linked account warns");
+        app.toasts.clear();
+        app.handle_link(LinkStatus::LoggedOut, true);
+        assert!(!warned(&app), "a repeat does not warn again");
+    }
+
     #[test]
     fn a_hidden_account_never_marks_its_remembered_chat_read() {
         let directory = tempfile::tempdir().unwrap();
@@ -17670,6 +17705,7 @@ mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         let arrives = |app: &mut App, id: &str| {
@@ -23785,6 +23821,7 @@ mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
@@ -25726,28 +25763,43 @@ mod tests {
         );
     }
 
-    /// Copy chat link on a person copies their wa.me address and says
-    /// so; on a chat with no link to give it says that instead.
+    /// Copy channel link copies the admin channel's whatsapp.com/channel
+    /// address and says so; a channel we only follow has none to copy.
     #[test]
-    fn copy_chat_link_copies_the_wa_me_address() {
+    fn copy_channel_link_copies_the_channel_address() {
         let root = tempfile::tempdir().unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
         let ctx = egui::Context::default();
-        events
-            .send(Event::Chats(vec![Chat::new(
-                "6281234567890@s.whatsapp.net".into(),
-                "Fixture".into(),
-            )]))
-            .unwrap();
+        let mut channel = Chat::new("120363000000000001@newsletter".into(), "Fixture".into());
+        channel.admin = true;
+        channel.channel_invite = Some("0029FixtureCode".into());
+        let mut followed = Chat::new("120363000000000002@newsletter".into(), "Other".into());
+        followed.channel_invite = Some("0029OtherCode".into());
+        events.send(Event::Chats(vec![channel, followed])).unwrap();
         app.handle_events();
         app.apply(
-            Action::CopyChatLink("6281234567890@s.whatsapp.net".into()),
+            Action::CopyChannelLink("120363000000000001@newsletter".into()),
             &ctx,
         );
         assert!(
             app.toasts
                 .iter()
                 .any(|toast| toast.message.contains("copied") || toast.message.contains("disalin")),
+            "{:?}",
+            app.toasts
+                .iter()
+                .map(|toast| &toast.message)
+                .collect::<Vec<_>>()
+        );
+        app.toasts.clear();
+        app.apply(
+            Action::CopyChannelLink("120363000000000002@newsletter".into()),
+            &ctx,
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .all(|toast| !toast.message.contains("copied")),
             "{:?}",
             app.toasts
                 .iter()
@@ -30323,6 +30375,7 @@ mod name_tests {
                 id: "15550001111@s.whatsapp.net".into(),
             }],
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         assert_eq!(app.message_text(&message), "ciao @Carmine");
@@ -30642,6 +30695,7 @@ mod app_lock_tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
