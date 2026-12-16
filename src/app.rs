@@ -564,6 +564,16 @@ pub struct App {
     pub emoji_selected: usize,
     /// Byte offset of the `@` starting the active mention query.
     pub mention_start: Option<usize>,
+    /// Keyboard-highlighted PDF in the composer's `@pdf` suggestions.
+    pub pdf_selected: usize,
+    /// The `@pdf` search last run and what it found, so a frame does
+    /// not walk the folders again for the same words.
+    pub pdf_results: Option<(String, Vec<crate::pdf::Found>)>,
+    /// A PDF open in the in-app viewer, over the chat.
+    pub pdf_viewer: Option<crate::pdf::Viewer>,
+    /// A group whose invite link is being fetched only to copy it
+    /// (Copy chat link before the link was known).
+    pub copy_link_waiting: Option<ChatId>,
     /// Keyboard-highlighted member in the mention suggestions.
     pub mention_selected: usize,
     /// Private quotes kept with their direct chat while switching conversations.
@@ -1069,6 +1079,9 @@ pub struct App {
     tray_locale: crate::i18n::Locale,
     /// Whether the app is running without a window.
     pub window_hidden: bool,
+    /// Whether the window is minimized, as of the last frame: its toasts
+    /// cannot be drawn then, so messages go to the desktop instead.
+    window_minimized: bool,
     /// Whether window close should keep the process running.
     pub hide_intent: bool,
     /// Whether a headless app should create a window.
@@ -1098,6 +1111,9 @@ pub struct App {
     /// the shell lends the app out only by reference before that window.
     window_activation: std::cell::Cell<Option<crate::notify::ActivationToken>>,
     notifications: crate::notify::Notifications,
+    /// We-App's own notification toasts on screen, when custom
+    /// notifications are on and the window exists to hang them on.
+    pub notification_toasts: crate::toast::Toasts,
     /// Unread count on the taskbar icon, where the desktop reads it. `None`
     /// for demo and test runs, which must not touch the real taskbar.
     badge: Option<crate::notify::Badge>,
@@ -1741,6 +1757,10 @@ impl App {
             emoji_selected: 0,
             mention_start: None,
             mention_selected: 0,
+            pdf_selected: 0,
+            pdf_results: None,
+            pdf_viewer: None,
+            copy_link_waiting: None,
             reply_to: None,
             editing: None,
             unsent_voice: None,
@@ -1967,6 +1987,7 @@ impl App {
             tray_lockable,
             tray_locale: locale,
             window_hidden: false,
+            window_minimized: false,
             hide_intent: false,
             wants_show: false,
             tray_wait: None,
@@ -1979,6 +2000,7 @@ impl App {
             notification_opens: Default::default(),
             window_activation: Default::default(),
             notifications: Default::default(),
+            notification_toasts: Default::default(),
             badge: None,
             app_lock,
             announcer: Default::default(),
@@ -2781,6 +2803,7 @@ impl App {
     fn clear_chat_notifications(&mut self, chat: &str) {
         let account = self.account().id.clone();
         self.notifications.clear(&account, chat);
+        self.notification_toasts.clear_chat(&account, chat);
     }
 
     /// The chat was looked at, so its next message may notify at once.
@@ -2789,7 +2812,10 @@ impl App {
         self.notifications.reset_throttle(&account, chat);
     }
 
-    /// Sends a desktop notification for an unseen incoming message.
+    /// Announces an unseen incoming message: We-App's own toast when
+    /// custom notifications are on and the window exists to hang it on,
+    /// the desktop's notification otherwise. Hidden in the tray there is
+    /// no window, so those still go to the desktop and nothing is lost.
     fn maybe_notify(&mut self, chat_id: &str, message: &Message) {
         if !self.account().settings.notifications || self.power.conditions().display_off {
             return;
@@ -2811,13 +2837,15 @@ impl App {
         }
         // A limited chat notifies once, then waits; opening it ends the wait.
         // A mention of us or a reply to us always notifies and leaves the wait alone.
-        let for_us = chat.is_group() && self.addresses_us(message);
+        let is_group = chat.is_group();
+        let mentioned = is_group && self.mentioned_us(message);
+        let for_us = is_group && self.addresses_us(message);
         let limited = !for_us
             && self
                 .account()
                 .settings
                 .limit_notifications
-                .applies(chat.is_group());
+                .applies(is_group);
         let account = self.account().id.clone();
         if !self
             .notifications
@@ -2828,35 +2856,95 @@ impl App {
         let Some(chat) = self.chat(chat_id) else {
             return;
         };
-        if self.app_lock.is_locked() || !self.settings.notification_content {
-            self.notify_without_content(chat_id, chat.is_group(), &message.id, limited);
-            return;
-        }
-        let (name, is_group) = (self.chat_title(chat), chat.is_group());
         let chat_sound = chat.notification_sound.clone();
+        let locked = self.app_lock.is_locked();
+        // The floor under the privacy choice: behind the app lock, or with
+        // notification content off, nobody and nothing is named, whatever
+        // the toast privacy says.
+        let privacy = if locked || !self.settings.notification_content {
+            crate::settings::ToastPrivacy::HideAll
+        } else {
+            self.settings.toast_privacy
+        };
+        let name = self.chat_title(chat);
         let sender = self.display_name_or(&message.sender, message.sender_name.as_deref());
         // With several numbers linked, say which one was written to.
-        let account = self
+        let account_label = self
             .has_several_accounts()
             .then(|| self.account().display_label(self.locale));
-        let (title, body) = crate::notify::lines(
+        let (title, body) = crate::notify::toast_lines(
             self.locale,
+            privacy,
             &name,
             is_group,
             &sender,
             &self.message_text(message),
-            account.as_deref(),
+            account_label.as_deref(),
+            mentioned,
         );
-        // Prefer the chat picture, then the sender picture. Cached files work
-        // before the chat list loads; new requests help later notifications.
-        let sender = message.sender.clone();
-        let picture = self
-            .avatar(chat_id)
-            .or_else(|| self.cached_avatar(chat_id))
-            .or_else(|| self.avatar(&sender))
-            .or_else(|| self.cached_avatar(&sender));
+        // A toast or notification that names nobody carries no picture,
+        // and a chat's own sound or the mention sound would tell who
+        // wrote, so only the message sound plays, still silent for groups
+        // when group sounds are off.
+        let named = privacy != crate::settings::ToastPrivacy::HideAll;
+        let sound = if named {
+            notification_sound(&self.settings, chat_sound, is_group, for_us)
+        } else {
+            notification_sound(&self.settings, None, is_group, false)
+        };
+        if self.settings.custom_notifications && !self.window_hidden && !self.window_minimized {
+            // Prefer the chat picture, then the sender picture. Cached
+            // files work before the chat list loads; new requests help
+            // later toasts.
+            let picture = named
+                .then(|| {
+                    let sender = message.sender.clone();
+                    self.avatar(chat_id)
+                        .or_else(|| self.cached_avatar(chat_id))
+                        .or_else(|| self.avatar(&sender))
+                        .or_else(|| self.cached_avatar(&sender))
+                })
+                .flatten();
+            self.notification_toasts.push(crate::toast::NewToast {
+                account: self.account().id.clone(),
+                chat: chat_id.to_owned(),
+                message: Some(message.id.clone()),
+                title,
+                body,
+                picture,
+                avatar_name: if named { name } else { String::new() },
+                mention: mentioned,
+                // Behind the lock a reply would act on what it hides; the
+                // click still opens the message once unlocked.
+                can_reply: !locked,
+                preview: false,
+                lifetime: std::time::Duration::from_secs(u64::from(
+                    self.settings.toast_duration_secs.clamp(3, 30),
+                )),
+            });
+            // The desktop plays no sound for a toast of ours, so We-App
+            // plays it; "system default" has no banner to sound with and
+            // takes the message sound instead.
+            if !cfg!(test) {
+                crate::notify::play_sound(match sound {
+                    crate::settings::NotificationSound::System => {
+                        crate::settings::NotificationSound::Receive
+                    }
+                    sound => sound,
+                });
+            }
+            return;
+        }
+        let picture = named
+            .then(|| {
+                let sender = message.sender.clone();
+                self.avatar(chat_id)
+                    .or_else(|| self.cached_avatar(chat_id))
+                    .or_else(|| self.avatar(&sender))
+                    .or_else(|| self.cached_avatar(&sender))
+            })
+            .flatten();
         let waker = self.waker.clone();
-        let sound = notification_sound(&self.settings, chat_sound, is_group, for_us);
         self.notifications.show(
             self.locale,
             title,
@@ -2874,38 +2962,85 @@ impl App {
         );
     }
 
-    /// Announces a message while the app lock is on, or with notification
-    /// content turned off: "New message" from We-App, without the chat, the
-    /// sender, the text or a picture, so the desktop shows nothing the lock
-    /// screen hides. A chat's own sound and the mention sound would tell who
-    /// wrote, so only the message sound plays, still silent for groups when
-    /// group sounds are off. The click target stays inside We-App: it opens
-    /// the message, once unlocked behind the lock.
-    fn notify_without_content(
-        &mut self,
-        chat_id: &str,
-        is_group: bool,
-        message: &str,
-        limited: bool,
-    ) {
-        let (title, body) = crate::notify::locked_lines(self.locale);
-        let sound = notification_sound(&self.settings, None, is_group, false);
-        let waker = self.waker.clone();
-        self.notifications.show(
+    /// Queues the sample toast Settings previews, in the chosen position
+    /// and privacy, so the choice can be seen before a message tests it.
+    /// Its reply and click do nothing; it closes itself like a real one.
+    pub fn preview_toast(&mut self) {
+        let privacy = if !self.settings.notification_content {
+            crate::settings::ToastPrivacy::HideAll
+        } else {
+            self.settings.toast_privacy
+        };
+        let (title, body) = crate::notify::toast_lines(
             self.locale,
+            privacy,
+            // Translators: the sample chat name in the notification preview.
+            &crate::i18n::gettext(self.locale, "Ada Lovelace"),
+            false,
+            &crate::i18n::gettext(self.locale, "Ada Lovelace"),
+            // Translators: the sample message in the notification preview.
+            &crate::i18n::gettext(
+                self.locale,
+                "This is how a notification looks. You can reply right here.",
+            ),
+            None,
+            false,
+        );
+        self.notification_toasts.push(crate::toast::NewToast {
+            account: self.account().id.clone(),
+            chat: String::new(),
+            message: None,
             title,
             body,
-            None,
-            sound,
-            crate::notify::NotificationTarget {
-                account: self.account().id.clone(),
-                chat: chat_id.to_owned(),
-                message: Some(message.to_owned()),
+            picture: None,
+            avatar_name: if privacy == crate::settings::ToastPrivacy::HideAll {
+                String::new()
+            } else {
+                crate::i18n::gettext(self.locale, "Ada Lovelace").into_owned()
             },
-            std::sync::Arc::clone(&self.notification_opens),
-            move || waker.wake(),
-            limited,
-        );
+            mention: false,
+            can_reply: true,
+            preview: true,
+            lifetime: std::time::Duration::from_secs(u64::from(
+                self.settings.toast_duration_secs.clamp(3, 30),
+            )),
+        });
+    }
+
+    /// Sends a reply typed into a toast, quoting the message it announced.
+    /// The toast's account may not be the one on screen: its send waits in
+    /// the deferred queue, which applies it under that account, so a reply
+    /// never goes out from the wrong number. Behind the app lock the
+    /// action is dropped by `apply`, as any other send is.
+    pub fn reply_from_toast(
+        &mut self,
+        account: &AccountId,
+        chat: String,
+        text: String,
+        quoting: Option<crate::model::ReplyTarget>,
+    ) {
+        let action = Action::SendText {
+            chat,
+            text,
+            quoting,
+            view_once: false,
+        };
+        if account == &self.account().id {
+            self.actions.push(action);
+        } else {
+            self.deferred_account_actions
+                .push((account.clone(), action));
+        }
+    }
+
+    /// A toast was clicked: open its chat at its message, through the same
+    /// path a clicked desktop notification takes, lock deferral included.
+    pub fn open_from_toast(&mut self, target: crate::notify::NotificationTarget) {
+        self.notification_opens
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(target.into());
+        self.actions.push(Action::ShowWindow);
     }
 
     /// Every id a member list may name us by: the phone number and, before
@@ -2927,15 +3062,24 @@ impl App {
             .flatten()
             .collect();
         let is_us = |id: &str| ours.contains(&id);
-        let mentioned = message
-            .mentions
-            .iter()
-            .any(|mention| crate::mentions::names_us(mention, &ours));
-        mentioned
+        self.mentioned_us(message)
             || message
                 .quoted
                 .as_ref()
                 .is_some_and(|quoted| is_us(&quoted.sender))
+    }
+
+    /// Whether a message mentions us, by name or by mentioning everyone.
+    /// A reply to us is not a mention: it keeps the ordinary wording.
+    fn mentioned_us(&self, message: &Message) -> bool {
+        let ours: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        message
+            .mentions
+            .iter()
+            .any(|mention| crate::mentions::names_us(mention, &ours))
     }
 
     /// Binds attachment paste to the new window's existing Wayland data device.
@@ -5936,6 +6080,7 @@ impl App {
                 self.poll_creating = false;
                 self.poll_draft = Default::default();
                 self.notifications.clear_account(&account);
+                self.notification_toasts.clear_account(&account);
                 self.chats.clear();
                 self.conversations.clear();
                 self.contacts.clear();
@@ -9164,6 +9309,61 @@ impl App {
             Action::OpenFile(path) => self.open_in_another_app(path, |path| {
                 open::that_detached(path).map_err(|error| error.to_string())
             }),
+            Action::ViewPdf { path, name } => {
+                self.pdf_viewer = Some(crate::pdf::Viewer::open(path, name));
+            }
+            Action::ClosePdfViewer => {
+                self.pdf_viewer = None;
+                self.refocus_composer(ctx);
+            }
+            Action::CopyChatLink(chat) => {
+                if let Some(phone) = self
+                    .chat(&chat)
+                    .and_then(|chat| chat.phone().map(str::to_owned))
+                {
+                    ctx.copy_text(format!("https://wa.me/{phone}"));
+                    let said = crate::i18n::gettext(self.locale, "Chat link copied");
+                    self.toast(said.into_owned());
+                } else if self.chat(&chat).is_some_and(Chat::can_share_invite_link) {
+                    // The invite link is the group's chat link. Copy it
+                    // when known; ask WhatsApp for it when not, and copy
+                    // the moment it lands (see `group_invite_link`).
+                    let known = matches!(
+                        self.info_invite.as_ref(),
+                        Some((shown, crate::group_admin::LinkState::Known(_))) if shown == &chat
+                    );
+                    if known {
+                        self.apply(Action::CopyInviteLink(chat), ctx);
+                    } else {
+                        self.copy_link_waiting = Some(chat.clone());
+                        self.apply(Action::FetchInviteLink(chat), ctx);
+                        let said = crate::i18n::gettext(self.locale, "Getting the link…");
+                        self.toast(said.into_owned());
+                    }
+                } else {
+                    let said = crate::i18n::gettext(self.locale, "No link to copy for this chat");
+                    self.toast_error(said.into_owned());
+                }
+            }
+            Action::AttachPdf { path, start, end } => {
+                // The `@pdf …` command goes, what is left is the caption,
+                // and the file stages as a document ready to send from
+                // this chat, private or group alike.
+                let command = crate::pdf::Command {
+                    start: start.min(self.composer.len()),
+                    end: end.min(self.composer.len()),
+                    query: String::new(),
+                };
+                if self.composer.is_char_boundary(command.start)
+                    && self.composer.is_char_boundary(command.end)
+                    && command.start <= command.end
+                {
+                    self.composer = crate::pdf::without_command(&self.composer, &command);
+                }
+                self.mention_start = None;
+                self.pdf_results = None;
+                self.stage_documents(vec![path]);
+            }
             Action::OpenLog(path) => self.backend.send(Command::OpenLog(path)),
             Action::ExportChat {
                 chat,
@@ -11616,7 +11816,12 @@ impl App {
         }
         match result {
             Ok(link) => {
-                self.info_invite = Some((chat, LinkState::Known(link)));
+                let waiting = self.copy_link_waiting.as_deref() == Some(chat.as_str());
+                self.info_invite = Some((chat.clone(), LinkState::Known(link)));
+                if waiting && !reset {
+                    self.copy_link_waiting = None;
+                    self.actions.push(Action::CopyInviteLink(chat));
+                }
                 if reset {
                     let said = crate::i18n::gettext(
                         self.locale,
@@ -11626,6 +11831,11 @@ impl App {
                 }
             }
             Err(failure) => {
+                if self.copy_link_waiting.as_deref() == Some(chat.as_str()) {
+                    self.copy_link_waiting = None;
+                    let said = failure.message(self.locale);
+                    self.toast_error(said);
+                }
                 self.info_invite = Some((chat, LinkState::Failed(failure)));
                 if reset {
                     let said = failure.message(self.locale);
@@ -12010,6 +12220,9 @@ impl App {
         if self.window_hidden || ctx.input(|input| input.viewport().focused) == Some(false) {
             self.window_focused = false;
         }
+        if let Some(minimized) = ctx.input(|input| input.viewport().minimized) {
+            self.window_minimized = minimized && !self.window_hidden;
+        }
         self.tick_app_lock(ctx);
         // Nobody sees a viewfinder without a window, and its photo is for
         // the chat it was opened in: leaving either, however, ends the camera.
@@ -12178,6 +12391,8 @@ impl App {
         self.pending_follow = None;
         self.dropping = false;
         self.notifications.clear_all();
+        // A toast naming a chat must not outlive the lock coming on.
+        self.notification_toasts.clear();
         self.clear_chat_lock_entry();
         if self.dialog == Some(Dialog::UnlockLockedChats) {
             self.dialog = None;
@@ -17407,6 +17622,8 @@ mod tests {
     fn the_switcher_mutes_an_account_that_is_not_on_screen() {
         let directory = tempfile::tempdir().unwrap();
         let (mut app, _commands) = two_accounts(directory.path());
+        // Read the desktop notifications, not the custom toasts.
+        app.settings.custom_notifications = false;
         let ctx = egui::Context::default();
         let chat = "15550008888@s.whatsapp.net";
         let mut theirs = Chat::new(chat.into(), "Grace".into());
@@ -25422,6 +25639,97 @@ mod tests {
         ));
     }
 
+    /// Picking a PDF from the `@pdf` list stages it as a document and
+    /// takes the command out of the composer, leaving the caption; the
+    /// send then carries the file and the caption, never the command.
+    #[test]
+    fn an_at_pdf_pick_stages_the_document_and_leaves_the_caption() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let (backend, mut commands, _events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        // A group, where the mention list would also open for `@`.
+        let chat = "fixture@g.us";
+        app.open_chat = Some(chat.into());
+        app.composer = "ini rapornya @pdf rapor".into();
+        let command = crate::pdf::command_at(&app.composer, app.composer.chars().count())
+            .expect("the command is recognised");
+        app.apply(
+            Action::AttachPdf {
+                path: "/fixture/rapor.pdf".into(),
+                start: command.start,
+                end: command.end,
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "ini rapornya");
+        assert!(matches!(
+            app.pending.as_slice(),
+            [Staged { item: Pending::Document(path), .. }]
+                if path == std::path::Path::new("/fixture/rapor.pdf")
+        ));
+        let caption = std::mem::take(&mut app.composer);
+        app.apply(
+            Action::SendPending {
+                account: app.account().id.clone(),
+                mentions: Vec::new(),
+                chat: chat.into(),
+                caption,
+            },
+            &ctx,
+        );
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok())
+            .filter_map(|command| match command {
+                Command::SendFiles {
+                    paths,
+                    documents,
+                    caption,
+                    ..
+                } => Some((paths, documents, caption)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            vec![(
+                vec![PathBuf::from("/fixture/rapor.pdf")],
+                true,
+                Some("ini rapornya".to_owned())
+            )]
+        );
+    }
+
+    /// Copy chat link on a person copies their wa.me address and says
+    /// so; on a chat with no link to give it says that instead.
+    #[test]
+    fn copy_chat_link_copies_the_wa_me_address() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
+        let ctx = egui::Context::default();
+        events
+            .send(Event::Chats(vec![Chat::new(
+                "6281234567890@s.whatsapp.net".into(),
+                "Fixture".into(),
+            )]))
+            .unwrap();
+        app.handle_events();
+        app.apply(
+            Action::CopyChatLink("6281234567890@s.whatsapp.net".into()),
+            &ctx,
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message.contains("copied") || toast.message.contains("disalin")),
+            "{:?}",
+            app.toasts
+                .iter()
+                .map(|toast| &toast.message)
+                .collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn a_crop_that_lands_after_its_attachment_was_removed_is_dropped() {
         let root = tempfile::tempdir().unwrap();
@@ -30032,6 +30340,9 @@ mod app_lock_tests {
     fn settings(password: Option<&str>) -> Settings {
         Settings {
             app_lock_hash: password.map(crate::app_lock::verifier),
+            // These tests read the desktop notifications a message would
+            // show; the custom toasts have their own tests below.
+            custom_notifications: false,
             ..Settings::default()
         }
     }
@@ -30657,6 +30968,110 @@ mod app_lock_tests {
         assert_eq!(app.notifications.shown.len(), 4);
         app.maybe_notify(GROUP, &mention);
         assert_eq!(app.notifications.shown.len(), 5, "still addressed to us");
+    }
+
+    /// With custom toasts on, a message queues a toast the reader can
+    /// reply from instead of a desktop notification; hidden in the tray
+    /// there is no window to hang it on, so the desktop is told instead.
+    #[test]
+    fn custom_toasts_queue_instead_of_desktop_notifications() {
+        let mut app = unlocked_app();
+        app.settings.custom_notifications = true;
+        let message = incoming(&mut app);
+        app.maybe_notify(CHAT, &message);
+        assert!(app.notifications.shown.is_empty());
+        assert_eq!(app.notification_toasts.items.len(), 1);
+        let toast = &app.notification_toasts.items[0];
+        assert_eq!(toast.title, "Ada Lovelace");
+        assert_eq!(toast.body, "the engine is ready");
+        assert!(toast.can_reply);
+        assert!(!toast.mention);
+
+        app.window_hidden = true;
+        app.maybe_notify(CHAT, &message);
+        assert_eq!(app.notifications.shown.len(), 1, "hidden falls back");
+        assert_eq!(app.notification_toasts.items.len(), 1);
+
+        app.window_hidden = false;
+        app.window_minimized = true;
+        app.maybe_notify(CHAT, &message);
+        assert_eq!(app.notifications.shown.len(), 2, "minimized falls back");
+        assert_eq!(app.notification_toasts.items.len(), 1);
+    }
+
+    /// A group mention's toast carries the "@" badge and the mention
+    /// wording; a reply to us keeps the ordinary wording. Privacy hides
+    /// the message but never who mentioned us, and the content floor and
+    /// the app lock hide everything, reply box included.
+    #[test]
+    fn a_mention_toast_is_marked_and_privacy_hides_only_what_it_says() {
+        const GROUP: &str = "2@g.us";
+        let mut app = unlocked_app();
+        app.settings.custom_notifications = true;
+        app.me = Some("15550001111@s.whatsapp.net".into());
+        let direct = incoming(&mut app);
+        let mut group_chat = Chat::new(GROUP.into(), "Engineers".into());
+        group_chat.unread = 1;
+        app.chats.push(group_chat);
+        let mut mention = Message {
+            id: "m2".into(),
+            chat: GROUP.into(),
+            sender: CHAT.into(),
+            sender_name: Some("Mira".into()),
+            mentions: vec![crate::model::MentionRef {
+                user: "15550001111".into(),
+                id: "15550001111@s.whatsapp.net".into(),
+            }],
+            ..direct.clone()
+        };
+        mention.content = Content::text("besok jadi?");
+        app.maybe_notify(GROUP, &mention);
+        let toast = app.notification_toasts.items.last().unwrap();
+        assert!(toast.mention);
+        assert_eq!(toast.title, "@ Engineers");
+        assert_eq!(toast.body, "~Mira mentioned you: besok jadi?");
+
+        // Name only: who mentioned us stays, the message goes.
+        app.settings.toast_privacy = crate::settings::ToastPrivacy::HideMessage;
+        app.maybe_notify(GROUP, &mention);
+        let toast = app.notification_toasts.items.last().unwrap();
+        assert!(toast.mention);
+        assert_eq!(toast.body, "~Mira mentioned you");
+        app.maybe_notify(CHAT, &direct);
+        let toast = app.notification_toasts.items.last().unwrap();
+        assert_eq!(toast.title, "Ada Lovelace");
+        assert_eq!(toast.body, "New message");
+
+        // Hiding message content is a floor under the privacy choice.
+        app.settings.toast_privacy = crate::settings::ToastPrivacy::Full;
+        app.settings.notification_content = false;
+        app.maybe_notify(GROUP, &mention);
+        let toast = app.notification_toasts.items.last().unwrap();
+        assert_eq!(toast.title, "We-App");
+        assert_eq!(toast.body, "New message");
+        assert!(toast.avatar_name.is_empty());
+        assert!(toast.picture.is_none());
+
+        // Behind the lock the toast is generic and cannot be answered.
+        app.settings.notification_content = true;
+        app.lock_app();
+        assert!(app.notification_toasts.items.is_empty(), "locking clears");
+        app.maybe_notify(GROUP, &mention);
+        let toast = app.notification_toasts.items.last().unwrap();
+        assert_eq!(toast.title, "We-App");
+        assert!(!toast.can_reply);
+    }
+
+    /// The Settings preview queues one sample toast, and pressing it
+    /// again replaces the sample instead of stacking another.
+    #[test]
+    fn the_preview_queues_one_sample_toast() {
+        let mut app = unlocked_app();
+        app.preview_toast();
+        app.preview_toast();
+        assert_eq!(app.notification_toasts.items.len(), 1);
+        assert!(app.notification_toasts.items[0].preview);
+        assert!(app.notification_toasts.items[0].can_reply);
     }
 
     #[test]
