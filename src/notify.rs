@@ -513,6 +513,41 @@ pub fn tone_samples(tone: NotificationTone) -> Vec<f32> {
     use NotificationTone as T;
     // (notes, overtones as (multiple, strength), decay seconds, level)
     let (notes, overtones, decay, level): (&[ToneNote], &[(f32, f32)], f32, f32) = match tone {
+        // The signature family: D-major pentatonic struck notes with a
+        // soft octave, the same voice in three contours. A chat is two
+        // notes rising a fifth ("We-App"); a tag is the same rise
+        // quicker, higher, and capped, so it cuts through a group; a
+        // call is the full phrase, up the scale and settling back,
+        // long enough to ring over its cycle's rest.
+        T::WeAppChat => (
+            &[note(0.0, 587.33, 0.42), note(0.17, 880.0, 0.62)],
+            &[(1.0, 1.0), (2.0, 0.28), (3.0, 0.07)],
+            0.17,
+            0.44,
+        ),
+        T::WeAppTag => (
+            &[
+                note(0.0, 880.0, 0.3),
+                note(0.11, 1174.66, 0.3),
+                note(0.22, 1760.0, 0.5),
+            ],
+            &[(1.0, 1.0), (2.0, 0.32), (3.0, 0.08)],
+            0.12,
+            0.4,
+        ),
+        T::WeAppCall => (
+            &[
+                note(0.0, 587.33, 0.5),
+                note(0.24, 739.99, 0.5),
+                note(0.48, 880.0, 0.55),
+                note(0.72, 1174.66, 0.65),
+                note(1.08, 880.0, 0.5),
+                note(1.32, 739.99, 0.65),
+            ],
+            &[(1.0, 1.0), (2.0, 0.28), (3.0, 0.07)],
+            0.24,
+            0.42,
+        ),
         T::GentleBell => (
             &[note(0.0, 659.25, 0.55), note(0.22, 493.88, 0.7)],
             &[(1.0, 1.0), (2.0, 0.25), (3.0, 0.08)],
@@ -936,7 +971,7 @@ mod tests {
                 fastframe_notifications::Sound::Silent
             );
         }
-        assert_eq!(rendered.len(), 10);
+        assert_eq!(rendered.len(), 13);
     }
 
     #[test]

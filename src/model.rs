@@ -2855,6 +2855,20 @@ pub struct PictureOrigin {
     pub turns: u8,
 }
 
+/// A sound chosen for a sticker, already trimmed to WhatsApp's limit and
+/// converted to the OGG/Opus file that will be sent with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StickerSound {
+    /// The trimmed OGG/Opus file.
+    pub path: PathBuf,
+    /// Name of the file it came from, for the maker to show.
+    pub name: String,
+    /// Seconds kept, at most ten.
+    pub seconds: f32,
+    /// Seconds the chosen file had, when known and longer than kept.
+    pub trimmed_from: Option<f32>,
+}
+
 /// A picture on its way to becoming a sticker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StickerDraft {
@@ -2868,6 +2882,14 @@ pub struct StickerDraft {
     pub keep_transparent: bool,
     /// Emojis typed for search, WhatsApp's suggestions, or both.
     pub emojis: String,
+    /// A sound to send with the sticker, making it an audio sticker.
+    pub sound: Option<StickerSound>,
+    /// The video this draft is made from, when it is a video sticker.
+    /// `source` then holds a poster frame of it, for the cropper, and
+    /// `width`/`height` are the video's size as shown (rotation applied).
+    pub video: Option<PathBuf>,
+    /// Seconds the chosen video has; only the first five are kept.
+    pub video_seconds: f32,
 }
 
 /// Sticker pack stored as a folder of WebP files, imported or made here.
@@ -3716,6 +3738,12 @@ pub enum Action {
     ShareStickerPack(PathBuf),
     /// Chooses a picture for the sticker maker.
     PickStickerPicture,
+    /// Chooses a video for the sticker maker.
+    PickStickerVideo,
+    /// Chooses a sound to send with the drafted sticker.
+    PickStickerSound,
+    /// Takes the chosen sound off the drafted sticker.
+    ClearStickerSound,
     /// Makes the drafted sticker, then sends it to the open chat or adds it
     /// to favorites.
     MakeSticker {
@@ -3970,15 +3998,14 @@ pub enum Action {
     },
     /// Registers or removes the login entry that starts ZapFast in the tray.
     SetStartWithSystem(bool),
-    /// Sets the sound for mentions and replies to us (`true`) or for
-    /// other new messages.
+    /// Sets one of the three sounds: message, mention, or call ringtone.
     SetNotificationSound {
-        mention: bool,
+        kind: crate::settings::SoundKind,
         sound: crate::settings::NotificationSound,
     },
     /// Asks for an audio file to use as a notification sound.
     PickNotificationSound {
-        mention: bool,
+        kind: crate::settings::SoundKind,
     },
     /// Sets a chat's own notification sound; `None` follows Settings.
     SetChatSound {

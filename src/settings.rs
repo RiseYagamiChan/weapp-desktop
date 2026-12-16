@@ -566,6 +566,12 @@ impl ToastPrivacy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationTone {
+    /// We-App's signature tones: one family of warm struck notes, a
+    /// different contour for a chat, a tag, and a call, so the three
+    /// are told apart without looking. The defaults for each.
+    WeAppChat,
+    WeAppTag,
+    WeAppCall,
     GentleBell,
     BrightDing,
     Marimba,
@@ -579,7 +585,10 @@ pub enum NotificationTone {
 }
 
 impl NotificationTone {
-    pub const ALL: [NotificationTone; 10] = [
+    pub const ALL: [NotificationTone; 13] = [
+        Self::WeAppChat,
+        Self::WeAppTag,
+        Self::WeAppCall,
         Self::GentleBell,
         Self::BrightDing,
         Self::Marimba,
@@ -594,6 +603,9 @@ impl NotificationTone {
 
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         match self {
+            Self::WeAppChat => crate::i18n::gettext(locale, "We-App chat"),
+            Self::WeAppTag => crate::i18n::gettext(locale, "We-App tag"),
+            Self::WeAppCall => crate::i18n::gettext(locale, "We-App call"),
             Self::GentleBell => crate::i18n::gettext(locale, "Gentle bell"),
             Self::BrightDing => crate::i18n::gettext(locale, "Bright ding"),
             Self::Marimba => crate::i18n::gettext(locale, "Marimba"),
@@ -606,6 +618,15 @@ impl NotificationTone {
             Self::Sparkle => crate::i18n::gettext(locale, "Sparkle"),
         }
     }
+}
+
+/// Which of the three sounds a setting or a pick is for: an ordinary
+/// message, a mention or reply (a tag), or an incoming call's ringtone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundKind {
+    Message,
+    Mention,
+    Call,
 }
 
 /// The sound a new-message notification makes.
@@ -627,6 +648,10 @@ pub enum NotificationSound {
     None,
     /// An audio file ZapFast plays itself.
     Custom(std::path::PathBuf),
+}
+
+fn default_call_sound() -> NotificationSound {
+    NotificationSound::Tone(NotificationTone::WeAppCall)
 }
 
 fn default_true() -> bool {
@@ -766,6 +791,11 @@ pub struct Settings {
     /// Sound for group messages that mention us or reply to one of ours, as
     /// Pidgin alerts when someone says your name in a chat.
     pub mention_sound: NotificationSound,
+    /// The incoming-call ringtone: one of the synthesised tones, or
+    /// `None` for a call that only shows. Older files, which rang with
+    /// a fixed tone, take the signature call tone.
+    #[serde(default = "default_call_sound")]
+    pub call_sound: NotificationSound,
     /// Play the message sound for ordinary group messages. Mentions and
     /// replies to us sound either way.
     pub group_sounds: bool,
@@ -985,8 +1015,9 @@ impl Default for Settings {
             toast_position: ToastPosition::default(),
             toast_privacy: ToastPrivacy::default(),
             toast_duration_secs: default_toast_seconds(),
-            message_sound: NotificationSound::Receive,
-            mention_sound: NotificationSound::Alert,
+            message_sound: NotificationSound::Tone(NotificationTone::WeAppChat),
+            mention_sound: NotificationSound::Tone(NotificationTone::WeAppTag),
+            call_sound: default_call_sound(),
             group_sounds: true,
             download_folder: None,
             keep_chats_archived: true,
@@ -1499,7 +1530,15 @@ mod tests {
         let settings: Settings =
             serde_json::from_str(r#"{"message_sound":"system","group_sound":"none"}"#).unwrap();
         assert_eq!(settings.message_sound, NotificationSound::System);
-        assert_eq!(settings.mention_sound, NotificationSound::Alert);
+        assert_eq!(
+            settings.mention_sound,
+            NotificationSound::Tone(NotificationTone::WeAppTag)
+        );
+        assert_eq!(
+            settings.call_sound,
+            NotificationSound::Tone(NotificationTone::WeAppCall),
+            "a file from before the ringtone setting rings the signature"
+        );
         assert!(settings.group_sounds);
     }
 
