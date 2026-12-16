@@ -3519,12 +3519,14 @@ impl Worker {
         }
     }
 
-    /// Restores archived view-once placeholders to ordinary openable
-    /// media (We-App only): rows an older build filed as phone-only get
-    /// their media content back from the raw protobuf, download keys and
-    /// all, so they can be opened repeatedly here.
+    /// Restores archived view-once rows to openable, marked content
+    /// (We-App only): rows an older build filed as phone-only, or as
+    /// plain text/media with the marker dropped, get their content back
+    /// from the raw protobuf, download keys and all, so they can be
+    /// opened repeatedly here. Runs under a fresh key: the first
+    /// backfill only restored media and dropped the marker.
     fn backfill_view_once(&mut self) {
-        const KEY: &str = "view_once_openable";
+        const KEY: &str = "view_once_openable_v2";
         if self.archive.meta(KEY).ok().flatten().as_deref() == Some("1") {
             return;
         }
@@ -3540,24 +3542,39 @@ impl Worker {
             let Ok(Some(existing)) = self.archive.message(&chat, &id) else {
                 continue;
             };
-            if !matches!(
-                existing.content,
-                Content::PhoneOnly {
-                    view_once: true,
-                    ..
-                }
-            ) {
+            if existing.content.is_view_once_kept() || matches!(existing.content, Content::Revoked)
+            {
                 continue;
             }
             let Ok(message) = wa::Message::decode_from_slice(&raw) else {
                 continue;
             };
-            let Some(content) = classify(&message) else {
-                continue;
-            };
-            if content.media().is_none() {
+            if !message.is_view_once() {
                 continue;
             }
+            // A phone-only placeholder, or plain text/media filed before
+            // the marker existed: re-derive it openable, marker and all.
+            // Text counts too, not only media.
+            if !matches!(
+                existing.content,
+                Content::PhoneOnly {
+                    view_once: true,
+                    ..
+                } | Content::Text { .. }
+                    | Content::Image { .. }
+                    | Content::Video { .. }
+                    | Content::Audio { .. }
+                    | Content::Unsupported { .. }
+            ) {
+                continue;
+            }
+            let Some(mut content) = classify(&message) else {
+                continue;
+            };
+            if !content.is_view_once_kept() {
+                continue;
+            }
+            content.keep_local_paths(&existing.content);
             if self
                 .archive
                 .set_content(&chat, &id, &content, existing.edited)
@@ -3568,7 +3585,7 @@ impl Worker {
         }
         let _ = self.archive.set_meta(KEY, "1");
         if updated > 0 {
-            log::info!("restored {updated} view-once messages as openable media");
+            log::info!("restored {updated} view-once messages as openable, marked");
             self.emit_chats();
         }
     }
@@ -6130,6 +6147,45 @@ impl Worker {
                                 &chat,
                                 existing.as_ref().map(|existing| &existing.content),
                                 Some(&content),
+                            );
+                        } else if existing.is_none() {
+                            // The original never landed here (a bot reply
+                            // whose first, still-empty copy was dropped,
+                            // say): the edit is the message, filed under
+                            // the id it edits rather than lost.
+                            let row = Message {
+                                id: target.clone(),
+                                chat: chat.clone(),
+                                sender: sender.clone(),
+                                sender_name: if from_me {
+                                    None
+                                } else {
+                                    push_name.as_ref().map(ToString::to_string)
+                                },
+                                from_me,
+                                timestamp: info.timestamp.as_secs(),
+                                content,
+                                status: if from_me {
+                                    Delivery::Sent
+                                } else {
+                                    Delivery::None
+                                },
+                                delivered_at: None,
+                                read_at: None,
+                                quoted: self.quoted_of(edited.base_message()),
+                                reactions: Vec::new(),
+                                history_order: None,
+                                edited: true,
+                                mentions,
+                                forwarded: forwarded_of(edited.base_message()),
+                                thumbnail: thumbnail_of(edited.base_message()),
+                            };
+                            self.archive_list_message(
+                                list.clone(),
+                                row,
+                                Some(edited.encode_to_vec()),
+                                push_name.as_deref(),
+                                false,
                             );
                         }
                     }
@@ -9724,6 +9780,7 @@ impl Worker {
                             let _ = events.send(Event::UpdateAvailable {
                                 version: release.version,
                                 url: release.url,
+                                notes: release.notes,
                             });
                             waker.wake();
                         }
@@ -14669,6 +14726,9 @@ fn context_of(base: &wa::Message) -> Option<&wa::ContextInfo> {
     if let Some(inner) = bot_replies::invoked(base) {
         return context_of(inner);
     }
+    if let Some(inner) = bot_replies::forwarded(base) {
+        return context_of(inner);
+    }
     if let Some(reply) = base.rich_response_message.as_option() {
         return reply.context_info.as_option();
     }
@@ -14955,15 +15015,36 @@ impl BaseMessage for wa::Message {
 }
 
 fn classify(message: &wa::Message) -> Option<Content> {
-    // View-once media stays ordinary media in We-App: it can be opened
-    // again and again on this device, unlike on the phone. The raw
-    // protobuf keeps the download keys, so nothing here locks it.
-    classify_base(message.base_message())
+    // Anti view-once (We-App only): view-once text/media that reached
+    // this device whole stays openable again and again here, unlike on
+    // the phone, wrapped in `ViewOnceKept` so the bubble keeps its
+    // "view once" marker. The raw protobuf keeps the download keys, so
+    // nothing here locks it. What WhatsApp withholds from linked
+    // devices entirely (a bare placeholder, or an undecryptable
+    // view-once notice) has no content to open and stays `PhoneOnly`.
+    let content = classify_base(message.base_message())?;
+    if message.is_view_once()
+        && matches!(
+            content,
+            Content::Text { .. }
+                | Content::Image { .. }
+                | Content::Video { .. }
+                | Content::Audio { .. }
+        )
+    {
+        return Some(Content::ViewOnceKept {
+            original: Box::new(content),
+        });
+    }
+    Some(content)
 }
 
 /// [`classify`] for a message with its wrappers already removed.
 fn classify_base(base: &wa::Message) -> Option<Content> {
     if let Some(inner) = bot_replies::invoked(base) {
+        return classify_base(inner);
+    }
+    if let Some(inner) = bot_replies::forwarded(base) {
         return classify_base(inner);
     }
     if let Some(text) = base.text_content() {
@@ -16612,6 +16693,8 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                         download_failed: false,
                         group: Some(conversation.id.clone()),
                         viewers: Vec::new(),
+                        deleted: false,
+                        tagged_groups: Vec::new(),
                     },
                     raw: inner.encode_to_vec(),
                 });
@@ -20735,10 +20818,11 @@ mod tests {
         }
     }
 
-    /// View-once media that arrives whole, in any of its wrappers or with
-    /// only the inline flag, is filed as the view-once placeholder for its
-    /// kind, never as an attachment to download. The same wrapper around an
-    /// interactive message, or around plain media, changes nothing else.
+    /// Anti view-once: view-once text/media that arrives whole, in any
+    /// of its wrappers or with only the inline flag, is filed openable
+    /// (the media/text itself) inside `ViewOnceKept`, which keeps the
+    /// marker. The same wrapper around an interactive message changes
+    /// nothing, and plain media stays plain.
     #[test]
     fn view_once_media_stays_openable_media() {
         use crate::model::OnceMedia;
@@ -20781,8 +20865,10 @@ mod tests {
             image(Some(true)),
         ];
         for message in &wrapped {
+            let content = classify(message).expect("view-once photo classifies");
+            assert!(content.is_view_once_kept(), "marker kept: {content:?}");
             assert!(
-                matches!(classify(message), Some(Content::Image { .. })),
+                matches!(content.effective(), Content::Image { .. }),
                 "view-once photo stays an openable image"
             );
         }
@@ -20799,7 +20885,11 @@ mod tests {
             }));
             proto
         };
-        assert!(matches!(classify(&video), Some(Content::Video { .. })));
+        assert!(matches!(
+            classify(&video).as_ref().map(|c| c.effective()),
+            Some(Content::Video { .. })
+        ));
+        assert!(classify(&video).is_some_and(|c| c.is_view_once_kept()));
         let audio = |ptt| {
             let mut proto = wa::Message::default();
             proto.view_once_message_v2 = MessageField::some(wrap({
@@ -20815,14 +20905,14 @@ mod tests {
             proto
         };
         assert!(matches!(
-            classify(&audio(true)),
+            classify(&audio(true)).as_ref().map(|c| c.effective()),
             Some(Content::Audio {
                 voice_note: true,
                 ..
             })
         ));
         assert!(matches!(
-            classify(&audio(false)),
+            classify(&audio(false)).as_ref().map(|c| c.effective()),
             Some(Content::Audio {
                 voice_note: false,
                 ..
@@ -20837,6 +20927,10 @@ mod tests {
             classify(&image(Some(false))),
             Some(Content::Image { .. })
         ));
+        let text = view_once_text(wa::Message::text("sekali lihat"));
+        let content = classify(&text).expect("view-once text classifies");
+        assert!(content.is_view_once_kept());
+        assert_eq!(content.effective(), &Content::text("sekali lihat"));
         let buttons = {
             let mut proto = wa::Message::default();
             proto.view_once_message = MessageField::some(wrap({
@@ -23482,13 +23576,14 @@ mod receipt_tests {
         }
         worker.backfill_view_once();
         let stored = |id: &str| worker.archive.message(PEER, id).unwrap().unwrap().content;
-        assert!(matches!(stored("once"), Content::Image { .. }));
-        assert!(matches!(stored("once-on-disk"), Content::Image { .. }));
+        assert!(stored("once").is_view_once_kept());
+        assert!(matches!(stored("once").effective(), Content::Image { .. }));
+        assert!(stored("once-on-disk").is_view_once_kept());
         assert!(matches!(stored("plain"), Content::Image { .. }));
         assert_eq!(
             worker
                 .archive
-                .meta("view_once_openable")
+                .meta("view_once_openable_v2")
                 .unwrap()
                 .as_deref(),
             Some("1")
