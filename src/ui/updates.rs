@@ -9,7 +9,7 @@ use egui::{Align, Color32, Frame, Key, Layout, Margin, Rect, RichText, Sense, Ve
 
 use crate::app::App;
 use crate::i18n::{Locale, gettext};
-use crate::model::{Action, ChatId, Content, STATUS_LIFE_SECS, StatusUpdate};
+use crate::model::{Action, ChatId, Content, STATUS_LIFE_SECS, StatusKind, StatusUpdate};
 use crate::theme::{self, Icon, Palette};
 use crate::ui::widgets;
 
@@ -58,6 +58,17 @@ fn schedule_expiry(ctx: &egui::Context, statuses: &[StatusUpdate]) {
         .min()
     {
         ctx.request_repaint_after(std::time::Duration::from_secs((next - now).max(1) as u64));
+    }
+}
+
+/// The badge naming a status kind: personal, group, or group-tagged,
+/// with the tagged groups named where the post named them.
+fn kind_label(locale: Locale, status: &StatusUpdate) -> String {
+    match status.kind() {
+        StatusKind::Personal => gettext(locale, "Personal status").into_owned(),
+        StatusKind::Group => gettext(locale, "Group status").into_owned(),
+        StatusKind::GroupTagged => gettext(locale, "Tagged group: {name}")
+            .replace("{name}", &status.tagged_groups.join(", ")),
     }
 }
 
@@ -210,6 +221,33 @@ fn row_summary(locale: Locale, group: &Group) -> String {
             "{summary} · {}",
             gettext(locale, "{count} new").replace("{count}", &unseen.to_string())
         ),
+    };
+    // The entry's kind, when it is not an ordinary personal status:
+    // a group's entry, or a poster whose posts tag a group. Deleted
+    // posts kept by anti-delete say so too.
+    let summary = if group.group.is_some() {
+        format!("{summary} · {}", gettext(locale, "Group status"))
+    } else if group
+        .statuses
+        .iter()
+        .any(|status| status.kind() == StatusKind::GroupTagged)
+    {
+        format!("{summary} · {}", gettext(locale, "Tagged group"))
+    } else {
+        summary
+    };
+    let deleted = group
+        .statuses
+        .iter()
+        .filter(|status| status.deleted)
+        .count();
+    let summary = if deleted > 0 {
+        format!(
+            "{summary} · {}",
+            gettext(locale, "{count} deleted").replace("{count}", &deleted.to_string())
+        )
+    } else {
+        summary
     };
     // Our own entry says how many people saw its posts in all.
     let viewers: usize = group
@@ -655,6 +693,13 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     } else {
         stamp
     };
+    // Personal / group / group-tagged, and anti-delete's mark.
+    let subtitle = format!("{subtitle} · {}", kind_label(locale, &status));
+    let subtitle = if status.deleted {
+        format!("{subtitle} · {}", gettext(locale, "Deleted by sender"))
+    } else {
+        subtitle
+    };
     if header(
         app,
         ui,
@@ -807,6 +852,17 @@ fn bottom_bar(
     );
     let ui = &mut child;
     ui.spacing_mut().item_spacing.x = 8.0;
+    if status.deleted && !status.from_me {
+        // Anti-delete kept it visible; there is nothing to reply to.
+        theme::icon(ui, Icon::Ban, 14.0, palette.dim);
+        theme::text(
+            ui,
+            gettext(locale, "Deleted by sender").as_ref(),
+            theme::regular(13.0),
+            palette.dim,
+        );
+        return;
+    }
     if status.from_me {
         // A group status has no broadcast read receipts, so it has no
         // viewers list to offer; an ordinary post lists who saw it.
@@ -1158,7 +1214,7 @@ fn post(
             .layout(Layout::top_down(Align::Center)),
     );
     let ui = &mut child;
-    match &status.content {
+    match status.content.effective() {
         Content::Text { text, .. } => {
             ui.painter().rect_filled(
                 card,
@@ -1311,6 +1367,34 @@ fn post(
                 palette.secondary,
             );
         }
+    }
+    // Badges over the card's top-left: the kind (group / group-tagged;
+    // personal is the unmarked default here and named in the subtitle),
+    // and anti-delete's mark on a retracted post kept visible.
+    let mut badges: Vec<String> = Vec::new();
+    if status.kind() != StatusKind::Personal {
+        badges.push(kind_label(locale, status));
+    }
+    if status.deleted {
+        badges.push(gettext(locale, "Deleted by sender").into_owned());
+    }
+    let mut badge_top = card.top() + 10.0;
+    for badge in badges {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(badge, theme::semibold(11.0), Color32::WHITE);
+        let rect = Rect::from_min_size(
+            pos2(card.left() + 10.0, badge_top),
+            galley.size() + vec2(16.0, 8.0),
+        );
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(9),
+            Color32::from_black_alpha(140),
+        );
+        ui.painter()
+            .galley(rect.min + vec2(8.0, 4.0), galley, Color32::WHITE);
+        badge_top = rect.bottom() + 6.0;
     }
 }
 
@@ -1732,6 +1816,8 @@ mod tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         }
     }
 

@@ -2454,6 +2454,10 @@ fn long_press_preview(
         .ctx()
         .data(|data| data.get_temp::<String>(open_id))
         .is_some_and(|open| open == chat.id);
+    // Set on the frame the long press opens the preview, so its scroll
+    // area can start at the top (see below) instead of wherever a
+    // previous preview of this chat was left.
+    let mut newly_opened = false;
     if !is_open {
         if !down {
             let shown = ui
@@ -2481,6 +2485,7 @@ fn long_press_preview(
             data.insert_temp(shown_id, true);
             data.insert_temp(open_id, chat.id.clone());
         });
+        newly_opened = true;
     }
     let start = time;
     // Full room contents in preview mode. Loading history only — the
@@ -2616,13 +2621,11 @@ fn long_press_preview(
             // blurple, Instagram pink-purple, WhatsApp green).
             let style = theme::AppIconStyle::from_choice(app.settings.theme);
             let (brand_from, brand_to) = style.gradient(&palette);
+            // The card's own fill, kept so every bubble below can be
+            // checked against the exact colour it sits on.
+            let card_fill = theme::vibrant_surface(style, &palette, palette.overlay, 0.16);
             Frame::new()
-                .fill(theme::vibrant_surface(
-                    style,
-                    &palette,
-                    palette.overlay,
-                    0.16,
-                ))
+                .fill(card_fill)
                 .stroke(egui::Stroke::new(
                     1.0,
                     theme::blend(palette.outline, brand_from, 0.55),
@@ -2686,88 +2689,125 @@ fn long_press_preview(
                         });
                     });
                     ui.add_space(8.0);
-                    egui::ScrollArea::vertical()
+                    // The preview opens at the top of the history and
+                    // stays where the reader scrolls it: never stuck to
+                    // the bottom, so messages arriving while it loads
+                    // cannot drag the view down either. The offset is
+                    // reset on the opening frame, as the scroll state
+                    // outlives the preview between openings.
+                    let mut scroll = egui::ScrollArea::vertical()
                         .id_salt(("chat-preview-scroll", &chat.id))
                         .max_height(preview_height - 132.0)
                         .min_scrolled_height((preview_height - 132.0).min(380.0))
                         .auto_shrink([false, false])
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            if messages.is_empty() {
-                                theme::text(
-                                    ui,
-                                    crate::i18n::gettext(locale, "Loading messages…"),
-                                    theme::regular(13.0),
-                                    palette.secondary,
-                                );
+                        .stick_to_bottom(false);
+                    if newly_opened {
+                        scroll = scroll.vertical_scroll_offset(0.0);
+                    }
+                    scroll.show(ui, |ui| {
+                        if messages.is_empty() {
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(locale, "Loading messages…"),
+                                theme::regular(13.0),
+                                palette.secondary,
+                            );
+                        }
+                        for message in &messages {
+                            let (from_me, sender, text) =
+                                (&message.from_me, &message.sender, &message.text);
+                            if text.is_empty() && message.media.is_none() {
+                                continue;
                             }
-                            for message in &messages {
-                                let (from_me, sender, text) =
-                                    (&message.from_me, &message.sender, &message.text);
-                                if text.is_empty() && message.media.is_none() {
-                                    continue;
-                                }
-                                let align = if *from_me {
-                                    egui::Layout::right_to_left(Align::Min)
+                            let align = if *from_me {
+                                egui::Layout::right_to_left(Align::Min)
+                            } else {
+                                egui::Layout::left_to_right(Align::Min)
+                            };
+                            ui.with_layout(align, |ui| {
+                                // Own bubbles carry the brand gradient's
+                                // far end, as the copied app colours them.
+                                let base_fill = if *from_me {
+                                    theme::blend(palette.bubble_out, brand_to, 0.18)
                                 } else {
-                                    egui::Layout::left_to_right(Align::Min)
+                                    theme::blend(palette.bubble_in, brand_from, 0.10)
                                 };
-                                ui.with_layout(align, |ui| {
-                                    Frame::new()
-                                        .fill(if *from_me {
-                                            // Own bubbles carry the brand
-                                            // gradient's far end, as the
-                                            // copied app colours them.
-                                            theme::blend(palette.bubble_out, brand_to, 0.18)
-                                        } else {
-                                            theme::blend(palette.bubble_in, brand_from, 0.10)
-                                        })
-                                        .corner_radius(egui::CornerRadius::same(
-                                            palette.corner_radius() + 4,
-                                        ))
-                                        .inner_margin(Margin::symmetric(10, 6))
-                                        .show(ui, |ui| {
-                                            ui.set_max_width(preview_width - 84.0);
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 1.0;
-                                                if !from_me && let Some(name) = sender {
-                                                    theme::text(
-                                                        ui,
-                                                        name,
-                                                        theme::semibold(12.0),
-                                                        palette.accent,
-                                                    );
-                                                }
-                                                if let Some(media) = &message.media {
-                                                    preview_media(
-                                                        ui,
-                                                        &chat.id,
-                                                        media.id.as_str(),
-                                                        media.path.as_deref(),
-                                                        media.thumbnail.as_deref(),
-                                                        media.width,
-                                                        media.height,
-                                                        media.video,
-                                                        media.sticker,
-                                                        preview_width - 104.0,
-                                                    );
-                                                }
-                                                if !text.is_empty() {
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(text)
-                                                                .font(theme::regular(13.5))
-                                                                .color(palette.text),
-                                                        )
-                                                        .wrap(),
-                                                    );
-                                                }
-                                            });
+                                // In several themes the bubble colour is
+                                // (nearly) the card's overlay colour —
+                                // white on white in the light themes,
+                                // #1a1a1a on #141414 in Discord's — so
+                                // the bubble blended into the preview.
+                                // Lift the fill away from the card until
+                                // it clearly stands off it, and ring it
+                                // with an edge that does the same, in
+                                // every theme, custom ones included.
+                                let away = if theme::contrast(card_fill, egui::Color32::WHITE)
+                                    >= theme::contrast(card_fill, egui::Color32::BLACK)
+                                {
+                                    egui::Color32::WHITE
+                                } else {
+                                    egui::Color32::BLACK
+                                };
+                                let fill = theme::readable_on(card_fill, base_fill, away, 1.4);
+                                let edge = theme::readable_on(
+                                    card_fill,
+                                    theme::blend(
+                                        palette.outline,
+                                        if *from_me { brand_to } else { brand_from },
+                                        0.65,
+                                    ),
+                                    palette.text,
+                                    2.4,
+                                );
+                                Frame::new()
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::new(1.25, edge))
+                                    .corner_radius(egui::CornerRadius::same(
+                                        palette.corner_radius() + 4,
+                                    ))
+                                    .inner_margin(Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.set_max_width(preview_width - 84.0);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            if !from_me && let Some(name) = sender {
+                                                theme::text(
+                                                    ui,
+                                                    name,
+                                                    theme::semibold(12.0),
+                                                    palette.accent,
+                                                );
+                                            }
+                                            if let Some(media) = &message.media {
+                                                preview_media(
+                                                    ui,
+                                                    &chat.id,
+                                                    media.id.as_str(),
+                                                    media.path.as_deref(),
+                                                    media.thumbnail.as_deref(),
+                                                    media.width,
+                                                    media.height,
+                                                    media.video,
+                                                    media.sticker,
+                                                    preview_width - 104.0,
+                                                );
+                                            }
+                                            if !text.is_empty() {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(text)
+                                                            .font(theme::regular(13.5))
+                                                            .color(palette.text),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            }
                                         });
-                                });
-                                ui.add_space(4.0);
-                            }
-                        });
+                                    });
+                            });
+                            ui.add_space(4.0);
+                        }
+                    });
                     ui.add_space(6.0);
                     // A brand-tinted hairline instead of the flat grey
                     // separator, matching the card's edge.

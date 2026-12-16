@@ -103,7 +103,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     titlebar_strip(app, ui);
     if !app.is_linked() {
         login::show(app, ui);
-        accounts::corner(app, ctx);
+        login_account_avatar(app, ctx);
         dialogs::show(app, ctx);
         overlay::finish(ctx);
         update::show(app, ctx);
@@ -959,21 +959,15 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let rect = ui.max_rect();
             titlebar_drag(ui, rect);
-            // Responsive, and never under anything drawn over the strip:
-            // the window buttons at either end, and — while unlinked with
-            // several accounts — the account-switcher avatar floating at
-            // the top-left corner (`accounts::corner`, 34 points at
-            // 14 + traffic-light inset), which used to sit on the logo
-            // and name. The brand starts after whichever reaches furthest
-            // right, shrinks on a narrow window, and the name drops
-            // before it can reach the buttons on the right.
+            // Responsive, and never under the window buttons at either
+            // end of the strip: the brand starts after them, shrinks on
+            // a narrow window, and the name drops before it can reach
+            // the buttons on the right. (The account-switcher avatar on
+            // the linking screen sits below this bar, not in it — see
+            // `login_account_avatar`.)
             let footprint = theme::caption_footprint(ui.ctx());
             let inset = theme::traffic_light_inset(ui.ctx());
-            let mut reserved_left = footprint.left.max(inset);
-            if !app.is_linked() && !app.app_lock.is_locked() && app.has_several_accounts() {
-                reserved_left = reserved_left.max(inset + 14.0 + 34.0);
-            }
-            let left_edge = rect.left() + reserved_left;
+            let left_edge = rect.left() + footprint.left.max(inset);
             let right_edge = rect.right() - footprint.right;
             let room = right_edge - left_edge;
             if room >= 20.0 {
@@ -1010,6 +1004,27 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
                     palette.outline,
                 );
             }
+        });
+}
+
+/// The account switcher on the linking screen, once more than one
+/// account is here: below the brand bar at the left, in its own row
+/// under the logo. It used to float in the bar's row beside the logo
+/// (`accounts::corner`, 34 points tall in a 28-point bar), overlapping
+/// the strip and shoving the brand sideways.
+fn login_account_avatar(app: &mut App, ctx: &egui::Context) {
+    if !app.has_several_accounts() {
+        return;
+    }
+    let inset = theme::traffic_light_inset(ctx);
+    egui::Area::new(egui::Id::unique("account-switcher-corner"))
+        .anchor(
+            Align2::LEFT_TOP,
+            vec2(14.0 + inset, theme::BRAND_BAR_HEIGHT + 12.0),
+        )
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            accounts::avatar_button(app, ui, 34.0);
         });
 }
 

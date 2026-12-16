@@ -87,6 +87,24 @@ pub struct Release {
     pub version: String,
     pub url: String,
     pub published_at: Option<String>,
+    /// This release's own "Yang baru" lines, parsed from its GitHub
+    /// release notes, so the popup never shows an older release's list.
+    pub notes: Vec<String>,
+}
+
+/// Bullet lines from a release body: the notes of THIS release only.
+pub fn notes_from_body(body: &str) -> Vec<String> {
+    body.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .or_else(|| line.strip_prefix("• "))
+                .map(|line| line.trim().to_owned())
+        })
+        .filter(|line| !line.is_empty())
+        .take(20)
+        .collect()
 }
 
 /// Where an update comes from. Only GitHub exists; the type stays so
@@ -281,6 +299,7 @@ impl Updater {
                 .unwrap_or("https://github.com/RiseYagamiChan/weapp-desktop/releases")
                 .to_owned(),
             published_at: body["published_at"].as_str().map(str::to_owned),
+            notes: notes_from_body(body["body"].as_str().unwrap_or_default()),
         }))
     }
 

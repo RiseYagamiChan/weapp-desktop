@@ -122,61 +122,32 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .max_height(list_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-            for line in [
-                "Menu klik kanan pesan sekarang nggak nutupin pesannya, dan ada Salin tautan chat di menu bubble",
-                "Daftar penonton status saya sekarang muncul sebagai panel di atas statusnya, kayak contoh",
-                "Lihat status sekarang lanjut otomatis ke orang berikutnya pas statusnya habis",
-                "Foto profil nggak ikut blur pas menu klik kanan dibuka, ikon nav WhatsApp dan Telegram sekarang tajem dan rapih",
-                "Nama pengirim di preview grup sekarang kelihatan juga di akun yang baru login",
-                "Tombol @ di grup hilang setelah ditandainya dilihat, nggak muncul terus",
-                "Update aplikasi sekarang mulus tanpa jendela CMD hitam, popup-nya bunyi ting pas muncul",
-                "Link api.whatsapp.com sekarang bisa langsung ngebuka We-App",
-                "Notifikasi desktop sekarang bisa diatur posisinya di 5 titik, ada preview, balas langsung, mode privasi, dan durasi tutup sendiri",
-                "PDF bisa dibuka dan disimpan langsung di aplikasi, ketik @pdf buat cari PDF di komputermu",
-                "Teks mono tinggal klik buat nyalin, tautan chat bisa disalin, menu klik kanan blur kayak iPhone",
-                "Ikon desain spesial sekarang berubah ngikutin aplikasi yang dipilih",
-                "Status saya bisa dihapus, captionnya diedit, dan kelihatan siapa aja yang nonton; status orang bisa dibales",
-                "Ditandai di grup sekarang ada penanda @ di pesannya dan masuk notifikasi",
-                "Preview chat dan layar kosong warnanya hidup ngikutin tema, logo pas di tengah",
-                "Popup update sekarang munculnya halus, ada animasi masuk dan kilau di bar downloadnya",
-                "Tulisan © WE-APP crafted with love by Wynne di Info sekarang berkilau seluruhnya",
-                "Di Info sekarang ada kontak Wynne: WhatsApp dan Telegram, tinggal klik",
-                "Popup update sekarang langsung muncul pas aplikasi dibuka",
-                "Foto sekarang kelihatan beneran di preview chat, lengkap sama captionnya",
-                "Status grup masuk tab Pembaruan, cincin status di avatar bisa diklik dan warnanya ngikutin tema",
-                "Chat yang dipin bisa digeser urutannya, 3 teratas sinkron ke WhatsApp sisanya lokal",
-                "Tema Discord sekarang hitam pekat, teksnya lebih gede dan jelas, ada pemisah hari kayak Discord asli",
-                "Update sekarang beneran bisa langsung dari dalam aplikasi, nggak download ulang lagi",
-                "Tema spesial ngubah ikon, warna, dan tampilan ngikutin aplikasi aslinya",
-                "Preview chat full dan jelas, nggak ada yang diringkas",
-                "Status grup bisa foto/video plus caption",
-                "Bullet list tampil titik tebel, bukan garis",
-                "Klik tahan profil buat intip isi chat full, bisa scroll, tanpa ketahuan udah dibaca",
-                "Klik kanan chat bisa dibuka di jendela sendiri, ukurannya bebas diatur",
-                "Format teks langsung jadi pas ngetik, bintangnya transparan",
-                "List otomatis: ketik 1. terus Shift+Enter, nomornya lanjut sendiri",
-                "Desain web beneran jalan: panel bento glass, rail melayang, baris pill",
-                "Desain web warnanya ngikutin tema yang dipilih, nggak maksa hijau",
-                "Saluran pindah ke paling bawah, dan admin bisa kirim pesan di salurannya sendiri",
-                "Logo We-App yang asli di semua tempat",
-                "Video diputar di dalam aplikasi, ada volume + layar penuh",
-                "Ikon nav baru: yang aktif jadi solid di lingkaran, badge ngikutin tema",
-                "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris",
-                "Di paling atas sekarang ada logo + nama We-App, biar jelas ini aplikasi apa",
-                "Pin pesan bisa selamanya, atau 24 jam / 7 hari / 30 hari",
-                "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat",
-                "Video GIF dan yang ditarik pengirim diputar di dalam aplikasi",
-                "Jendela chat sendiri sekarang scroll-nya stabil",
-                "Tema baru: WhatsApp, LINE, Telegram, Discord, dan Instagram",
-                "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri",
-                "Kualitas original buat foto, tanpa kompres",
-                "Kirim teks sekali lihat dari tombol di samping kirim",
-            ] {
+            // This release's notes come from its GitHub release body,
+            // so each update shows only its own "Yang baru". The bundled
+            // fallback below is replaced with every release and only
+            // shows when the release body has no bullet lines yet.
+            let fallback: &[&str] = &[
+                "Bubble di preview chat sekarang jelas di semua tema, dan preview nggak auto scroll ke bawah",
+                "Akun pindah ke bawah bar logo, nggak nabrak lagi",
+                "Pesan sekali lihat sekarang bisa dibuka di We-App",
+                "Catatan rilis popup update sekarang ganti tiap versi, isinya yang baru di versi itu aja",
+                "Salin tautan pesan kayak Telegram: klik linknya langsung lompat ke bubble itu",
+                "Anti hapus status: status yang dihapus tetap kelihatan, ditandai",
+                "Di grup, pengirim yang belum tersimpan kontaknya kelihatan nomornya di bubble",
+                "Balasan Muse sekarang kebaca, nggak lagi \u{201c}Tidak didukung\u{201d}",
+                "Status pribadi, status grup, dan status yang ngetag di grup sekarang dibedain di Pembaruan",
+            ];
+            let lines: Vec<&str> = if release.notes.is_empty() {
+                fallback.to_vec()
+            } else {
+                release.notes.iter().map(String::as_str).collect()
+            };
+            for line in lines {
                 ui.horizontal(|ui| {
                     theme::text(ui, "•", theme::regular(13.0), palette.accent);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(crate::i18n::gettext(locale, line))
+                            RichText::new(line.to_owned())
                                 .font(theme::regular(13.0))
                                 .color(palette.secondary),
                         )
