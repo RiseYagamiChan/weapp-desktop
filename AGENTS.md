@@ -150,6 +150,19 @@ protocol. These notes are for coding agents and new contributors.
   `Content::Sticker` carries `audio`, `DownloadMotion` fetches the sticker's
   `AudioMessage` from the raw message into the cache, and the sound plays
   through the voice player at 1x, with no played receipt and no voice run.
+  The sticker maker also makes them: a sound chosen there is trimmed to
+  ten seconds, converted to OGG/Opus (`backend/sticker_maker.rs`), uploaded
+  as ordinary audio media, and sent inside the sticker message in the
+  `audioStickerMessage` wrapper; quote and disappearing-timer context are
+  set on the inner sticker message, which the library's setters do not
+  reach. Locally the sound is kept beside the sticker file (`abc.ogg`
+  beside `abc.webp`, `sticker_store::sound_sidecar`) so favorites, local
+  packs and resends from the picker keep it; what syncs to the phone is
+  still only the WebP. A video chosen in the maker becomes an animated
+  WebP sticker from its first five seconds at its own speed (H.264
+  MP4/MOV, GIF, animated WebP and APNG in-process, other containers
+  through `ffmpeg` when present), cropped square and stepped down in
+  quality and frame rate until it fits WhatsApp's 500 KB animated limit.
 - Individual **Delete for me** uses `Command::DeleteLocal` to send through
   `chat_actions().delete_message_for_me`, removing the local copy only after
   WhatsApp accepts it. `DeleteMessageForMeUpdate` applies deletions from other

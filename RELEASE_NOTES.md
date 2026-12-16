@@ -1,11 +1,10 @@
-Yang baru di We-App v0.24.0:
+Yang baru di We-App v0.24.1:
 
-- Postingan saluran yang diteruskan sekarang ada nama salurannya dan tombol Lihat saluran, kayak di HP
-- Ruang ketik sekarang bisa membesar sampai 9 baris, teks pendek tetap kecil
-- Akun di halaman login turun ke bawah garis, pakai foto profil, dan akun yang belum tertaut namanya Akun baru
-- Notifikasi sekarang dihapus dengan digeser pakai mouse, tombol X-nya hilang
-- Peringatan perangkat dilepas yang muncul sendiri padahal akun masih nyambung sudah dibenerin
-- Salin tautan chat dihapus, admin saluran sekarang bisa Salin tautan saluran
-- Nama di status sekarang ikut nama kontak tersimpan di HP
-- Ada 10 nada dering notifikasi baru di Pengaturan, bisa didengar pas dipilih
-- Catatan rilis sekarang isinya yang baru di versi itu aja
+- Semua ikon navigasi sekarang ikut ganti sesuai desain spesial WhatsApp, LINE, Telegram, Discord, dan Instagram, bukan cuma ikon Pesan
+- Sekarang bisa bikin stiker bersuara dari gambar, audionya maksimal 10 detik dan kepotong otomatis kalau lebih
+- Sekarang bisa bikin stiker dari video, maksimal 5 detik dan kepotong otomatis kalau lebih
+- Di preview grup, nomor pengirim yang belum tersimpan sekarang tampil di bubble-nya
+- Chat Muse sekarang namanya Muse dan pakai foto profilnya, bukan Meta AI polos
+- Kursor pas geser notifikasi sekarang panah biasa, bukan panah empat arah
+- Admin saluran sekarang bisa Salin tautan saluran dari menu titik tiga di atas
+- Ada nada khas We-App buat chat, tag, dan telepon, singkat dan nggak pasaran
