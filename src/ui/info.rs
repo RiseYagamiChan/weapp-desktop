@@ -262,6 +262,9 @@ struct Shown {
     can_edit_info: bool,
     can_add: bool,
     can_share_link: bool,
+    /// The channel's shareable link, when we admin or own it and the
+    /// server has given its invite code.
+    channel_link: Option<String>,
     can_manage: bool,
     muted_until: Option<i64>,
     muted: bool,
@@ -302,6 +305,7 @@ impl Shown {
             can_edit_info: chat.can_edit_info(),
             can_add: chat.can_add_members(),
             can_share_link: chat.can_share_invite_link(),
+            channel_link: chat.channel_link(),
             can_manage: chat.can_manage_group(),
             muted_until: chat.muted_until,
             muted: chat.muted(crate::util::now()),
@@ -1024,13 +1028,13 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             vec![Action::CopyText(format!("+{phone}"))],
         ));
     }
-    // The chat's own link: wa.me for a person, the invite link for a
-    // group that may share it (the members section shows that one too).
-    if shown.phone.is_some() || shown.can_share_link {
+    // A channel's shareable link, for its admins and owner. A group's
+    // invite link keeps its own row in the members section below.
+    if shown.channel_link.is_some() {
         buttons.push((
             Icon::Link,
-            crate::i18n::gettext(locale, "Copy chat link").into_owned(),
-            vec![Action::CopyChatLink(id.to_owned())],
+            crate::i18n::gettext(locale, "Copy channel link").into_owned(),
+            vec![Action::CopyChannelLink(id.to_owned())],
         ));
     }
     if shown.has_chat {

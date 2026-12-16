@@ -78,6 +78,9 @@ fn kind_label(locale: Locale, status: &StatusUpdate) -> String {
 pub struct Group {
     /// The entry's key: the poster, or the group for a group status.
     pub sender: ChatId,
+    /// The name the newest post carried (usually the poster's profile
+    /// name): only a hint for [`entry_title`], which resolves the saved
+    /// contact name first, as the chat list does.
     pub name: String,
     /// The group, when this entry is a group's statuses.
     pub group: Option<ChatId>,
@@ -356,8 +359,23 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
     .paint(ui, pos2(left, rect.top() + layout::LINE_TOP), line_color);
 }
 
+/// The name a status post itself carried, cleaned up as a fallback hint
+/// for [`App::display_name_or`]: a stored label may wear the push-name
+/// tilde (`~By`) or be only the poster's number, and neither is a name
+/// to show again — the resolver formats the number from the id itself.
+fn poster_hint(carried: &str) -> Option<&str> {
+    let name = carried.trim().strip_prefix('~').unwrap_or(carried.trim());
+    (!name.is_empty() && !crate::model::is_number_only(name)).then_some(name)
+}
+
 /// An entry's title: the group's own name for a group status entry,
-/// "My status" for ours, else the poster's name.
+/// "My status" for ours, else the poster's name resolved the way the
+/// chat list resolves it — the saved contact name first, so a poster
+/// saved in the phone's address book never shows under the profile
+/// (push) name their post carried. The carried name is only the hint
+/// for someone with no saved name, exactly as a message's sender name
+/// is in a chat. Resolving here, at draw time, also means a contact
+/// name that syncs after the post arrived names the entry at once.
 fn entry_title(app: &App, group: &Group) -> String {
     if let Some(group_id) = &group.group
         && let Some(chat) = app.chat(group_id)
@@ -372,7 +390,10 @@ fn entry_title(app: &App, group: &Group) -> String {
             .unwrap_or(&group.sender)
             .to_owned();
     }
-    group.title(app.locale)
+    if group.ours() {
+        return group.title(app.locale);
+    }
+    app.display_name_or(&group.sender, poster_hint(&group.name))
 }
 
 /// The pane beside the list: the viewer, the composer, or what Updates is.
@@ -687,7 +708,10 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         let poster = if status.from_me {
             gettext(locale, "You").into_owned()
         } else {
-            app.display_name_or(&status.sender, status.sender_name.as_deref())
+            app.display_name_or(
+                &status.sender,
+                status.sender_name.as_deref().and_then(poster_hint),
+            )
         };
         format!("{poster} · {stamp}")
     } else {
@@ -1081,7 +1105,10 @@ fn viewer_panel(
                     for viewer in &status.viewers {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            let name = app.display_name_or(&viewer.id, viewer.name.as_deref());
+                            let name = app.display_name_or(
+                                &viewer.id,
+                                viewer.name.as_deref().and_then(poster_hint),
+                            );
                             let picture = app.avatar(&viewer.id);
                             widgets::avatar(
                                 ui,
@@ -1973,6 +2000,19 @@ mod tests {
         let capped = viewers_sheet_rect(card, 10_000.0);
         assert!(capped.height() < card.height(), "a strip of post stays");
         assert_eq!(capped.bottom(), card.bottom());
+    }
+
+    /// The name a post carried is only a hint: its push-name tilde and
+    /// a bare number are stripped, so the saved contact name (resolved
+    /// by the chat list's rule) is what the entry shows.
+    #[test]
+    fn a_carried_status_name_is_only_a_hint() {
+        assert_eq!(poster_hint("By"), Some("By"));
+        assert_eq!(poster_hint("~By"), Some("By"));
+        assert_eq!(poster_hint("  ZidanNone  "), Some("ZidanNone"));
+        assert_eq!(poster_hint("+62 812-3456-7890"), None);
+        assert_eq!(poster_hint(""), None);
+        assert_eq!(poster_hint("~"), None);
     }
 
     #[test]

@@ -2348,13 +2348,19 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
     } else {
         app.settings.message_sound.clone()
     };
-    let choices = [
+    let mut choices: Vec<(NotificationSound, std::borrow::Cow<'static, str>)> = vec![
         (NotificationSound::Receive, "Pidgin".into()),
         (NotificationSound::Alert, gettext(locale, "Pidgin alert")),
-        (NotificationSound::System, gettext(locale, "System default")),
-        // Translators: no notification sound.
-        (NotificationSound::None, pgettext(locale, "sound", "None")),
     ];
+    // We-App's own synthesised tones.
+    choices.extend(
+        crate::settings::NotificationTone::ALL
+            .into_iter()
+            .map(|tone| (NotificationSound::Tone(tone), tone.label(locale))),
+    );
+    choices.push((NotificationSound::System, gettext(locale, "System default")));
+    // Translators: no notification sound.
+    choices.push((NotificationSound::None, pgettext(locale, "sound", "None")));
     let selected = match &current {
         NotificationSound::Custom(path) => path.file_name().map_or_else(
             || crate::i18n::gettext(locale, "Custom").into_owned(),
@@ -2385,6 +2391,11 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
         .show_ui(ui, |ui| {
             for (sound, name) in choices {
                 if ui.selectable_label(current == sound, name).clicked() {
+                    // Hear the choice as it is picked, as the play
+                    // button previews the current one.
+                    if !matches!(sound, NotificationSound::System | NotificationSound::None) {
+                        app.actions.push(Action::PreviewSound(sound.clone()));
+                    }
                     app.actions
                         .push(Action::SetNotificationSound { mention, sound });
                 }

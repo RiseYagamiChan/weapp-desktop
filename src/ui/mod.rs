@@ -1009,18 +1009,28 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
 
 /// The account switcher on the linking screen, once more than one
 /// account is here: below the brand bar at the left, in its own row
-/// under the logo. It used to float in the bar's row beside the logo
-/// (`accounts::corner`, 34 points tall in a 28-point bar), overlapping
-/// the strip and shoving the brand sideways.
+/// under the logo, with clear space under the bar's hairline. It used
+/// to float in the bar's row beside the logo (`accounts::corner`, 34
+/// points tall in a 28-point bar), overlapping the strip and shoving
+/// the brand sideways; anchored just under the bar it still sat in
+/// the titlebar strip below it (the caption buttons' row, or the
+/// macOS traffic lights'), touching that strip's foot. So it clears
+/// the bar and the strip, then leaves a gap of its own.
 fn login_account_avatar(app: &mut App, ctx: &egui::Context) {
     if !app.has_several_accounts() {
         return;
     }
     let inset = theme::traffic_light_inset(ctx);
+    // The strip `titlebar_strip` lays under the brand bar here.
+    let strip = if theme::macos_chrome(ctx) {
+        theme::titlebar_inset(ctx)
+    } else {
+        theme::caption_footprint(ctx).height
+    };
     egui::Area::new(egui::Id::unique("account-switcher-corner"))
         .anchor(
             Align2::LEFT_TOP,
-            vec2(14.0 + inset, theme::BRAND_BAR_HEIGHT + 12.0),
+            vec2(18.0 + inset, theme::BRAND_BAR_HEIGHT + strip + 20.0),
         )
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -1496,6 +1506,7 @@ mod idle_tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         });
         conversation.complete = true;
@@ -1555,6 +1566,7 @@ mod idle_tests {
                 edited: false,
                 mentions: Vec::new(),
                 forwarded: false,
+                forwarded_channel: None,
                 thumbnail: None,
             });
         }
@@ -1986,6 +1998,7 @@ mod idle_tests {
                 edited: false,
                 mentions: Vec::new(),
                 forwarded: false,
+                forwarded_channel: None,
                 thumbnail: None,
                 history_order: None,
             });

@@ -159,8 +159,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// One toast card: avatar, title with its "@" badge, the body under it,
-/// a close button, and the reply row when the toast may be answered.
+/// One toast card: avatar, title with its "@" badge, the body under
+/// it, and the reply row when the toast may be answered. There is no
+/// close button: dragging the card sideways past the threshold and
+/// letting go slides it out, as the desktop's own toasts dismiss.
 fn card(
     ui: &mut egui::Ui,
     toast: &mut DesktopToast,
@@ -170,7 +172,8 @@ fn card(
     now: Instant,
     events: &mut Vec<ToastEvent>,
 ) {
-    // A short slide in from the nearest edge, fading as it comes.
+    // A short slide in from the nearest edge, fading as it comes,
+    // plus wherever the reader has dragged the card.
     let entrance = toast.entrance(now);
     let slide = (1.0 - entrance) * 24.0;
     let offset = match position {
@@ -179,23 +182,42 @@ fn card(
         // The centre stack has no side to slide from; it only fades.
         ToastPosition::TopCenter => vec2(0.0, 0.0),
     };
+    let offset = vec2(offset.x + toast.drag_offset, 0.0);
+    // Fading as it is dragged away, so the dismissal reads before
+    // the card has fully left.
+    let drag_fade = 1.0 - (toast.drag_offset.abs() / TOAST_WIDTH).clamp(0.0, 0.85);
     ui.horizontal(|ui| {
         ui.add_space(STACK_PAD + offset.x);
         ui.vertical(|ui| {
-            ui.set_opacity(entrance);
+            ui.set_opacity(entrance * drag_fade);
             let card_rect =
                 egui::Rect::from_min_size(ui.cursor().min, vec2(TOAST_WIDTH, toast.card_height()));
-            // Registered before the card's own controls, so they stay on
-            // top of it: a click anywhere else on the card opens the chat.
+            // Registered before the card's own controls, so they stay
+            // on top of it: a click anywhere else on the card opens
+            // the chat, and dragging its background swipes it away.
+            // The reply field and send button, drawn after, keep
+            // their own drags and clicks.
             let click = ui.interact(
                 card_rect,
                 egui::Id::unique(("notification-toast", toast.id)),
-                Sense::click(),
+                Sense::click_and_drag(),
             );
-            if click.clicked() {
+            if click.drag_started() && !toast.exiting {
+                toast.dragging = true;
+            }
+            if toast.dragging {
+                toast.drag_offset += click.drag_delta().x;
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                if click.drag_stopped() {
+                    toast.release_drag();
+                }
+            } else if click.hovered() && !toast.exiting {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            if click.clicked() && !toast.exiting {
                 events.push(ToastEvent::Open(toast.id));
             }
-            let hovered = ui.rect_contains_pointer(card_rect);
+            let hovered = ui.rect_contains_pointer(card_rect) || toast.dragging;
             Frame::new()
                 .fill(palette.panel)
                 .stroke(Stroke::new(
@@ -238,7 +260,7 @@ fn card(
                                     &toast.title,
                                     theme::semibold(14.0),
                                     palette.text,
-                                    (ui.available_width() - badge - 30.0).max(40.0),
+                                    (ui.available_width() - badge).max(40.0),
                                     1,
                                 );
                                 let (rect, _) =
@@ -249,23 +271,6 @@ fn card(
                                         ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                                     widgets::mention_badge(ui, palette, rect.center());
                                 }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if theme::icon_button(
-                                            ui,
-                                            Icon::X,
-                                            16.0,
-                                            palette.secondary,
-                                            palette.text,
-                                            &crate::i18n::gettext(locale, "Close"),
-                                        )
-                                        .clicked()
-                                        {
-                                            events.push(ToastEvent::Close(toast.id));
-                                        }
-                                    },
-                                );
                             });
                             let body = widgets::line(
                                 ui,

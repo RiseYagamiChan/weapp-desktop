@@ -93,18 +93,39 @@ pub struct Release {
 }
 
 /// Bullet lines from a release body: the notes of THIS release only.
+///
+/// When the body carries a "Yang baru" heading (the shape
+/// `RELEASE_NOTES.md` is published in), only that section's bullets
+/// count, so download links or other lists the release page adds
+/// below it never leak into the popup. A body with no such heading
+/// keeps the old reading — every bullet — and a body with no bullets
+/// at all (the generic "Update We-App…" placeholder) yields none,
+/// which is what sends the popup to its bundled fallback.
 pub fn notes_from_body(body: &str) -> Vec<String> {
-    body.lines()
-        .filter_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("- ")
-                .or_else(|| line.strip_prefix("* "))
-                .or_else(|| line.strip_prefix("• "))
-                .map(|line| line.trim().to_owned())
-        })
-        .filter(|line| !line.is_empty())
-        .take(20)
-        .collect()
+    let bullet = |line: &str| {
+        let line = line.trim();
+        line.strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("• "))
+            .map(|line| line.trim().to_owned())
+            .filter(|line| !line.is_empty())
+    };
+    let heading = |line: &str| {
+        let line = line.trim().trim_start_matches('#').trim();
+        line.to_lowercase().starts_with("yang baru")
+    };
+    let mut lines = body.lines();
+    let section: Vec<&str> = if body.lines().any(heading) {
+        lines
+            .by_ref()
+            .skip_while(|line| !heading(line))
+            .skip(1)
+            .take_while(|line| !line.trim_start().starts_with('#'))
+            .collect()
+    } else {
+        lines.collect()
+    };
+    section.into_iter().filter_map(bullet).take(20).collect()
 }
 
 /// Where an update comes from. Only GitHub exists; the type stays so
@@ -240,23 +261,37 @@ impl Updater {
     /// folder the user cannot write to cannot, and says so instead of
     /// failing halfway through an install.
     pub fn installation(&self) -> Result<Installation, Unsupported> {
-        let executable = std::env::current_exe()
-            .map_err(|error| Unsupported(format!("We-App cannot find itself: {error}")))?;
-        let folder = executable
-            .parent()
-            .ok_or_else(|| Unsupported("We-App cannot find its folder.".into()))?;
-        let probe = folder.join(".weapp-update-probe");
-        match std::fs::write(&probe, b"") {
-            Ok(()) => {
-                let _ = std::fs::remove_file(&probe);
-                Ok(Installation {
-                    executable,
-                    kind: Kind::Portable,
-                })
+        // The release asset this updater installs is the Windows
+        // `We-App.exe`. On Linux and macOS there is no asset it may
+        // swap in — downloading the exe over a native binary would
+        // break the installation — so those copies only get the
+        // popup's "Download from GitHub" link, never a download.
+        #[cfg(not(windows))]
+        {
+            return Err(Unsupported(
+                "Automatic update is only available on Windows for now. Download the new version from GitHub.".into(),
+            ));
+        }
+        #[cfg(windows)]
+        {
+            let executable = std::env::current_exe()
+                .map_err(|error| Unsupported(format!("We-App cannot find itself: {error}")))?;
+            let folder = executable
+                .parent()
+                .ok_or_else(|| Unsupported("We-App cannot find its folder.".into()))?;
+            let probe = folder.join(".weapp-update-probe");
+            match std::fs::write(&probe, b"") {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&probe);
+                    Ok(Installation {
+                        executable,
+                        kind: Kind::Portable,
+                    })
+                }
+                Err(_) => Err(Unsupported(
+                    "We-App cannot update itself in this folder. Move it somewhere you can write to, or download the new version from GitHub.".into(),
+                )),
             }
-            Err(_) => Err(Unsupported(
-                "We-App cannot update itself in this folder. Move it somewhere you can write to, or download the new version from GitHub.".into(),
-            )),
         }
     }
 
@@ -405,10 +440,13 @@ impl Updater {
         }
         #[cfg(not(windows))]
         {
-            let _ = arguments;
-            std::fs::rename(&prepared.downloaded, current)?;
-            std::process::Command::new(current).spawn()?;
-            Ok(())
+            // Unreachable through `installation`/`download`, which
+            // refuse off Windows; refuse here too rather than ever
+            // rename a Windows executable over a native binary.
+            let _ = (arguments, current);
+            anyhow::bail!(
+                "Automatic update is only available on Windows for now. Download the new version from GitHub."
+            )
         }
     }
 }
@@ -425,6 +463,32 @@ mod tests {
         assert!(!is_newer("0.22.1", "0.22.1"));
         assert!(!is_newer("0.22.0", "0.22.1"));
         assert!(!is_newer("bukan versi", "0.22.1"));
+    }
+
+    #[test]
+    fn release_notes_come_from_the_yang_baru_section_only() {
+        let body = "Yang baru di We-App v0.24.0:\n\n- Satu\n- Dua\n\n## Download\n\n- Windows: We-App.exe\n- Linux: tar.gz\n";
+        assert_eq!(notes_from_body(body), ["Satu", "Dua"]);
+        let headed = "# Yang baru di versi ini\n\n* Satu\n\nCatatan lain.\n";
+        assert_eq!(notes_from_body(headed), ["Satu"]);
+    }
+
+    #[test]
+    fn a_generic_release_body_has_no_notes() {
+        // The placeholder the workflow used to publish: no bullets, so
+        // the popup falls back instead of showing an old list as new.
+        assert!(
+            notes_from_body(
+                "Update We-App. Yang baru bisa dilihat di popup update di dalam aplikasi."
+            )
+            .is_empty()
+        );
+        assert!(notes_from_body("").is_empty());
+    }
+
+    #[test]
+    fn bullets_without_a_heading_still_count() {
+        assert_eq!(notes_from_body("- Satu\n- Dua\n"), ["Satu", "Dua"]);
     }
 
     #[test]
