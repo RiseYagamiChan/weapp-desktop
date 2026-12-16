@@ -931,7 +931,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
 /// steps past the window buttons where the desktop puts them on the
 /// left (macOS traffic lights, GNOME caption buttons).
 fn brand_bar(app: &App, ui: &mut egui::Ui) {
-    const HEIGHT: f32 = 28.0;
+    const HEIGHT: f32 = theme::BRAND_BAR_HEIGHT;
     const LOGO: f32 = 16.0;
     let palette = app.palette;
     egui::Panel::top("weapp-brand-bar")
@@ -951,11 +951,21 @@ fn brand_bar(app: &App, ui: &mut egui::Ui) {
                 theme::semibold(12.0),
                 palette.text,
             );
-            ui.painter().rect_filled(
-                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 1.0), rect.max),
-                0.0,
-                palette.outline,
-            );
+            // The hairline stops before the window buttons at either end,
+            // so it never crosses them.
+            let footprint = theme::caption_footprint(ui.ctx());
+            let line_left = rect.left() + footprint.left.max(theme::traffic_light_inset(ui.ctx()));
+            let line_right = rect.right() - footprint.right;
+            if line_right > line_left {
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(
+                        egui::pos2(line_left, rect.bottom() - 1.0),
+                        egui::pos2(line_right, rect.bottom()),
+                    ),
+                    0.0,
+                    palette.outline,
+                );
+            }
         });
 }
 
@@ -1138,7 +1148,7 @@ fn window_chrome(app: &App, ui: &mut egui::Ui) {
             palette.secondary
         },
         button: palette.surface_hover,
-        header_height: theme::TOP_BAR_HEIGHT,
+        header_height: theme::BRAND_BAR_HEIGHT,
     };
     // Literal calls, so xgettext extracts each label.
     let minimize = crate::i18n::gettext(app.locale, "Minimize");

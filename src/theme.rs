@@ -626,6 +626,11 @@ pub const RADIUS_SMALL: u8 = 4;
 pub const FOCUS_STROKE_WIDTH: f32 = 1.0;
 pub const ROW_HEIGHT: f32 = 68.0;
 pub const TOP_BAR_HEIGHT: f32 = 60.0;
+/// The brand strip across the very top. The caption buttons We-App draws
+/// live in it, not in the header under it, so their footprint and glyphs
+/// are this tall: at [`TOP_BAR_HEIGHT`] they straddled the strip's
+/// hairline.
+pub const BRAND_BAR_HEIGHT: f32 = 28.0;
 
 pub fn regular(size: f32) -> egui::FontId {
     fastframe_fonts::Weight::Regular.font_id(size)
@@ -1575,7 +1580,7 @@ pub fn chrome_in_headers(ctx: &egui::Context) -> bool {
 }
 
 /// The room the caption buttons ZapFast draws take at each end of the top
-/// edge, beside a header [`TOP_BAR_HEIGHT`] tall. Zero on macOS (the traffic
+/// edge, in the brand strip ([`BRAND_BAR_HEIGHT`] tall). Zero on macOS (the traffic
 /// lights are [`traffic_light_inset`]), under the desktop's own title bar,
 /// and in full screen.
 pub fn caption_footprint(ctx: &egui::Context) -> fastframe_titlebar::Footprint {
@@ -1593,7 +1598,7 @@ pub fn caption_footprint(ctx: &egui::Context) -> fastframe_titlebar::Footprint {
     if cfg!(target_os = "macos") {
         return fastframe_titlebar::Footprint::default();
     }
-    fastframe_titlebar::footprint(ctx, TOP_BAR_HEIGHT)
+    fastframe_titlebar::footprint(ctx, BRAND_BAR_HEIGHT)
 }
 
 #[cfg(any(test, feature = "demo"))]
