@@ -418,6 +418,19 @@ fn show_list_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     );
 }
 
+/// `rect` moved the least distance that puts its top-left corner on
+/// the physical pixel grid at `pixels_per_point`, size unchanged.
+fn snap_to_pixels(rect: Rect, pixels_per_point: f32) -> Rect {
+    if pixels_per_point <= 0.0 {
+        return rect;
+    }
+    let min = egui::pos2(
+        (rect.left() * pixels_per_point).round() / pixels_per_point,
+        (rect.top() * pixels_per_point).round() / pixels_per_point,
+    );
+    Rect::from_min_size(min, rect.size())
+}
+
 /// One destination: its icon on a rounded plate, lit as the selected chat
 /// row is while the window shows it, with its name and shortcut in the
 /// tooltip, in a cell `height` points tall.
@@ -560,7 +573,15 @@ fn destination_button(
         _ => {}
     }
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
+    // On the physical pixel grid, as egui rounds its own filled rects:
+    // a plate centred between pixels (a fractional window height or
+    // scale) spreads its anti-aliased edge unevenly and resamples the
+    // glyph's texture off-grid, so the lit circle and its white glyph
+    // both read fuzzy. Snapping moves it half a pixel at most.
+    let plate = snap_to_pixels(
+        Rect::from_center_size(cell.center(), Vec2::splat(PLATE)),
+        ui.ctx().pixels_per_point(),
+    );
     let response = ui
         .interact(plate, destination_id(destination), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -649,6 +670,21 @@ fn destination_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plate between physical pixels snaps onto the grid, size
+    /// unchanged, so its edge and glyph stay crisp at fractional
+    /// scales.
+    #[test]
+    fn plate_snaps_to_physical_pixels() {
+        let plate = Rect::from_min_size(egui::pos2(6.3, 10.7), Vec2::splat(PLATE));
+        let snapped = snap_to_pixels(plate, 1.25);
+        assert_eq!(snapped.min, egui::pos2(6.4, 10.4));
+        assert_eq!(snapped.size(), plate.size());
+        assert_eq!(snap_to_pixels(plate, 1.0).min, egui::pos2(6.0, 11.0));
+        // Already on the grid: unmoved.
+        let on_grid = Rect::from_min_size(egui::pos2(6.4, 10.4), Vec2::splat(PLATE));
+        assert_eq!(snap_to_pixels(on_grid, 1.25), on_grid);
+    }
 
     fn app() -> (tempfile::TempDir, App) {
         let root = tempfile::tempdir().unwrap();

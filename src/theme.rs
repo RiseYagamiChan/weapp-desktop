@@ -1813,10 +1813,11 @@ impl AppIconStyle {
             let (from, to) = self.gradient(palette);
             paint_gradient_rounded(ui, plate, radius, from, to);
             if self == Self::Instagram {
-                // The gradient ring Instagram wraps its marks in.
+                // The gradient ring Instagram wraps its marks in,
+                // concentric with the plate's edge.
                 ui.painter().rect_stroke(
                     plate.shrink(0.75),
-                    radius,
+                    (radius - 0.75).max(0.0),
                     Stroke::new(1.5, Color32::from_rgb(0xfc, 0xaf, 0x45)),
                     egui::StrokeKind::Inside,
                 );
@@ -1836,8 +1837,15 @@ impl AppIconStyle {
 }
 
 /// Fills a rounded rect with a diagonal gradient, `from` at the
-/// top-left to `to` at the bottom-right, as a triangle fan around its
-/// centre so the corners stay truly round.
+/// top-left to `to` at the bottom-right.
+///
+/// The outline is tessellated as densely as egui tessellates its own
+/// circles and feathered one physical pixel into transparency, as
+/// egui anti-aliases its own shapes: a raw mesh gets neither from the
+/// tessellator, so a coarse unfeathered fan (the old 15° steps) left
+/// the WhatsApp and Telegram plates — full circles, diagonal edge
+/// everywhere — visibly aliased and fuzzy beside the feathered
+/// `rect_filled` plates of the other designs.
 pub fn paint_gradient_rounded(
     ui: &egui::Ui,
     rect: egui::Rect,
@@ -1845,9 +1853,44 @@ pub fn paint_gradient_rounded(
     from: Color32,
     to: Color32,
 ) {
-    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let mut points = Vec::with_capacity(28);
-    // One arc per corner, clockwise from the top-right.
+    let mesh = gradient_mesh(rect, radius, from, to, ui.ctx().pixels_per_point());
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+/// The mesh [`paint_gradient_rounded`] paints, split out so tests can
+/// hold its outline to a true circle with a feathered edge.
+fn gradient_mesh(
+    rect: egui::Rect,
+    radius: f32,
+    from: Color32,
+    to: Color32,
+    pixels_per_point: f32,
+) -> egui::Mesh {
+    let radius = radius
+        .min(rect.width() / 2.0)
+        .min(rect.height() / 2.0)
+        .max(0.0);
+    // Segments per corner, by the radius in physical pixels: the same
+    // cutoffs egui's tessellator uses for a circle quadrant, so a
+    // 20-point plate is a 64-gon whose chords sit well under a tenth
+    // of a pixel inside the true circle at any scale.
+    let radius_px = radius * pixels_per_point;
+    let steps = if radius_px <= 2.0 {
+        2
+    } else if radius_px <= 5.0 {
+        4
+    } else if radius_px < 18.0 {
+        8
+    } else if radius_px < 50.0 {
+        16
+    } else {
+        32
+    };
+    let mut points: Vec<egui::Pos2> = Vec::with_capacity(4 * (steps + 1));
+    // One arc per corner, clockwise from the top-right. Where the
+    // radius spans the whole rect the four centres coincide and the
+    // arcs meet end to end; the shared tangent points are kept once,
+    // as a repeated point would give the feather a zero-length edge.
     for (centre, start) in [
         (
             egui::pos2(rect.right() - radius, rect.top() + radius),
@@ -1863,27 +1906,35 @@ pub fn paint_gradient_rounded(
         ),
         (egui::pos2(rect.left() + radius, rect.top() + radius), 180.0),
     ] {
-        for step in 0..=6 {
-            let angle = (start + step as f32 * 15.0).to_radians();
-            points.push(centre + Vec2::new(angle.cos(), angle.sin()) * radius);
+        for step in 0..=steps {
+            let angle = (start + step as f32 * 90.0 / steps as f32).to_radians();
+            let point = centre + Vec2::new(angle.cos(), angle.sin()) * radius;
+            if points
+                .last()
+                .is_none_or(|last| last.distance_sq(point) > 1e-6)
+            {
+                points.push(point);
+            }
         }
     }
+    if points.len() > 1
+        && points
+            .first()
+            .is_some_and(|first| first.distance_sq(*points.last().unwrap()) <= 1e-6)
+    {
+        points.pop();
+    }
+    // The shade is affine in x and y, so it interpolates exactly
+    // whatever triangles fill the outline.
     let shade = |point: egui::Pos2| {
         let t = ((point.x - rect.left()) / rect.width().max(1.0)
             + (point.y - rect.top()) / rect.height().max(1.0))
             / 2.0;
         blend(from, to, t.clamp(0.0, 1.0))
     };
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.center(), shade(rect.center()));
-    for point in &points {
-        mesh.colored_vertex(*point, shade(*point));
-    }
-    for index in 0..points.len() {
-        let next = (index + 1) % points.len();
-        mesh.add_triangle(0, (index + 1) as u32, (next + 1) as u32);
-    }
-    ui.painter().add(egui::Shape::mesh(mesh));
+    // One physical pixel of feather, half inside the nominal edge
+    // and half out, exactly as egui fills its own shapes.
+    fastframe_ui::paint::fill_outline(&points, shade, 1.0 / pixels_per_point.max(0.01))
 }
 
 /// A vibrant surface in the theme's own colours: `base` pulled toward
@@ -2379,6 +2430,53 @@ mod tests {
                 Palette::dark().secondary
             );
         }
+    }
+
+    /// The lit plate's gradient is a true circle with a feathered
+    /// edge, not a coarse unfeathered polygon: WhatsApp's and
+    /// Telegram's 40-point plates tessellate to 64 outline points
+    /// (egui's own density for that radius), half the vertices fade
+    /// to clear one physical pixel across the nominal edge, and no
+    /// outline point repeats where the four corner arcs meet.
+    #[test]
+    fn gradient_plate_is_a_feathered_circle() {
+        let rect = egui::Rect::from_min_size(egui::pos2(6.0, 8.0), Vec2::splat(40.0));
+        for pixels_per_point in [1.0, 1.25, 1.5, 2.0] {
+            let mesh = gradient_mesh(
+                rect,
+                20.0,
+                Color32::from_rgb(0x25, 0xd3, 0x66),
+                Color32::from_rgb(0x00, 0xa8, 0x84),
+                pixels_per_point,
+            );
+            // Two vertices per outline point: the shaded inner edge
+            // and its clear feather partner.
+            assert_eq!(mesh.vertices.len(), 128, "ppp {pixels_per_point}");
+            let feather = 0.5 / pixels_per_point;
+            for pair in mesh.vertices.chunks_exact(2) {
+                let (inner, outer) = (pair[0], pair[1]);
+                assert!(inner.color.a() > 0);
+                assert_eq!(outer.color, Color32::TRANSPARENT);
+                let inner_radius = inner.pos.distance(rect.center());
+                let outer_radius = outer.pos.distance(rect.center());
+                assert!(
+                    (inner_radius - (20.0 - feather)).abs() < 0.02,
+                    "inner {inner_radius} at ppp {pixels_per_point}"
+                );
+                assert!(
+                    (outer_radius - (20.0 + feather)).abs() < 0.02,
+                    "outer {outer_radius} at ppp {pixels_per_point}"
+                );
+            }
+        }
+        // A squircle plate (Discord) feathers the same way.
+        let mesh = gradient_mesh(rect, 40.0 * 0.32, Color32::WHITE, Color32::BLACK, 1.25);
+        assert!(mesh.vertices.len() > 64);
+        assert!(
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color == Color32::TRANSPARENT)
+        );
     }
 
     /// Bubble contents stay readable for every palette, custom ones included.

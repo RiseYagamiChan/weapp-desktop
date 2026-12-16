@@ -529,8 +529,9 @@ fn set_viewer_state<T: Clone + Send + Sync + 'static>(
 /// The height of the viewer's bottom action bar.
 const BOTTOM_BAR: f32 = 56.0;
 
-/// What the viewer is doing under the post: nothing, listing who saw our
-/// post, editing its words, or asking before deleting it.
+/// What the viewer is doing besides the post: nothing, listing who saw our
+/// post (a sheet over the post, as on the phone), editing its words, or
+/// asking before deleting it (both under the post).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ViewerPanel {
     None,
@@ -543,8 +544,8 @@ impl ViewerPanel {
     fn height(self, status: &StatusUpdate) -> f32 {
         match self {
             ViewerPanel::None => 0.0,
-            // A title and up to four viewers; the rest scroll.
-            ViewerPanel::Viewers => 40.0 + 48.0 * status.viewers.len().clamp(1, 4) as f32,
+            // A grab handle, a title and up to four viewers; the rest scroll.
+            ViewerPanel::Viewers => 56.0 + 48.0 * status.viewers.len().clamp(1, 4) as f32,
             ViewerPanel::Edit => 172.0,
             ViewerPanel::ConfirmDelete => 64.0,
         }
@@ -571,20 +572,65 @@ fn set_open_panel(ctx: &egui::Context, status_id: &str, panel: ViewerPanel) {
     set_viewer_state(ctx, "status-panel", status_id, value);
 }
 
+/// Steps to the next post, carrying on into the next poster's run (in the
+/// list's order) at the end of this one, as on the phone. Opening a poster
+/// lands on their first post, which is where carrying on starts.
+fn step_next(actions: &mut Vec<Action>, index: usize, count: usize, next: Option<&ChatId>) {
+    if index + 1 < count {
+        actions.push(Action::NextStatus);
+    } else if let Some(next) = next {
+        actions.push(Action::OpenStatusSender(next.clone()));
+    }
+}
+
+/// Steps to the previous post, carrying on into the previous poster's run
+/// at the start of this one, landing on their last post: opening them lands
+/// on their first, and the steps after it (applied in order) walk to the end.
+fn step_previous(actions: &mut Vec<Action>, index: usize, previous: Option<&(ChatId, usize)>) {
+    if index > 0 {
+        actions.push(Action::PreviousStatus);
+    } else if let Some((sender, count)) = previous {
+        actions.push(Action::OpenStatusSender(sender.clone()));
+        actions.extend(std::iter::repeat_n(
+            Action::NextStatus,
+            count.saturating_sub(1),
+        ));
+    }
+}
+
+/// Where the viewers sheet sits: along the card's foot, overlaying the post
+/// instead of pushing it up, and never covering the whole card, so a strip
+/// of the post stays visible (and clickable) above it.
+fn viewers_sheet_rect(card: Rect, wanted: f32) -> Rect {
+    let height = wanted.min(card.height() * 0.85).max(0.0);
+    Rect::from_min_max(pos2(card.left(), card.bottom() - height), card.max)
+}
+
 /// The poster's run of statuses, one at a time, with a bar for each.
 fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     let palette = viewer_palette(&app.palette);
     let locale = app.locale;
     let groups = grouped(&app.statuses);
-    let Some(group) = groups
-        .into_iter()
-        .find(|group| group.sender == sender && !group.statuses.is_empty())
+    let Some(position) = groups
+        .iter()
+        .position(|group| group.sender == sender && !group.statuses.is_empty())
     else {
         // The poster's statuses expired or were revoked: the page closes the
         // viewer after drawing, as it applies every action.
         app.actions.push(Action::CloseStatusViewer);
         return;
     };
+    // The runs either side in the list's order, for carrying on past either
+    // end of this one. The previous run's length is kept so stepping back
+    // into it can land on its last post.
+    let previous = position
+        .checked_sub(1)
+        .map(|before| (groups[before].sender.clone(), groups[before].statuses.len()));
+    let next = groups.get(position + 1).map(|group| group.sender.clone());
+    let group = groups
+        .into_iter()
+        .nth(position)
+        .expect("the position was just found");
     // A local clamp keeps the drawing safe; the stored position is
     // normalized where actions are applied.
     let index = app.status_index.min(group.statuses.len() - 1);
@@ -624,10 +670,18 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         progress(ui, &palette, group.statuses.len(), index);
         ui.add_space(GAP);
         let panel_height = panel.height(&status);
+        // The viewers sheet overlays the card, so only the panels that sit
+        // under the post take room from it; the card keeps its full height
+        // while the sheet is up, as on the phone.
+        let below_height = if panel == ViewerPanel::Viewers {
+            0.0
+        } else {
+            panel_height
+        };
         let card_height = (ui.available_height()
             - BOTTOM_BAR
-            - panel_height
-            - GAP * if panel_height > 0.0 { 2.0 } else { 1.0 })
+            - below_height
+            - GAP * if below_height > 0.0 { 2.0 } else { 1.0 })
         .max(0.0);
         let (card, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), card_height), Sense::hover());
@@ -655,7 +709,9 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
             .clicked()
         };
         let inset = GAP + ARROW / 2.0;
-        if index > 0
+        // The arrows stay at either end of a run while another poster's run
+        // lies that way, so stepping carries on into it.
+        if (index > 0 || previous.is_some())
             && arrow(
                 ui,
                 pos2(card.left() + inset, card.center().y),
@@ -663,9 +719,9 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
                 gettext(locale, "Previous").as_ref(),
             )
         {
-            actions.push(Action::PreviousStatus);
+            step_previous(&mut actions, index, previous.as_ref());
         }
-        if index + 1 < group.statuses.len()
+        if (index + 1 < group.statuses.len() || next.is_some())
             && arrow(
                 ui,
                 pos2(card.right() - inset, card.center().y),
@@ -673,9 +729,39 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
                 gettext(locale, "Next").as_ref(),
             )
         {
-            actions.push(Action::NextStatus);
+            step_next(&mut actions, index, group.statuses.len(), next.as_ref());
         }
-        if panel_height > 0.0 {
+        if panel == ViewerPanel::Viewers {
+            // A bottom sheet over the post, as on the phone: the post above
+            // it dims, and clicking that dimmed strip (or the sheet's Close,
+            // or the viewers button again) puts the sheet away. Drawn after
+            // the arrows, so it covers them and takes their clicks.
+            let sheet = viewers_sheet_rect(card, panel_height);
+            ui.painter().rect_filled(
+                card,
+                egui::CornerRadius::same(CARD_RADIUS),
+                Color32::from_black_alpha(100),
+            );
+            let scrim = Rect::from_min_max(card.min, pos2(card.right(), sheet.top()));
+            if ui
+                .interact(
+                    scrim,
+                    egui::Id::unique(("status-viewers-scrim", &status.id)),
+                    Sense::click(),
+                )
+                .clicked()
+            {
+                set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+            }
+            // The sheet itself swallows clicks, so they never reach the post
+            // (a video's play/pause) underneath it.
+            ui.interact(
+                sheet,
+                egui::Id::unique(("status-viewers-sheet", &status.id)),
+                Sense::click(),
+            );
+            viewer_panel(app, ui, sheet, &palette, &status, panel, &mut actions);
+        } else if panel_height > 0.0 {
             ui.add_space(GAP);
             let (area, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), panel_height), Sense::hover());
@@ -686,14 +772,14 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
             ui.allocate_exact_size(vec2(ui.available_width(), BOTTOM_BAR), Sense::hover());
         bottom_bar(app, ui, bar, &palette, &status, &title, panel, &mut actions);
     });
-    // Arrow keys step through the run while no field holds the keyboard.
+    // Arrow keys step through the run (and on into the neighbouring runs)
+    // while no field holds the keyboard.
     if !ui.memory(|memory| memory.focused().is_some()) {
-        if ui.input(|input| input.key_pressed(Key::ArrowRight)) && index + 1 < group.statuses.len()
-        {
-            actions.push(Action::NextStatus);
+        if ui.input(|input| input.key_pressed(Key::ArrowRight)) {
+            step_next(&mut actions, index, group.statuses.len(), next.as_ref());
         }
-        if ui.input(|input| input.key_pressed(Key::ArrowLeft)) && index > 0 {
-            actions.push(Action::PreviousStatus);
+        if ui.input(|input| input.key_pressed(Key::ArrowLeft)) {
+            step_previous(&mut actions, index, previous.as_ref());
         }
     }
     app.actions.extend(actions);
@@ -851,7 +937,8 @@ fn bottom_bar(
     set_viewer_state::<String>(ui.ctx(), "status-reply-draft", &status.id, Some(draft));
 }
 
-/// The panel under the post, above the bottom bar.
+/// The viewer's panel: the viewers as a sheet over the post's foot, the
+/// rest under the post, above the bottom bar.
 fn viewer_panel(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -862,23 +949,64 @@ fn viewer_panel(
     actions: &mut Vec<Action>,
 ) {
     let locale = app.locale;
-    ui.painter()
-        .rect_filled(area, egui::CornerRadius::same(CARD_RADIUS), palette.surface);
+    let sheet = panel == ViewerPanel::Viewers;
+    // A sheet's top corners round more than the card's, its foot follows the
+    // card's corners, and a grab handle sits along its top, as on the phone.
+    let corners = if sheet {
+        egui::CornerRadius {
+            nw: 16,
+            ne: 16,
+            sw: CARD_RADIUS,
+            se: CARD_RADIUS,
+        }
+    } else {
+        egui::CornerRadius::same(CARD_RADIUS)
+    };
+    ui.painter().rect_filled(area, corners, palette.surface);
+    if sheet {
+        let handle =
+            Rect::from_center_size(pos2(area.center().x, area.top() + 9.0), vec2(36.0, 4.0));
+        ui.painter().rect_filled(handle, 2.0, palette.dim);
+    }
+    let contents = if sheet {
+        Rect::from_min_max(
+            pos2(area.left() + 14.0, area.top() + 18.0),
+            pos2(area.right() - 14.0, area.bottom() - 10.0),
+        )
+    } else {
+        area.shrink2(vec2(14.0, 10.0))
+    };
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(area.shrink2(vec2(14.0, 10.0)))
+            .max_rect(contents)
             .layout(Layout::top_down(Align::Min)),
     );
     let ui = &mut child;
     match panel {
         ViewerPanel::None => {}
         ViewerPanel::Viewers => {
-            theme::text(
-                ui,
-                gettext(locale, "Seen by").into_owned(),
-                theme::semibold(14.0),
-                palette.text,
-            );
+            ui.horizontal(|ui| {
+                theme::text(
+                    ui,
+                    gettext(locale, "Seen by").into_owned(),
+                    theme::semibold(14.0),
+                    palette.text,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::X,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Close").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        set_open_panel(ui.ctx(), &status.id, ViewerPanel::None);
+                    }
+                });
+            });
             if status.viewers.is_empty() {
                 ui.add_space(6.0);
                 theme::text(
@@ -1700,6 +1828,65 @@ mod tests {
             let [red, green, blue, _] = stage.panel.to_srgba_unmultiplied();
             assert!(red < 90 && green < 90 && blue < 90, "dark stage");
         }
+    }
+
+    /// Stepping past either end of a run carries on into the neighbouring
+    /// poster's run: forward onto their first post, back onto their last.
+    #[test]
+    fn stepping_past_a_run_carries_on_into_the_next_poster() {
+        let next: ChatId = "bob@s.whatsapp.net".into();
+        let previous: (ChatId, usize) = ("ada@s.whatsapp.net".into(), 3);
+
+        let mut actions = Vec::new();
+        step_next(&mut actions, 0, 2, Some(&next));
+        assert_eq!(actions, [Action::NextStatus], "inside the run");
+
+        let mut actions = Vec::new();
+        step_next(&mut actions, 1, 2, Some(&next));
+        assert_eq!(
+            actions,
+            [Action::OpenStatusSender(next.clone())],
+            "the end of a run opens the next poster at their first post"
+        );
+
+        let mut actions = Vec::new();
+        step_next(&mut actions, 1, 2, None);
+        assert!(actions.is_empty(), "the last run ends the stepping");
+
+        let mut actions = Vec::new();
+        step_previous(&mut actions, 1, Some(&previous));
+        assert_eq!(actions, [Action::PreviousStatus], "inside the run");
+
+        let mut actions = Vec::new();
+        step_previous(&mut actions, 0, Some(&previous));
+        assert_eq!(
+            actions,
+            [
+                Action::OpenStatusSender(previous.0.clone()),
+                Action::NextStatus,
+                Action::NextStatus,
+            ],
+            "the start of a run opens the previous poster at their last post"
+        );
+
+        let mut actions = Vec::new();
+        step_previous(&mut actions, 0, None);
+        assert!(actions.is_empty(), "the first run starts the stepping");
+    }
+
+    /// The viewers sheet overlays the card's foot without covering it all,
+    /// however many viewers it wants room for.
+    #[test]
+    fn the_viewers_sheet_overlays_the_cards_foot() {
+        let card = Rect::from_min_size(pos2(20.0, 40.0), vec2(400.0, 600.0));
+        let sheet = viewers_sheet_rect(card, 248.0);
+        assert_eq!(sheet.bottom(), card.bottom());
+        assert_eq!(sheet.left(), card.left());
+        assert_eq!(sheet.right(), card.right());
+        assert_eq!(sheet.height(), 248.0);
+        let capped = viewers_sheet_rect(card, 10_000.0);
+        assert!(capped.height() < card.height(), "a strip of post stays");
+        assert_eq!(capped.bottom(), card.bottom());
     }
 
     #[test]
