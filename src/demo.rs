@@ -1843,6 +1843,8 @@ fn statuses_sample(app: &mut App) {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         }
     };
     let picture = |path: Option<std::path::PathBuf>, caption: Option<&str>| {
@@ -1938,6 +1940,8 @@ fn rtl_statuses_sample(app: &mut App) {
         download_failed: false,
         group: None,
         viewers: Vec::new(),
+        deleted: false,
+        tagged_groups: Vec::new(),
     };
     app.statuses.retain(|status| status.sender != SAMPLES[3].id);
     app.statuses
@@ -3388,6 +3392,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     version: "99.0.0".to_owned(),
                     url: "https://github.com/crmne/zapfast/releases/latest".to_owned(),
                     published_at: None,
+                    notes: Vec::new(),
                 });
                 app.show_update = true;
                 let installation = Installation {
