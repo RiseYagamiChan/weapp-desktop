@@ -1,10 +1,19 @@
-//! Meta AI messages.
+//! Meta AI / Muse messages.
 //!
 //! A message that invokes Meta AI arrives wrapped in `bot_invoke_message`, and
-//! Meta AI answers with a `rich_response_message`: a list of parts, each text,
+//! the bot answers with a `rich_response_message`: a list of parts, each text,
 //! code, a table, a formula, an image, or a map. The parts that are text at
 //! heart become one text message, code in a WhatsApp monospace block; a reply
 //! with none of them shows as an unsupported message rather than vanishing.
+//!
+//! Newer bot replies (Muse among them) may carry no readable submessages at
+//! all: the whole answer then rides in `unifiedResponse.data`, a JSON
+//! document (`{"response_id": …, "sections": […]}`) either raw or
+//! base64-encoded, whose sections hold `view_model.primitive` text
+//! (`GenAIMarkdownTextUXPrimitive` and friends). That used to read as
+//! "Tidak didukung: Meta AI reply" here; [`unified_text`] now digs the text
+//! out of it. A forwarded bot answer may also arrive wrapped in
+//! `botForwardedMessage`, peeled like the invocation wrapper.
 
 use super::*;
 use whatsapp_rust::waproto::whatsapp::AIRichResponseMessage;
@@ -22,17 +31,159 @@ pub(super) fn invoked(base: &wa::Message) -> Option<&wa::Message> {
         .map(|inner| inner.base_message())
 }
 
+/// The message inside a forwarded bot answer (`botForwardedMessage`),
+/// unwrapped the same way.
+pub(super) fn forwarded(base: &wa::Message) -> Option<&wa::Message> {
+    base.bot_forwarded_message
+        .as_option()
+        .and_then(|wrapper| wrapper.message.as_option())
+        .map(|inner| inner.base_message())
+}
+
 /// A rich response as the text it reads as.
 pub(super) fn content(reply: &AIRichResponseMessage) -> Content {
     let parts: Vec<String> = reply.submessages.iter().filter_map(part).collect();
-    if parts.is_empty() {
-        return Content::Unsupported {
-            what: UNREADABLE.to_owned(),
+    if !parts.is_empty() {
+        return Content::Text {
+            text: parts.join("\n\n"),
+            preview: None,
         };
     }
-    Content::Text {
-        text: parts.join("\n\n"),
-        preview: None,
+    // No readable submessages: the answer may live only in the unified
+    // response (the newer Muse/Meta AI shape), or in the copy of it kept
+    // for the original recipient.
+    for unified in [
+        reply.unified_response.as_option(),
+        reply.original_recipient_metadata.as_option(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(text) = unified.data.as_deref().and_then(unified_text) {
+            return Content::Text {
+                text,
+                preview: None,
+            };
+        }
+    }
+    Content::Unsupported {
+        what: UNREADABLE.to_owned(),
+    }
+}
+
+/// The text of a unified response body: JSON, raw or base64-encoded,
+/// holding `sections` of view models whose primitives carry the words.
+/// Unknown primitives are skipped, never guessed at; a body with no
+/// readable text at all is `None`, so the placeholder still shows.
+fn unified_text(data: &[u8]) -> Option<String> {
+    use base64::Engine;
+    let json: serde_json::Value = serde_json::from_slice(data).ok().or_else(|| {
+        let text = std::str::from_utf8(data).ok()?.trim();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(text))
+            .ok()?;
+        serde_json::from_slice(&decoded).ok()
+    })?;
+    let mut parts = Vec::new();
+    collect_unified(&json, &mut parts);
+    // The same words can ride twice (a section and its embedded screen);
+    // keep the first copy of each part, in order.
+    let mut seen = std::collections::HashSet::new();
+    parts.retain(|part| seen.insert(part.clone()));
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// Walks a unified response collecting readable text in document order:
+/// markdown/label/text primitives, table cells row by row, and code.
+/// HTML primitives are markup for a webview, not words, and are skipped.
+fn collect_unified(value: &serde_json::Value, parts: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_unified(item, parts);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let kind = map
+                .get("__typename")
+                .and_then(|kind| kind.as_str())
+                .unwrap_or_default();
+            if kind.contains("Html") || kind.contains("HTML") {
+                return;
+            }
+            if kind.contains("Table") {
+                if let Some(rows) = map.get("rows").and_then(|rows| rows.as_array()) {
+                    let lines: Vec<String> = rows
+                        .iter()
+                        .filter_map(|row| {
+                            let cells = row
+                                .get("markdown_cells")
+                                .or_else(|| row.get("cells"))
+                                .and_then(|cells| cells.as_array())?;
+                            let cells: Vec<&str> = cells
+                                .iter()
+                                .filter_map(|cell| {
+                                    cell.as_str()
+                                        .or_else(|| cell.get("text").and_then(|t| t.as_str()))
+                                })
+                                .collect();
+                            (!cells.is_empty()).then(|| cells.join(" | "))
+                        })
+                        .collect();
+                    if !lines.is_empty() {
+                        parts.push(lines.join("\n"));
+                        return;
+                    }
+                }
+            }
+            if kind.contains("Code") {
+                if let Some(code) = map
+                    .get("code")
+                    .or_else(|| map.get("code_content"))
+                    .and_then(|code| code.as_str())
+                    .filter(|code| !code.trim().is_empty())
+                {
+                    parts.push(format!("```\n{}\n```", code.trim_matches('\n')));
+                    return;
+                }
+            }
+            // A text-bearing primitive: its `text` is the words. Other
+            // objects (sections, view models, citations, sources) are
+            // walked through, but their own stray `text` fields (a source
+            // title, a chip label) are not the answer.
+            let text_bearing = kind.contains("MarkdownText")
+                || kind.contains("TextPrimitive")
+                || kind.contains("LabelPrimitive")
+                || kind.is_empty() && map.contains_key("primitive");
+            if text_bearing
+                && let Some(text) = map
+                    .get("text")
+                    .and_then(|text| text.as_str())
+                    .filter(|text| !text.trim().is_empty())
+            {
+                parts.push(text.trim_end().to_owned());
+            }
+            for (key, child) in map {
+                // Citations/sources and suggested prompts are furniture
+                // around the answer, not the answer.
+                if matches!(
+                    key.as_str(),
+                    "trusted_sources"
+                        | "sources"
+                        | "citations"
+                        | "suggested_prompts"
+                        | "inline_entities"
+                        | "response_id"
+                ) {
+                    continue;
+                }
+                if key != "text" {
+                    collect_unified(child, parts);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -81,6 +232,43 @@ fn part(part: &AIRichResponseSubMessage) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
     {
         pieces.push(text.trim_end().to_owned());
+    }
+    if let Some(map) = part.map_metadata.as_option() {
+        let pins: Vec<String> = map
+            .annotations
+            .iter()
+            .filter_map(|pin| {
+                let title = pin.title.as_deref().filter(|t| !t.trim().is_empty());
+                let body = pin.body.as_deref().filter(|t| !t.trim().is_empty());
+                match (title, body) {
+                    (Some(title), Some(body)) => Some(format!("{title}: {body}")),
+                    (Some(title), None) => Some(title.to_owned()),
+                    (None, Some(body)) => Some(body.to_owned()),
+                    (None, None) => None,
+                }
+            })
+            .collect();
+        if !pins.is_empty() {
+            pieces.push(pins.join("\n"));
+        }
+    }
+    if let Some(items) = part.content_items_metadata.as_option() {
+        let titles: Vec<String> = items
+            .items_metadata
+            .iter()
+            .filter_map(|item| match &item.ai_rich_response_content_item {
+                Some(
+                    whatsapp_rust::waproto::whatsapp::ai_rich_response_content_items_metadata::ai_rich_response_content_item_metadata::AiRichResponseContentItem::ReelItem(reel),
+                ) => reel
+                    .title
+                    .clone()
+                    .filter(|title| !title.trim().is_empty()),
+                _ => None,
+            })
+            .collect();
+        if !titles.is_empty() {
+            pieces.push(titles.join("\n"));
+        }
     }
     if let Some(text) = part
         .image_metadata
@@ -249,6 +437,63 @@ mod tests {
             Some(Content::text("@Meta AI what is a moth?"))
         );
         assert_eq!(mentioned_of(&invocation), ["fixture@bot"]);
+    }
+
+    #[test]
+    fn a_unified_only_reply_reads_as_text_raw_or_base64() {
+        use base64::Engine;
+        let body = serde_json::json!({
+            "response_id": "fixture",
+            "sections": [
+                {"__typename": "GenAIUnifiedResponseSection",
+                 "view_model": {"__typename": "GenAISingleLayoutViewModel",
+                   "primitive": {"__typename": "GenAIMarkdownTextUXPrimitive",
+                                 "text": "Halo dari Muse"}}},
+                {"view_model": {"primitives": [
+                   {"__typename": "GenAIMarkdownTextUXPrimitive", "text": "Baris kedua"}]}},
+            ],
+            "trusted_sources": [{"text": "bukan jawaban"}],
+        })
+        .to_string();
+        for data in [
+            body.clone().into_bytes(),
+            base64::engine::general_purpose::STANDARD
+                .encode(&body)
+                .into_bytes(),
+        ] {
+            let message = {
+                let mut proto = wa::Message::default();
+                proto.rich_response_message = MessageField::some({
+                    let mut proto = AIRichResponseMessage::default();
+                    proto.unified_response = MessageField::some({
+                        let mut proto =
+                            whatsapp_rust::waproto::whatsapp::AIRichResponseUnifiedResponse::default();
+                        proto.data = Some(data);
+                        proto
+                    });
+                    proto
+                });
+                proto
+            };
+            assert_eq!(
+                classify(&message),
+                Some(Content::text("Halo dari Muse\n\nBaris kedua"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_forwarded_bot_reply_is_unwrapped() {
+        let message = {
+            let mut proto = wa::Message::default();
+            proto.bot_forwarded_message = MessageField::some({
+                let mut proto = wa::message::FutureProofMessage::default();
+                proto.message = MessageField::some(reply(vec![text("Jawaban")]));
+                proto
+            });
+            proto
+        };
+        assert_eq!(classify(&message), Some(Content::text("Jawaban")));
     }
 
     #[test]

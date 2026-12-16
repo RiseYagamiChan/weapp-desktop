@@ -1862,6 +1862,7 @@ pub enum Event {
     UpdateAvailable {
         version: String,
         url: String,
+        notes: Vec<String>,
     },
     UpdateSupport(Result<crate::updates::Installation, String>),
     UpdateProgress {

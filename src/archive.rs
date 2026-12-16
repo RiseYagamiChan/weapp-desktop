@@ -186,7 +186,11 @@ CREATE TABLE IF NOT EXISTS statuses (
     raw BLOB,
     download_failed INTEGER NOT NULL DEFAULT 0,
     -- The group a group status belongs to; NULL for an ordinary status.
-    group_chat TEXT
+    group_chat TEXT,
+    -- Anti-delete: retracted by its poster, kept here marked deleted.
+    deleted INTEGER NOT NULL DEFAULT 0,
+    -- Groups tagged in a personal status, as a JSON list of names.
+    tagged_groups TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS statuses_by_sender_time ON statuses (sender, timestamp);
 -- Who saw one of our own status posts, from its read receipts. One row per
@@ -375,6 +379,10 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("statuses", "download_failed", "INTEGER NOT NULL DEFAULT 0"),
     // The group a group status belongs to; NULL for an ordinary status.
     ("statuses", "group_chat", "TEXT"),
+    // Anti-delete status: retracted, but kept marked deleted.
+    ("statuses", "deleted", "INTEGER NOT NULL DEFAULT 0"),
+    // Groups tagged in a personal status, JSON list of names.
+    ("statuses", "tagged_groups", "TEXT NOT NULL DEFAULT '[]'"),
     // The broadcast list a received message came through, for its receipts.
     ("messages", "broadcast_list", "TEXT"),
     // WhatsApp Community hierarchy metadata on group chats.
@@ -421,16 +429,13 @@ enum Reactions {
 }
 
 /// Whether a merge may replace this content with another copy's: an
-/// unsupported or unreadable placeholder, or a phone-only one other than
-/// view-once, which is the message's final state on a linked device.
+/// unsupported or unreadable placeholder, or a phone-only one. A
+/// view-once placeholder counts too (anti view-once): a copy that
+/// arrived whole beats the placeholder, never the other way round.
 fn replaceable(content: &Content) -> bool {
     matches!(
         content,
-        Content::Unsupported { .. }
-            | Content::PhoneOnly {
-                view_once: false,
-                ..
-            }
+        Content::Unsupported { .. } | Content::PhoneOnly { .. }
     )
 }
 
@@ -1908,8 +1913,8 @@ impl Archive {
     ///
     /// Content this build cannot read, which a newer build wrote, is kept as
     /// it is. Otherwise a deletion for everyone on either copy stands; real
-    /// content beats a placeholder (unsupported or unreadable, or phone-only
-    /// other than view-once, which is final), together with its raw
+    /// content beats a placeholder (unsupported, unreadable, or
+    /// phone-only, view-once included), together with its raw
     /// message; and a file either copy downloaded stays. With
     /// [`Reactions::Both`] the reactions of both copies are kept, one per
     /// person; with [`Reactions::Kept`] they stay as the upsert left them.
@@ -3491,15 +3496,20 @@ impl Archive {
         }
         let content = serde_json::to_string(&status.content)
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        let tagged = serde_json::to_string(&status.tagged_groups)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         self.connection.execute(
-            "INSERT INTO statuses (id, sender, sender_name, timestamp, from_me, content, background, viewed, group_chat)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO statuses (id, sender, sender_name, timestamp, from_me, content, background, viewed, group_chat, deleted, tagged_groups)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                 sender_name = COALESCE(excluded.sender_name, statuses.sender_name),
                 content = excluded.content,
                 background = COALESCE(excluded.background, statuses.background),
                 group_chat = COALESCE(excluded.group_chat, statuses.group_chat),
-                viewed = statuses.viewed",
+                viewed = statuses.viewed,
+                deleted = MAX(statuses.deleted, excluded.deleted),
+                tagged_groups = CASE WHEN excluded.tagged_groups = '[]'
+                    THEN statuses.tagged_groups ELSE excluded.tagged_groups END",
             params![
                 status.id,
                 status.sender,
@@ -3510,6 +3520,8 @@ impl Archive {
                 status.background.map(i64::from),
                 i64::from(status.viewed),
                 status.group,
+                i64::from(status.deleted),
+                tagged,
             ],
         )?;
         Ok(())
@@ -3518,7 +3530,7 @@ impl Archive {
     /// Every status update in the archive, newest first, our own carrying
     /// who has seen them.
     pub fn statuses(&self) -> Result<Vec<StatusUpdate>> {
-        let mut statuses = self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat FROM statuses ORDER BY timestamp DESC")?;
+        let mut statuses = self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups FROM statuses ORDER BY timestamp DESC")?;
         let mut viewers = self.all_status_viewers()?;
         for status in &mut statuses {
             if let Some(seen_by) = viewers.remove(&status.id) {
@@ -3533,7 +3545,7 @@ impl Archive {
         let mut status = self
             .connection
             .query_row(
-                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat FROM statuses WHERE id = ?1",
+                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups FROM statuses WHERE id = ?1",
                 params![id],
                 status_row,
             )
@@ -3685,6 +3697,16 @@ impl Archive {
         Ok(())
     }
 
+    /// Anti-delete: marks one status update retracted by its poster,
+    /// keeping the post itself in the feed, marked deleted, until it
+    /// expires. Returns whether the post was here to mark.
+    pub fn mark_status_deleted(&self, id: &str) -> Result<bool> {
+        let changed = self
+            .connection
+            .execute("UPDATE statuses SET deleted = 1 WHERE id = ?1", params![id])?;
+        Ok(changed > 0)
+    }
+
     /// Marks one status update as seen on this device.
     pub fn mark_status_viewed(&self, id: &str) -> Result<()> {
         self.connection
@@ -3809,13 +3831,17 @@ fn saved_name(name: Option<String>) -> Option<String> {
 
 /// The file a status post downloads: its picture or its video.
 fn status_media(content: &Content) -> Option<&Media> {
-    match content {
+    match content.effective() {
         Content::Image { media, .. } | Content::Video { media, .. } => Some(media),
         _ => None,
     }
 }
 
 fn status_media_mut(content: &mut Content) -> Option<&mut Media> {
+    // A deleted-kept post wraps its original; the file is inside it.
+    if let Content::RevokedKept { original } | Content::ViewOnceKept { original } = content {
+        return status_media_mut(original);
+    }
     match content {
         Content::Image { media, .. } | Content::Video { media, .. } => Some(media),
         _ => None,
@@ -3844,6 +3870,8 @@ fn status_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StatusUpdate> {
         group: row.get(9)?,
         // Filled by `status`/`statuses` from `status_viewers`.
         viewers: Vec::new(),
+        deleted: row.get::<_, i64>(10)? != 0,
+        tagged_groups: serde_json::from_str(&row.get::<_, String>(11)?).unwrap_or_default(),
     })
 }
 
@@ -7578,8 +7606,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// A view-once message is final on a linked device: an older copy filed
-    /// as a plain attachment does not replace it.
+    /// Anti view-once: a copy that arrived whole (openable media) beats
+    /// the view-once placeholder a linked device was first given.
     #[test]
     fn a_privacy_id_merge_keeps_a_view_once_placeholder() {
         let once = Content::PhoneOnly {
@@ -7607,14 +7635,15 @@ pub(crate) mod tests {
             };
         });
         archive.put_lid("9", "1").unwrap();
-        assert_eq!(
+        let _ = &once;
+        assert!(matches!(
             archive
                 .message("1@s.whatsapp.net", "m")
                 .unwrap()
                 .unwrap()
                 .content,
-            once
-        );
+            Content::Image { .. }
+        ));
     }
 
     /// A merge reads only the copies it has something to settle on, and
@@ -7667,6 +7696,8 @@ pub(crate) mod tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         archive.put_status(&status).expect("stored");
         archive.mark_status_viewed("status-1").expect("viewed");
@@ -7726,6 +7757,8 @@ pub(crate) mod tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         archive.put_status(&status).expect("stored");
         let clip = std::path::Path::new("/cache/status-video.mp4");
@@ -7763,6 +7796,8 @@ pub(crate) mod tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         archive.put_status(&ours).expect("stored");
         let ada = crate::model::StatusViewer {
@@ -7789,6 +7824,44 @@ pub(crate) mod tests {
         assert!(archive.status_viewers("mine").expect("read").is_empty());
     }
 
+    /// Anti-delete status: a retracted post stays, marked deleted, and
+    /// a redelivery does not un-delete it; tagged groups stick too.
+    #[test]
+    fn a_deleted_status_stays_marked_and_tagged_groups_stick() {
+        use crate::model::StatusKind;
+        let archive = super::Archive::in_memory().expect("opens");
+        let mut status = StatusUpdate {
+            id: "status-1".into(),
+            sender: "1@s.whatsapp.net".into(),
+            sender_name: Some("Ada".into()),
+            timestamp: 1_700_000_000,
+            from_me: false,
+            content: Content::text("halo grup"),
+            background: None,
+            viewed: false,
+            download_failed: false,
+            group: None,
+            viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: vec!["Keluarga".into()],
+        };
+        archive.put_status(&status).expect("stored");
+        assert_eq!(
+            archive.status("status-1").unwrap().unwrap().kind(),
+            StatusKind::GroupTagged
+        );
+        assert!(archive.mark_status_deleted("status-1").expect("marked"));
+        assert!(!archive.mark_status_deleted("gone").expect("absent"));
+        // A redelivery of the original post un-deletes nothing and
+        // drops no tagged group.
+        status.tagged_groups = Vec::new();
+        archive.put_status(&status).expect("redelivered");
+        let stored = archive.status("status-1").expect("read").expect("kept");
+        assert!(stored.deleted);
+        assert_eq!(stored.tagged_groups, ["Keluarga"]);
+        assert_eq!(stored.content, Content::text("halo grup"));
+    }
+
     /// Unlinking clears statuses with the rest of the archive, so the next
     /// number linked into the slot never sees the last one's posts.
     #[test]
@@ -7807,6 +7880,8 @@ pub(crate) mod tests {
                 download_failed: false,
                 group: None,
                 viewers: Vec::new(),
+                deleted: false,
+                tagged_groups: Vec::new(),
             })
             .expect("stored");
         archive.clear().expect("cleared");
@@ -7831,6 +7906,8 @@ pub(crate) mod tests {
                 download_failed: false,
                 group: None,
                 viewers: Vec::new(),
+                deleted: false,
+                tagged_groups: Vec::new(),
             })
             .expect("stored");
         archive.put_lid("42", "15550000001").expect("mapped");

@@ -269,6 +269,10 @@ pub fn content_description(locale: Locale, content: &Content, text: &str) -> Str
             content_description(locale, original, text),
             gettext(locale, "Retracted by sender").into_owned(),
         ]),
+        Content::ViewOnceKept { original } => join(vec![
+            content_description(locale, original, text),
+            gettext(locale, "View once").into_owned(),
+        ]),
         Content::Unsupported { what } => fill(
             &gettext(locale, "Unsupported message ({what})"),
             &[("what", &crate::model::unsupported_kind(locale, what))],

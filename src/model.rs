@@ -965,6 +965,14 @@ pub enum Content {
     RevokedKept {
         original: Box<Content>,
     },
+    /// Anti view-once (We-App only): a view-once message whose content
+    /// reached this device whole, kept openable again and again here,
+    /// with a small "view once" marker under it (drawn like the
+    /// retracted marker). The original is the text or media itself.
+    #[serde(rename = "view_once_kept")]
+    ViewOnceKept {
+        original: Box<Content>,
+    },
     /// A disappearing-message timer change, drawn as a centred system row
     /// rather than a bubble. The message's `from_me` and `sender` say who
     /// changed it.
@@ -1413,7 +1421,9 @@ impl Content {
     /// The content to show: a kept retracted message shows its original.
     pub fn effective(&self) -> &Content {
         match self {
-            Self::RevokedKept { original } => original.effective(),
+            Self::RevokedKept { original } | Self::ViewOnceKept { original } => {
+                original.effective()
+            }
             other => other,
         }
     }
@@ -1421,6 +1431,12 @@ impl Content {
     /// Whether the sender retracted this message and We-App kept it.
     pub fn is_revoked_kept(&self) -> bool {
         matches!(self, Self::RevokedKept { .. })
+    }
+
+    /// Whether this arrived as view-once and We-App kept it openable.
+    pub fn is_view_once_kept(&self) -> bool {
+        matches!(self, Self::ViewOnceKept { .. })
+            || matches!(self, Self::RevokedKept { original } if original.is_view_once_kept())
     }
 
     /// The first line of the text the archive search looks at that contains
@@ -1647,7 +1663,7 @@ impl Content {
                     .unwrap_or_else(|| "Disappearing messages changed".to_owned())
             }
             Self::Revoked => "This message was deleted".to_owned(),
-            Self::RevokedKept { original } => original.summary(),
+            Self::RevokedKept { original } | Self::ViewOnceKept { original } => original.summary(),
             Self::Unsupported { what } => format!("Unsupported message ({what})"),
             Self::PhoneOnly {
                 live_location: true,
@@ -1780,6 +1796,10 @@ impl Content {
     /// from the raw protobuf: the main attachment, a motion photo's clip, an
     /// audio sticker's sound and each carousel card's image.
     pub fn keep_local_paths(&mut self, old: &Content) {
+        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+            original.keep_local_paths(old.effective());
+            return;
+        }
         self.keep_sticker_audio(old);
         if let (Some(new), Some(old)) = (self.media_mut(), old.media()) {
             new.path = old.path.clone();
@@ -1814,6 +1834,10 @@ impl Content {
     /// downloaded where this copy has none: the attachment, a motion photo's
     /// clip, and each carousel card's image. A file this copy has stays.
     pub fn fill_local_paths(&mut self, other: &Content) {
+        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+            original.fill_local_paths(other.effective());
+            return;
+        }
         self.keep_sticker_audio(other);
         if let (Some(new), Some(old)) = (self.media_mut(), other.media())
             && new.path.is_none()
@@ -1856,6 +1880,10 @@ impl Content {
     /// carousel card's picture. Files elsewhere, such as a chosen download
     /// folder, are kept.
     pub fn forget_files_in(&mut self, dir: &std::path::Path) {
+        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+            original.forget_files_in(dir);
+            return;
+        }
         let forget = |path: &mut Option<PathBuf>, state: &mut MediaState| {
             if path.as_deref().is_some_and(|path| path.starts_with(dir)) {
                 *path = None;
@@ -1888,7 +1916,7 @@ impl Content {
     }
 
     pub fn media_mut(&mut self) -> Option<&mut Media> {
-        if let Self::RevokedKept { original } = self {
+        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
             return original.media_mut();
         }
         match self {
@@ -2352,6 +2380,28 @@ pub struct StatusUpdate {
     /// archive; a post being filed carries none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub viewers: Vec<StatusViewer>,
+    /// Anti-delete (We-App only): the poster retracted this post, but
+    /// the copy already on this device stays in the feed, marked
+    /// deleted, until its 24 hours are up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// Groups tagged/mentioned in this personal status
+    /// (`contextInfo.groupMentions`), by subject where the post named
+    /// one, else by group id. Empty for an ordinary personal status
+    /// and for a group status (which names its group in `group`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tagged_groups: Vec<String>,
+}
+
+/// Which kind of status a post is, as the Updates page badges it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusKind {
+    /// An ordinary status from `status@broadcast`.
+    Personal,
+    /// A group status (`groupStatusMessageV2`), filed under its group.
+    Group,
+    /// A personal status that tags/mentions one or more groups.
+    GroupTagged,
 }
 
 /// One person who saw our status post, and when their read receipt came.
@@ -2383,6 +2433,17 @@ impl StatusUpdate {
 
     /// The Updates entry this post belongs to: its group for a group
     /// status, otherwise its poster.
+    /// Personal, group, or group-tagged (see [`StatusKind`]).
+    pub fn kind(&self) -> StatusKind {
+        if self.group.is_some() {
+            StatusKind::Group
+        } else if self.tagged_groups.is_empty() {
+            StatusKind::Personal
+        } else {
+            StatusKind::GroupTagged
+        }
+    }
+
     pub fn entry_key(&self) -> &str {
         self.group.as_deref().unwrap_or(&self.sender)
     }
@@ -2390,7 +2451,7 @@ impl StatusUpdate {
     /// The post's words: a text post's text, or a picture's or video's
     /// caption. `None` for a post with no words to change.
     pub fn caption(&self) -> Option<&str> {
-        match &self.content {
+        match self.content.effective() {
             Content::Text { text, .. } => Some(text),
             Content::Image { caption, .. } | Content::Video { caption, .. } => caption.as_deref(),
             _ => None,
@@ -2401,10 +2462,10 @@ impl StatusUpdate {
     /// or our own picture or video whose file is on this device to post
     /// again (see `Action::EditStatusCaption`).
     pub fn editable(&self) -> bool {
-        if !self.from_me {
+        if !self.from_me || self.deleted {
             return false;
         }
-        match &self.content {
+        match self.content.effective() {
             Content::Text { .. } => true,
             Content::Image { media, .. } | Content::Video { media, .. } => {
                 media.path.as_deref().is_some_and(|path| path.is_file())

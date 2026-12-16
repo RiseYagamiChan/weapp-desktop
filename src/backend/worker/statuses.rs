@@ -161,12 +161,14 @@ impl Worker {
     ) {
         let from_me = info.source.is_from_me || self.is_me(&sender);
         let base = message.get_base_message();
-        // A revoke takes the post back; a reaction is not part of the feed.
+        // Anti-delete status (We-App only): a revoke marks the post
+        // deleted but keeps it in the feed until its 24 hours are up;
+        // a reaction is not part of the feed.
         if let Some(protocol) = base.protocol_message.as_option() {
             if protocol.r#type == Some(wa::message::protocol_message::Type::REVOKE)
                 && let Some(target) = protocol.key.as_option().and_then(|key| key.id.clone())
             {
-                let _ = self.archive.remove_status(&target);
+                let _ = self.archive.mark_status_deleted(&target);
                 self.emit_statuses();
             }
             // An edit made on the phone changes the post's words in place.
@@ -223,6 +225,37 @@ impl Worker {
         let sender_name = (!info.push_name.is_empty())
             .then(|| info.push_name.to_string())
             .or_else(|| self.name_for(&sender));
+        // A personal status tagging groups names them in its context
+        // (`groupMentions`); a group status names its group instead.
+        let tagged_groups: Vec<String> = if group.is_some() {
+            Vec::new()
+        } else {
+            context_of(message.base_message())
+                .map(|context| {
+                    context
+                        .group_mentions
+                        .iter()
+                        .filter_map(|mention| {
+                            mention
+                                .group_subject
+                                .clone()
+                                .filter(|subject| !subject.trim().is_empty())
+                                .or_else(|| {
+                                    mention.group_jid.clone().map(|jid| {
+                                        self.archive
+                                            .chat(&jid)
+                                            .ok()
+                                            .flatten()
+                                            .map(|chat| chat.name)
+                                            .filter(|name| !name.trim().is_empty())
+                                            .unwrap_or(jid)
+                                    })
+                                })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let status = StatusUpdate {
             id: info.id.to_string(),
             sender: sender.clone(),
@@ -235,6 +268,8 @@ impl Worker {
             download_failed: false,
             group,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store a status update: {error}");
@@ -276,6 +311,8 @@ impl Worker {
             download_failed: false,
             group: Some(group),
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our group status update: {error}");
@@ -581,6 +618,8 @@ impl Worker {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our status update: {error}");
@@ -726,11 +765,12 @@ impl Worker {
     }
 
     /// A status delete settled: WhatsApp took the post back, or refused
-    /// and it stands.
+    /// and it stands. Anti-delete keeps the local copy either way,
+    /// marked deleted once WhatsApp accepts.
     pub(super) fn status_delete_settled(&mut self, id: String, error: Option<String>) {
         match error {
             None => {
-                let _ = self.archive.remove_status(&id);
+                let _ = self.archive.mark_status_deleted(&id);
                 self.emit(Event::Info(
                     crate::i18n::gettext(self.locale, "Status deleted").into_owned(),
                 ));
@@ -990,6 +1030,8 @@ impl Worker {
             download_failed: false,
             group,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our edited status update: {error}");
@@ -1026,7 +1068,7 @@ impl Worker {
             ));
             return;
         };
-        if status.from_me || text.is_empty() {
+        if status.from_me || status.deleted || text.is_empty() {
             return;
         }
         let chat = self.canonical_str(&sender);
@@ -1261,6 +1303,8 @@ mod tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         };
         // Filed without its protobuf, so there is nothing to download from.
         worker.archive.put_status(&status).expect("stored");
