@@ -4460,13 +4460,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                             |ui| {
                                 if new_day {
                                     ui.add_space(8.0);
-                                    ui.vertical_centered(|ui| {
-                                        widgets::chip(
-                                            ui,
-                                            &palette,
-                                            &crate::util::day_label(app.locale, message.timestamp),
-                                        );
-                                    });
+                                    widgets::day_separator(
+                                        ui,
+                                        &palette,
+                                        &crate::util::day_label(app.locale, message.timestamp),
+                                    );
                                     ui.add_space(4.0);
                                 }
                                 for _ in 0..here {
@@ -6693,7 +6691,11 @@ fn bubble_frame(
             let response = widgets::rich_text(
                 ui,
                 &name,
-                theme::semibold(13.0),
+                theme::semibold(if palette.bubbles == theme::BubbleStyle::Flat {
+                    15.0
+                } else {
+                    13.0
+                }),
                 palette.sender(crate::util::hue(&message.sender)),
             );
             let response = ui
@@ -7259,7 +7261,7 @@ fn natural_text_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f3
         _ => return None,
     };
     let style = markup::Style {
-        size: BODY_SIZE,
+        size: palette.message_text_size(),
         color: palette.text,
         secondary: palette.secondary,
         link: palette.link,
@@ -11213,7 +11215,7 @@ fn rich_body(
     let palette = view.palette;
     let mentions = mentions_of(view, message);
     let style = markup::Style {
-        size: BODY_SIZE,
+        size: palette.message_text_size(),
         color: palette.text,
         secondary: palette.secondary,
         link: palette.link,

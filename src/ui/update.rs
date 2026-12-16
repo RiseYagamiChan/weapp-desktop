@@ -70,6 +70,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 palette.text,
             );
             for line in [
+                "Tema Discord sekarang hitam pekat, teksnya lebih gede dan jelas, ada pemisah hari kayak Discord asli",
                 "Update sekarang beneran bisa langsung dari dalam aplikasi, nggak download ulang lagi",
                 "Tema spesial ngubah ikon, warna, dan tampilan ngikutin aplikasi aslinya",
                 "Preview chat full dan jelas, nggak ada yang diringkas",

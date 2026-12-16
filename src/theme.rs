@@ -279,32 +279,33 @@ impl Palette {
         }
     }
 
-    /// Discord's dark greys with the blurple `#5865F2` accent and no
-    /// bubbles at all: messages lie flat on the chat background. The
-    /// bubble colours only feed the composer pill and cards, so they are
-    /// Discord's own input and hover greys.
+    /// Discord's black (Wynne's screenshots: pure black behind the
+    /// messages) with the blurple `#5865F2` accent and no bubbles at
+    /// all: messages lie flat on the chat background. The bubble
+    /// colours only feed the composer pill and cards, so they stay
+    /// dark greys that read on black.
     pub fn discord() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x1e, 0x1f, 0x22),
-            panel: Color32::from_rgb(0x2b, 0x2d, 0x31),
-            surface: Color32::from_rgb(0x38, 0x3a, 0x40),
-            surface_hover: Color32::from_rgb(0x40, 0x42, 0x48),
+            window: Color32::BLACK,
+            panel: Color32::from_rgb(0x0a, 0x0a, 0x0a),
+            surface: Color32::from_rgb(0x1a, 0x1a, 0x1a),
+            surface_hover: Color32::from_rgb(0x24, 0x24, 0x24),
             surface_active: Color32::from_rgb(0x47, 0x52, 0xc4),
-            outline: Color32::from_rgb(0x1e, 0x1f, 0x22),
-            text: Color32::from_rgb(0xf2, 0xf3, 0xf5),
-            secondary: Color32::from_rgb(0xb5, 0xba, 0xc1),
-            dim: Color32::from_rgb(0xa8, 0xae, 0xb6),
+            outline: Color32::from_rgb(0x2a, 0x2a, 0x2a),
+            text: Color32::WHITE,
+            secondary: Color32::from_rgb(0xc9, 0xcd, 0xd3),
+            dim: Color32::from_rgb(0xb5, 0xba, 0xc1),
             accent: Color32::from_rgb(0x58, 0x65, 0xf2),
             accent_hover: Color32::from_rgb(0x47, 0x52, 0xc4),
             on_accent: Color32::WHITE,
             danger: Color32::from_rgb(0xf2, 0x3f, 0x43),
             warning: Color32::from_rgb(0xf0, 0xb2, 0x32),
-            overlay: Color32::from_rgb(0x2b, 0x2d, 0x31),
+            overlay: Color32::from_rgb(0x14, 0x14, 0x14),
             shadow: Color32::from_black_alpha(150),
-            chat: Color32::from_rgb(0x31, 0x33, 0x38),
-            bubble_in: Color32::from_rgb(0x38, 0x3a, 0x40),
-            bubble_out: Color32::from_rgb(0x3f, 0x41, 0x47),
+            chat: Color32::BLACK,
+            bubble_in: Color32::from_rgb(0x1a, 0x1a, 0x1a),
+            bubble_out: Color32::from_rgb(0x20, 0x20, 0x20),
             link: Color32::from_rgb(0x00, 0xa8, 0xfc),
             read: Color32::from_rgb(0x00, 0xa8, 0xfc),
             bubbles: BubbleStyle::Flat,
@@ -427,6 +428,17 @@ impl Palette {
             BubbleStyle::Flat => RADIUS_SMALL,
             BubbleStyle::Rounded => RADIUS + 4,
             BubbleStyle::WhatsApp | BubbleStyle::Messages => RADIUS_SMALL + 2,
+        }
+    }
+
+    /// Message text size for this theme. Discord's flat, bubble-less
+    /// rows read small at the usual size, so they get larger, clearer
+    /// text, as in Discord itself; every other theme keeps 14.5.
+    pub fn message_text_size(&self) -> f32 {
+        if self.bubbles == BubbleStyle::Flat {
+            16.5
+        } else {
+            14.5
         }
     }
 
@@ -2078,7 +2090,9 @@ mod tests {
         let discord = Palette::discord();
         assert_eq!(discord.accent, rgb(0x58, 0x65, 0xf2));
         assert_eq!(discord.bubbles, BubbleStyle::Flat);
-        assert!(discord.chat.r() < 0x40 && discord.dark);
+        assert_eq!(discord.chat, Color32::BLACK);
+        assert_eq!(discord.window, Color32::BLACK);
+        assert!(discord.message_text_size() > whatsapp.message_text_size());
 
         let instagram = Palette::instagram();
         assert_eq!(instagram.window, Color32::BLACK);

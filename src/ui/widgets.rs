@@ -1749,6 +1749,36 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
     response
 }
 
+/// The separator between two days in a conversation. Discord draws a
+/// thin line across the whole width with the day centred on it
+/// ("Hari ini", "Kemarin", or the date); other themes keep the pill.
+pub fn day_separator(ui: &mut Ui, palette: &Palette, label: &str) {
+    if palette.bubbles != theme::BubbleStyle::Flat {
+        ui.vertical_centered(|ui| chip(ui, palette, label));
+        return;
+    }
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.secondary);
+    let width = ui.available_width();
+    let height = (galley.size().y + 10.0).max(28.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let y = rect.center().y;
+        let gap = galley.size().x / 2.0 + 10.0;
+        let stroke = Stroke::new(1.0, palette.outline);
+        ui.painter()
+            .hline(rect.left()..=(rect.center().x - gap), y, stroke);
+        ui.painter()
+            .hline((rect.center().x + gap)..=rect.right(), y, stroke);
+        ui.painter().galley(
+            rect.center() - galley.size() / 2.0,
+            galley,
+            palette.secondary,
+        );
+    }
+}
+
 /// Selectable pill with an optional count: the Calls page's filters and the
 /// media tabs use it. A screen reader hears the chip's name and whether it
 /// is selected, then its count as a plain number, since these chips count
