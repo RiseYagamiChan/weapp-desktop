@@ -5795,11 +5795,16 @@ impl App {
                     }
                 }
             }
-            Event::UpdateAvailable { version, url } => {
+            Event::UpdateAvailable {
+                version,
+                url,
+                notes,
+            } => {
                 let notice = crate::updates::Release {
                     version,
                     url,
                     published_at: None,
+                    notes,
                 };
                 // The popup itself, as soon as the check on opening (or
                 // the periodic one) finds a newer release — not only a
@@ -22055,6 +22060,7 @@ mod tests {
             version: "99.0.0".into(),
             url: "https://github.com/crmne/zapfast/releases/latest".into(),
             published_at: None,
+            notes: Vec::new(),
         });
         app.update_support = Some(Err("Use your package manager".into()));
         app.settings.download_updates_automatically = true;
@@ -22826,6 +22832,7 @@ mod tests {
         let available = |version: &str| Event::UpdateAvailable {
             version: version.into(),
             url: "https://example.invalid".into(),
+            notes: Vec::new(),
         };
         app.apply_backend_event(available("0.23.3"), true);
         assert!(app.show_update);
@@ -29980,6 +29987,8 @@ mod name_tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         }];
         app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
         let shown = || Action::MarkStatusViewed {
@@ -30035,6 +30044,8 @@ mod name_tests {
             download_failed: false,
             group: None,
             viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
         }
     }
 
