@@ -1024,6 +1024,15 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown, mine: bool, editable
             vec![Action::CopyText(format!("+{phone}"))],
         ));
     }
+    // The chat's own link: wa.me for a person, the invite link for a
+    // group that may share it (the members section shows that one too).
+    if shown.phone.is_some() || shown.can_share_link {
+        buttons.push((
+            Icon::Link,
+            crate::i18n::gettext(locale, "Copy chat link").into_owned(),
+            vec![Action::CopyChatLink(id.to_owned())],
+        ));
+    }
     if shown.has_chat {
         buttons.push(if shown.muted {
             (

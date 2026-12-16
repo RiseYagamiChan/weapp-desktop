@@ -1581,6 +1581,202 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
     }
 }
 
+/// The `@pdf` picker: PDFs on this computer matching the words after
+/// `@pdf`, above the composer like the mention list. Picking one stages
+/// it as a document and takes the command out of the composer, leaving
+/// the rest as the caption. Works in private chats and groups alike,
+/// where a mention list would only open for a group.
+fn pdf_picker(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
+    // Editing a sent message takes no attachments.
+    if app.editing.is_some() {
+        return;
+    }
+    let cursor = egui::TextEdit::load_state(ui.ctx(), field)
+        .and_then(|state| state.cursor.char_range())
+        .map(|range| range.primary.index.0)
+        .unwrap_or_else(|| app.composer.chars().count());
+    let Some(command) = crate::pdf::command_at(&app.composer, cursor) else {
+        app.pdf_results = None;
+        return;
+    };
+    // The mention list is not also open for the same `@`.
+    app.mention_start = None;
+    if app
+        .pdf_results
+        .as_ref()
+        .is_none_or(|(query, _)| query != &command.query)
+    {
+        let roots = crate::pdf::search_roots(
+            app.settings.download_folder.as_deref(),
+            &app.account().dirs.media_cache_dir(),
+        );
+        let found = crate::pdf::search(&roots, &command.query);
+        app.pdf_results = Some((command.query.clone(), found));
+        app.pdf_selected = 0;
+    }
+    let results = app
+        .pdf_results
+        .as_ref()
+        .map(|(_, found)| found.clone())
+        .unwrap_or_default();
+    let down = take_plain_key(ui, Key::ArrowDown);
+    let up = take_plain_key(ui, Key::ArrowUp);
+    if !results.is_empty() {
+        if down {
+            app.pdf_selected = (app.pdf_selected + 1) % results.len();
+        }
+        if up {
+            app.pdf_selected = (app.pdf_selected + results.len() - 1) % results.len();
+        }
+        app.pdf_selected = app.pdf_selected.min(results.len() - 1);
+    }
+    let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
+    let mut picked = submit
+        .then(|| results.get(app.pdf_selected).cloned())
+        .flatten();
+    let palette = app.palette;
+    let locale = app.locale;
+    let pointer_moved = ui.input(|input| input.pointer.is_moving());
+    let list = widgets::raised(ui, &palette, suggestion_frame(&palette), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            theme::icon(ui, Icon::FileText, 15.0, palette.accent);
+            theme::text(
+                ui,
+                crate::i18n::gettext(locale, "PDFs on this computer"),
+                theme::semibold(12.5),
+                palette.text,
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "Pick one, add a caption, then send"),
+                    theme::regular(11.5),
+                    palette.dim,
+                );
+            });
+        });
+        ui.add_space(4.0);
+        if results.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                theme::paragraph(
+                    ui,
+                    crate::i18n::gettext(
+                        locale,
+                        "No PDF found. Try another word, or check Downloads,                          Documents and Desktop.",
+                    ),
+                    theme::regular(12.5),
+                    palette.secondary,
+                );
+            });
+            ui.add_space(4.0);
+            return;
+        }
+        let row_height = 44.0;
+        let visible = results.len().min(6);
+        let offset_id = egui::Id::unique("pdf-picker-offset");
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt("pdf-picker")
+            .max_height(row_height * visible as f32)
+            .auto_shrink([false, true]);
+        if down || up {
+            let offset = ui
+                .data(|data| data.get_temp::<f32>(offset_id))
+                .unwrap_or(0.0);
+            area = area.vertical_scroll_offset(reveal_row(
+                app.pdf_selected,
+                visible,
+                row_height,
+                offset,
+            ));
+        }
+        let output = area.show_rows(ui, row_height, results.len(), |ui, range| {
+            for index in range {
+                let found = &results[index];
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+                if index == app.pdf_selected {
+                    ui.painter().rect_filled(
+                        rect,
+                        SUGGESTION_ROW_RADIUS,
+                        palette.accent.gamma_multiply(0.14),
+                    );
+                } else if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, SUGGESTION_ROW_RADIUS, palette.surface_hover);
+                }
+                let tile = Rect::from_center_size(
+                    pos2(rect.left() + 24.0, rect.center().y),
+                    Vec2::splat(34.0),
+                );
+                ui.painter().circle_filled(
+                    tile.center(),
+                    17.0,
+                    palette.accent.gamma_multiply(0.16),
+                );
+                theme::paint_icon(ui, Icon::FileText, tile, 17.0, palette.accent);
+                let folder = found
+                    .path
+                    .parent()
+                    .and_then(|parent| parent.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let detail = if folder.is_empty() {
+                    crate::util::bytes(found.size)
+                } else {
+                    format!("{} · {folder}", crate::util::bytes(found.size))
+                };
+                let text_x = rect.left() + 48.0;
+                let name = widgets::line(
+                    ui,
+                    &found.name,
+                    theme::medium(13.5),
+                    palette.text,
+                    (rect.width() - 60.0).max(0.0),
+                    1,
+                );
+                name.paint(ui, pos2(text_x, rect.top() + 6.0), palette.text);
+                let detail = widgets::line(
+                    ui,
+                    &detail,
+                    theme::regular(11.5),
+                    palette.secondary,
+                    (rect.width() - 60.0).max(0.0),
+                    1,
+                );
+                detail.paint(
+                    ui,
+                    pos2(text_x, rect.bottom() - detail.size().y - 5.0),
+                    palette.secondary,
+                );
+                if response.hovered() && pointer_moved {
+                    app.pdf_selected = index;
+                }
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    picked = Some(found.clone());
+                }
+            }
+        });
+        ui.data_mut(|data| data.insert_temp(offset_id, output.state.clamped_offset().y));
+    });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(suggestion_list_id(), list.response.rect));
+    strip_gap(ui);
+    if let Some(found) = picked {
+        app.actions.push(Action::AttachPdf {
+            path: found.path,
+            start: command.start,
+            end: command.end,
+        });
+    }
+}
+
 /// Review only while the composer can send its staged files.
 fn reviewing_attachments(app: &App, chat: &Chat) -> bool {
     !app.pending.is_empty()
@@ -2161,6 +2357,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 return;
             }
             emoji_suggestions(app, ui, id);
+            pdf_picker(app, ui, id);
             mention_picker(app, ui, chat, id);
             format_strip(app, ui, id);
             // `consume_key(NONE, Enter)` also matches Shift+Enter. Check the
@@ -3540,6 +3737,10 @@ struct View<'a> {
     copy_rows: Option<&'a std::sync::Mutex<Vec<crate::transcript::Row>>>,
     /// How far this chat's downloading attachments have got, by message.
     download_progress: Option<&'a HashMap<String, u8>>,
+    /// Blur the chat behind an open message menu, iPhone style.
+    menu_blur: bool,
+    /// The web (bento glass) design is selected.
+    web_design: bool,
 }
 
 /// How far `message`'s attachment download has got, once the worker has said.
@@ -4057,6 +4258,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         copy_rows: (!app.selection.as_ref().is_some_and(|(id, _)| *id == chat.id))
             .then_some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
+        menu_blur: app.settings.menu_blur,
+        web_design: app.settings.ui_design == crate::settings::UiDesign::Web,
     };
     let mut actions = Vec::new();
     let mut anchored = false;
@@ -7303,13 +7506,138 @@ fn bubble_frame(
     } else {
         width
     };
-    let open = if right_clicked || force_menu || reacting || keyboard_clicked {
+    // A long press opens the same menu as a right-click, as on the
+    // phone: held still on the bubble for a moment. Moving turns it
+    // back into a text-selection drag, and the release that follows
+    // must not close the menu it just opened or copy what is under it.
+    let long_press_id = bubble_id.with("long-press-start");
+    let long_fired_id = bubble_id.with("long-press-fired");
+    let (pointer_down, pointer_pos, pointer_time) = ui.input(|input| {
+        (
+            input.pointer.primary_down(),
+            input.pointer.hover_pos(),
+            input.time,
+        )
+    });
+    let mut long_pressed = false;
+    if pointer_down && !was_open && !reacting {
+        if let Some(pos) = pointer_pos.filter(|pos| shown.contains(*pos)) {
+            let start = ui
+                .ctx()
+                .data(|data| data.get_temp::<(f64, egui::Pos2)>(long_press_id));
+            match start {
+                None => {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(long_press_id, (pointer_time, pos)));
+                }
+                Some((_, from)) if pos.distance(from) > 10.0 => {
+                    ui.ctx()
+                        .data_mut(|data| data.remove::<(f64, egui::Pos2)>(long_press_id));
+                }
+                Some((since, _)) if pointer_time - since >= 0.55 => {
+                    long_pressed = true;
+                    ui.ctx().data_mut(|data| {
+                        data.remove::<(f64, egui::Pos2)>(long_press_id);
+                        data.insert_temp(long_fired_id, pointer_time);
+                    });
+                }
+                Some(_) => ui.ctx().request_repaint(),
+            }
+        }
+    } else if !pointer_down {
+        ui.ctx()
+            .data_mut(|data| data.remove::<(f64, egui::Pos2)>(long_press_id));
+    }
+    let long_fired_recently = ui
+        .ctx()
+        .data(|data| data.get_temp::<f64>(long_fired_id))
+        .is_some_and(|fired| pointer_time - fired < 1.5);
+    let open = if right_clicked || long_pressed || force_menu || reacting || keyboard_clicked {
         Some(egui::SetOpenCommand::Bool(true))
-    } else if bubble.clicked() {
+    } else if bubble.clicked() && !long_fired_recently {
         Some(egui::SetOpenCommand::Bool(false))
     } else {
         None
     };
+    // iPhone style: while the menu is open the chat behind it blurs
+    // and dims, and the message itself stays sharp in a cutout. The
+    // blur is the header's own GL frost, drawn in four strips around
+    // the bubble on a layer under the popup. In the web design the
+    // veil takes the theme's accent, bento glass over the chat; in
+    // the classic design it is a plain dim. Settings turns it off.
+    let want_blur = view.menu_blur
+        && !reacting
+        && (right_clicked || long_pressed || force_menu || keyboard_clicked || was_open)
+        && !(bubble.clicked() && !long_fired_recently);
+    // Only a bubble whose menu is opening or closing animates; every
+    // other bubble would leave an entry in egui's animation map.
+    let blur_live_id = bubble_id.with("menu-blur-live");
+    let blur_live = want_blur
+        || ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(blur_live_id))
+            .unwrap_or(false);
+    let blur_opacity = if blur_live {
+        let opacity = ui
+            .ctx()
+            .animate_bool_with_time(bubble_id.with("menu-blur"), want_blur, 0.18);
+        ui.ctx().data_mut(|data| {
+            if want_blur || opacity > 0.01 {
+                data.insert_temp(blur_live_id, true);
+            } else {
+                data.remove::<bool>(blur_live_id);
+            }
+        });
+        opacity
+    } else {
+        0.0
+    };
+    if view.menu_blur && blur_opacity > 0.01 {
+        let screen = ui.ctx().content_rect();
+        let cutout = inner.response.rect.expand(6.0).intersect(screen);
+        let strips = [
+            Rect::from_min_max(screen.min, pos2(screen.right(), cutout.top())),
+            Rect::from_min_max(pos2(screen.left(), cutout.bottom()), screen.max),
+            Rect::from_min_max(
+                pos2(screen.left(), cutout.top()),
+                pos2(cutout.left(), cutout.bottom()),
+            ),
+            Rect::from_min_max(
+                pos2(cutout.right(), cutout.top()),
+                pos2(screen.right(), cutout.bottom()),
+            ),
+        ];
+        let veil = if view.web_design {
+            palette
+                .window
+                .lerp_to_gamma(palette.accent, 0.18)
+                .gamma_multiply(0.34 * blur_opacity)
+        } else if palette.dark {
+            Color32::from_black_alpha((110.0 * blur_opacity) as u8)
+        } else {
+            Color32::from_black_alpha((70.0 * blur_opacity) as u8)
+        };
+        egui::Area::new(bubble_id.with("menu-blur-backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ui.ctx(), |ui| {
+                let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::hover());
+                for strip in strips {
+                    if strip.width() > 0.5 && strip.height() > 0.5 {
+                        ui.painter().add(super::glass::shape(strip, 0.0));
+                        ui.painter().rect_filled(strip, 0.0, veil);
+                    }
+                }
+                // The message's own edge, lit like the phone's.
+                ui.painter().rect_stroke(
+                    cutout,
+                    14.0,
+                    Stroke::new(1.0, palette.accent.gamma_multiply(0.45 * blur_opacity)),
+                    egui::StrokeKind::Outside,
+                );
+                let _ = rect;
+            });
+    }
     // egui gives a popup's background a focusable sense, a nameless Tab
     // stop; it only needs the clicks.
     let popup = egui::Popup::menu(&bubble)
@@ -7321,7 +7649,7 @@ fn bubble_frame(
             egui::PopupCloseBehavior::CloseOnClickOutside
         })
         .width(width)
-        .frame(widgets::menu_frame(&palette));
+        .frame(message_menu_frame(view));
     let popup = if reacting {
         // Keep the menu next to the picker, anchored to this message rather
         // than whichever pointer position happened to open the emoji grid.
@@ -8793,6 +9121,8 @@ pub(crate) fn list_menu(
         account_receipts_off: app.account_receipts_off,
         copy_rows: Some(app.copy_rows.as_ref()),
         download_progress: app.download_progress.get(&chat.id),
+        menu_blur: app.settings.menu_blur,
+        web_design: app.settings.ui_design == crate::settings::UiDesign::Web,
         selecting: false,
         motion_playing: None,
         starred: marks.starred.then_some(&stars),
@@ -8921,6 +9251,23 @@ fn selection_delete_items(
 }
 
 /// Offers actions supported by the selected message, including private replies for eligible group senders.
+/// The message menu's frame: bento glass in the web design (rounder,
+/// accent-edged, translucent over the blur), the shared menu frame in
+/// the classic design.
+fn message_menu_frame(view: &View<'_>) -> Frame {
+    let palette = &view.palette;
+    if view.web_design {
+        Frame::new()
+            .fill(palette.overlay.gamma_multiply(0.96))
+            .stroke(Stroke::new(1.0, palette.accent.gamma_multiply(0.35)))
+            .corner_radius(CornerRadius::same(18))
+            .inner_margin(Margin::same(8))
+            .shadow(palette.float_shadow())
+    } else {
+        widgets::menu_frame(palette)
+    }
+}
+
 fn context_menu(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -9278,6 +9625,20 @@ fn context_menu(
     if let Some(media) = message.content.media() {
         match &media.path {
             Some(path) => {
+                if let Content::Document { file_name, .. } = &message.content
+                    && crate::pdf::is_pdf_document(file_name, Some(path))
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Eye),
+                        &crate::i18n::gettext(view.locale, "View PDF"),
+                    )
+                {
+                    actions.push(Action::ViewPdf {
+                        path: path.clone(),
+                        name: file_name.clone(),
+                    });
+                }
                 let open = if matches!(message.content, Content::Video { .. }) {
                     crate::i18n::gettext(view.locale, "Open in system player")
                 } else {
@@ -9531,6 +9892,40 @@ fn link_at_pos(laid: &markup::Text, origin: egui::Pos2, pos: egui::Pos2) -> Opti
     }
     let cursor = laid.galley.cursor_from_pos(pos - origin);
     laid.link_at(cursor.index.0)
+}
+
+/// Whether a long press on this bubble just opened its menu, so the
+/// release does not also act on what is under the finger.
+fn long_press_fired(ui: &egui::Ui, view: &View<'_>, message: &Message) -> bool {
+    let now = ui.input(|input| input.time);
+    ui.ctx()
+        .data(|data| {
+            data.get_temp::<f64>(bubble_id(&view.chat.id, &message.id).with("long-press-fired"))
+        })
+        .is_some_and(|fired| now - fired < 1.5)
+}
+
+/// Returns the monospace text under `pos` inside laid-out message text
+/// at `origin`, with its character range.
+fn mono_at_pos(
+    laid: &markup::Text,
+    origin: egui::Pos2,
+    pos: egui::Pos2,
+) -> Option<(std::ops::Range<usize>, &str)> {
+    if laid.monos.is_empty()
+        || !laid
+            .galley
+            .rows
+            .iter()
+            .any(|row| Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos))
+    {
+        return None;
+    }
+    let cursor = laid.galley.cursor_from_pos(pos - origin);
+    laid.monos
+        .iter()
+        .find(|(range, _)| range.contains(&cursor.index.0))
+        .map(|(range, text)| (range.clone(), text.as_str()))
 }
 
 /// What clicking a group sender's name or picture does: their info.
@@ -11682,8 +12077,31 @@ fn rich_body(
         && let Some(url) = link_at_pos(&laid, origin, pos)
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        if !url.starts_with("tel:") && response.clicked() {
+        if !url.starts_with("tel:") && response.clicked() && !long_press_fired(ui, view, message) {
             actions.push(Action::OpenUrl(url.to_owned()));
+        }
+    }
+    // Monospace is a code, an OTP, an account number: a tap copies it,
+    // as on the phone, and the toast says it landed. A drag still
+    // selects text, and a double-click still selects the word.
+    if !view.selecting
+        && let Some(pos) = response.hover_pos()
+        && let Some((range, mono)) = mono_at_pos(&laid, origin, pos)
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        for (_, bounds) in crate::bidi::char_bounds_by_row(&laid.galley, range.start, range.end) {
+            ui.painter().rect_filled(
+                bounds.translate(origin.to_vec2()).expand2(vec2(3.0, 1.0)),
+                4.0,
+                palette.accent.gamma_multiply(0.14),
+            );
+        }
+        let _ = response
+            .clone()
+            .on_hover_text(crate::i18n::gettext(view.locale, "Tap to copy"));
+        if response.clicked() && !response.double_clicked() && !long_press_fired(ui, view, message)
+        {
+            actions.push(Action::CopyText(mono.to_owned()));
         }
     }
     if ui.input(|input| input.pointer.secondary_clicked())
@@ -13245,6 +13663,9 @@ fn attachment(
                 theme::paint_icon(ui, icon, disc, 18.0, palette.accent);
             };
             let action = |ui: &mut egui::Ui| match (&media.path, &media.state) {
+                (Some(path), _) if crate::pdf::is_pdf_document(title, Some(path)) => {
+                    theme::icon(ui, Icon::Eye, 18.0, palette.secondary);
+                }
                 (Some(_), _) => {
                     theme::icon(ui, Icon::ExternalLink, 18.0, palette.secondary);
                 }
@@ -13315,6 +13736,14 @@ fn attachment(
     };
     if response.clicked() && !auto {
         match &media.path {
+            // A PDF opens in We-App's viewer; other files go to the
+            // app the desktop would open them with.
+            Some(path) if crate::pdf::is_pdf_document(title, Some(path)) => {
+                actions.push(Action::ViewPdf {
+                    path: path.clone(),
+                    name: title.to_owned(),
+                })
+            }
             Some(path) => actions.push(Action::OpenFile(path.clone())),
             None if !matches!(media.state, MediaState::Downloading) => {
                 actions.push(Action::Download {
@@ -15759,6 +16188,8 @@ END:VCARD"
             account_receipts_off: false,
             copy_rows: Some(app.copy_rows.as_ref()),
             download_progress: None,
+            menu_blur: false,
+            web_design: false,
             selecting: false,
             motion_playing: None,
             starred: None,

@@ -27,10 +27,12 @@ pub mod message_info;
 pub mod new_group;
 pub(crate) mod overlay;
 pub mod pane;
+pub mod pdf_viewer;
 pub mod picker;
 pub mod polls;
 pub mod rail;
 pub mod settings;
+pub mod toast;
 pub mod update;
 pub mod updates;
 mod viewfinder;
@@ -48,6 +50,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
     track_keyboard_focus(ctx);
+    // The desktop toasts live in their own window, over whatever this one
+    // shows, the lock screen included: theirs already says no more than
+    // the lock allows.
+    toast::show(app, ctx);
     info::release_thumbnails(app, ctx);
     picker::release_gif_animations(app, ctx);
     // The message list sets it again when it is drawn with focus.
@@ -73,6 +79,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.reaction_target.is_none()
         && app.recording.is_none()
         && app.image_preview.is_none()
+        && app.pdf_viewer.is_none()
         && app.picture_edit.is_none()
         && app.camera.is_none()
         && app.sticker_view.is_none()
@@ -126,6 +133,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     picker::show(app, ctx);
     dialogs::show(app, ctx);
     image_preview::show(app, ctx);
+    pdf_viewer::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::show(app, ctx);
     image_editor::show(app, ctx);
