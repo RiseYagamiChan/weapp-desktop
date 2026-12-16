@@ -3666,6 +3666,22 @@ impl App {
         let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
         let called = present(contact.and_then(|contact| contact.push_name.as_deref()))
             .or_else(|| present(hint));
+        // A bot is named by its profile (`bot_names`), filed as the chat's
+        // name: that outranks the push name its replies carry, which for
+        // Muse reads "Meta AI" and used to title the chat "~Meta AI"
+        // while the profile name sat unused. A bot's name never wears
+        // the unsaved-contact tilde.
+        if crate::model::is_bot(id) {
+            let bare = id.split('@').next().unwrap_or(id);
+            let profile = chat
+                .or_else(|| self.chat(id))
+                .and_then(|chat| present(Some(chat.name.trim().trim_start_matches('~'))))
+                .filter(|name| name != bare && !name.chars().all(|c| c.is_ascii_digit()));
+            if let Some(name) = profile.or(called) {
+                return name;
+            }
+            return crate::i18n::gettext(self.locale, "AI assistant").into_owned();
+        }
         // Saved names first, as WhatsApp does; a profile name wears a tilde.
         if let Some(name) = saved.or_else(|| called.map(|name| format!("~{name}"))) {
             return name;
@@ -5543,13 +5559,13 @@ impl App {
                 let message = crate::i18n::gettext(self.locale, "Could not use this image");
                 self.toast_error(format!("{message}: {error}"));
             }
-            Event::NotificationSoundPicked { mention, path } => {
+            Event::NotificationSoundPicked { kind, path } => {
                 if live {
                     crate::notify::play_sound(crate::settings::NotificationSound::Custom(
                         path.clone(),
                     ));
                     self.actions.push(Action::SetNotificationSound {
-                        mention,
+                        kind,
                         sound: crate::settings::NotificationSound::Custom(path),
                     });
                 }
@@ -5691,10 +5707,42 @@ impl App {
                     crop: crate::model::StickerCrop::centered(width, height),
                     keep_transparent: transparent,
                     emojis: String::new(),
+                    sound: None,
+                    video: None,
+                    video_seconds: 0.0,
                 });
                 if live {
                     self.picker = None;
                     self.dialog = Some(Dialog::StickerMaker);
+                }
+            }
+            Event::StickerVideo {
+                path,
+                poster,
+                width,
+                height,
+                seconds,
+            } => {
+                self.sticker_draft = Some(crate::model::StickerDraft {
+                    source: poster,
+                    width,
+                    height,
+                    transparent: false,
+                    crop: crate::model::StickerCrop::centered(width, height),
+                    keep_transparent: false,
+                    emojis: String::new(),
+                    sound: None,
+                    video: Some(path),
+                    video_seconds: seconds,
+                });
+                if live {
+                    self.picker = None;
+                    self.dialog = Some(Dialog::StickerMaker);
+                }
+            }
+            Event::StickerSound(sound) => {
+                if let Some(draft) = &mut self.sticker_draft {
+                    draft.sound = Some(sound);
                 }
             }
             Event::PicturePreviewReady { target, image } => {
@@ -10307,6 +10355,17 @@ impl App {
             Action::PickStickerPicture => {
                 self.backend.send(Command::PickStickerPicture);
             }
+            Action::PickStickerVideo => {
+                self.backend.send(Command::PickStickerVideo);
+            }
+            Action::PickStickerSound => {
+                self.backend.send(Command::PickStickerSound);
+            }
+            Action::ClearStickerSound => {
+                if let Some(draft) = &mut self.sticker_draft {
+                    draft.sound = None;
+                }
+            }
             Action::MakeSticker { send } => {
                 if let Some(draft) = self.sticker_draft.take() {
                     let chat = if send { self.open_chat.clone() } else { None };
@@ -10316,6 +10375,8 @@ impl App {
                         crop: draft.crop,
                         transparent: draft.transparent && draft.keep_transparent,
                         emojis: crate::sticker_meta::clean_emojis(&draft.emojis),
+                        sound: draft.sound,
+                        video: draft.video,
                         chat,
                         quoting,
                     });
@@ -11336,17 +11397,16 @@ impl App {
                         .send(Command::SetAccountPrivacy { kind, choice });
                 }
             }
-            Action::SetNotificationSound { mention, sound } => {
-                if mention {
-                    self.settings.mention_sound = sound;
-                } else {
-                    self.settings.message_sound = sound;
+            Action::SetNotificationSound { kind, sound } => {
+                match kind {
+                    crate::settings::SoundKind::Message => self.settings.message_sound = sound,
+                    crate::settings::SoundKind::Mention => self.settings.mention_sound = sound,
+                    crate::settings::SoundKind::Call => self.settings.call_sound = sound,
                 }
                 self.mark_settings_dirty();
             }
-            Action::PickNotificationSound { mention } => {
-                self.backend
-                    .send(Command::PickNotificationSound { mention });
+            Action::PickNotificationSound { kind } => {
+                self.backend.send(Command::PickNotificationSound { kind });
             }
             Action::PreviewSound(sound) => crate::notify::play_sound(sound),
             Action::PickDownloadFolder => self.backend.send(Command::PickDownloadFolder),
@@ -22554,13 +22614,16 @@ mod tests {
         let ctx = egui::Context::default();
         app.apply(
             Action::SetNotificationSound {
-                mention: true,
+                kind: crate::settings::SoundKind::Mention,
                 sound: NotificationSound::None,
             },
             &ctx,
         );
         assert_eq!(app.settings.mention_sound, NotificationSound::None);
-        assert_eq!(app.settings.message_sound, NotificationSound::Receive);
+        assert_eq!(
+            app.settings.message_sound,
+            NotificationSound::Tone(crate::settings::NotificationTone::WeAppChat)
+        );
     }
 
     /// Checks that incoming group mentions and quotes identify us across phone and privacy ids.
@@ -22629,24 +22692,20 @@ mod tests {
         let sound = |settings: &Settings, chat, group, for_us| {
             notification_sound(settings, chat, group, for_us)
         };
-        // Pidgin's model: the message sound everywhere, the alert when
-        // someone addresses us in a group.
-        assert_eq!(
-            sound(&settings, None, false, false),
-            NotificationSound::Receive
-        );
-        assert_eq!(
-            sound(&settings, None, true, false),
-            NotificationSound::Receive
-        );
-        assert_eq!(sound(&settings, None, true, true), NotificationSound::Alert);
+        // The signature defaults: the chat tone everywhere, the tag
+        // tone when someone addresses us in a group.
+        let chat = NotificationSound::Tone(crate::settings::NotificationTone::WeAppChat);
+        let tag = NotificationSound::Tone(crate::settings::NotificationTone::WeAppTag);
+        assert_eq!(sound(&settings, None, false, false), chat);
+        assert_eq!(sound(&settings, None, true, false), chat);
+        assert_eq!(sound(&settings, None, true, true), tag);
 
         settings.group_sounds = false;
         assert_eq!(sound(&settings, None, true, false), NotificationSound::None);
-        assert_eq!(sound(&settings, None, true, true), NotificationSound::Alert);
+        assert_eq!(sound(&settings, None, true, true), tag);
         assert_eq!(
             sound(&settings, None, false, false),
-            NotificationSound::Receive,
+            chat,
             "one-to-one chats are not groups"
         );
 
@@ -26550,6 +26609,9 @@ mod tests {
                             crop: crate::model::StickerCrop::centered(1, 1),
                             keep_transparent: false,
                             emojis: String::new(),
+                            sound: None,
+                            video: None,
+                            video_seconds: 0.0,
                         });
                         Action::MakeSticker { send: true }
                     }
@@ -30330,6 +30392,13 @@ mod name_tests {
         assert_eq!(app.display_name("1807000000000002@bot"), "AI assistant");
         app.chats.last_mut().unwrap().name = "Fixture AI".into();
         assert_eq!(app.chat_title_of(id), "Fixture AI");
+        // The profile name outranks the push name a reply carries, and
+        // neither wears a tilde: Muse is not "~Meta AI".
+        assert_eq!(app.display_name_or(id, Some("Meta AI")), "Fixture AI");
+        assert_eq!(
+            app.display_name_or("1807000000000003@bot", Some("Meta AI")),
+            "Meta AI"
+        );
     }
 
     #[test]
