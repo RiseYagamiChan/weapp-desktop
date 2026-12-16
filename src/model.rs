@@ -373,6 +373,10 @@ pub struct Chat {
     pub is_parent_group: bool,
     /// Whether this group is a community's default Announcements channel.
     pub is_default_sub_group: bool,
+    /// A channel's invite code, as the server's channel list last gave it;
+    /// `None` for other chats and until the list has said. The shareable
+    /// address is `https://whatsapp.com/channel/<code>`.
+    pub channel_invite: Option<String>,
 }
 
 /// A group's permissions and admins, as its metadata says. Kept in the
@@ -463,6 +467,7 @@ impl Chat {
             parent_group_jid: None,
             is_parent_group: false,
             is_default_sub_group: false,
+            channel_invite: None,
         }
     }
 
@@ -478,6 +483,17 @@ impl Chat {
     /// A followed WhatsApp channel (newsletter).
     pub fn is_channel(&self) -> bool {
         self.id.ends_with("@newsletter")
+    }
+
+    /// The channel's shareable link, for its admins and owner to copy:
+    /// only while we run the channel and the server has given its invite
+    /// code. Followers are not offered it here.
+    pub fn channel_link(&self) -> Option<String> {
+        if !self.is_channel() || !self.admin || self.left {
+            return None;
+        }
+        let code = self.channel_invite.as_deref()?.trim();
+        (!code.is_empty()).then(|| format!("https://whatsapp.com/channel/{code}"))
     }
 
     pub fn is_group(&self) -> bool {
@@ -673,9 +689,25 @@ pub struct Message {
     /// Forwarded from another chat.
     #[serde(default)]
     pub forwarded: bool,
+    /// The channel this post was forwarded from, when WhatsApp named one
+    /// (`forwardedNewsletterMessageInfo`): the bubble heads it with the
+    /// channel's name and offers to open the channel, as on the phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forwarded_channel: Option<ForwardedChannel>,
     /// JPEG preview sent with an attachment or link.
     #[serde(default)]
     pub thumbnail: Option<Vec<u8>>,
+}
+
+/// The channel a forwarded post came from, as WhatsApp named it in the
+/// message's context info.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedChannel {
+    /// The channel's JID (`<id>@newsletter`).
+    pub jid: String,
+    /// The channel's name at forward time, when WhatsApp sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// Raw WhatsApp mention token and its canonical id.
@@ -2431,8 +2463,6 @@ impl StatusUpdate {
             })
     }
 
-    /// The Updates entry this post belongs to: its group for a group
-    /// status, otherwise its poster.
     /// Personal, group, or group-tagged (see [`StatusKind`]).
     pub fn kind(&self) -> StatusKind {
         if self.group.is_some() {
@@ -2444,6 +2474,8 @@ impl StatusUpdate {
         }
     }
 
+    /// The Updates entry this post belongs to: its group for a group
+    /// status, otherwise its poster.
     pub fn entry_key(&self) -> &str {
         self.group.as_deref().unwrap_or(&self.sender)
     }
@@ -3501,9 +3533,10 @@ pub enum Action {
         name: String,
     },
     ClosePdfViewer,
-    /// Copies a chat's link: `wa.me/<number>` for a person, the group's
-    /// invite link for a group (asked for first when it is not known).
-    CopyChatLink(ChatId),
+    /// Copies a channel's shareable link
+    /// (`https://whatsapp.com/channel/<code>`); offered to its admins
+    /// and owner in the channel's info and menu.
+    CopyChannelLink(ChatId),
     /// Stages the PDF picked from the composer's `@pdf` list as a
     /// document and takes the `@pdf …` command (bytes `start..end` of
     /// the composer) out, leaving the rest as the caption.
@@ -5173,6 +5206,7 @@ mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }

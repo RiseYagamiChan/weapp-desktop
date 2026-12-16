@@ -5,7 +5,7 @@
 //! back the chat and the message it announced, with the activation token the
 //! notification server sent for the window raised in answer.
 
-use crate::settings::NotificationSound;
+use crate::settings::{NotificationSound, NotificationTone};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -415,25 +415,46 @@ fn native_sound(sound: &NotificationSound) -> fastframe_notifications::Sound {
 /// Plays a notification sound on its own thread, for notifications and
 /// their preview in Settings. System sounds and silence play nothing here.
 pub fn play_sound(sound: NotificationSound) {
-    let source: Box<dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Send> = match sound {
-        NotificationSound::Receive => Box::new(|| Ok(Box::new(std::io::Cursor::new(RECEIVE)))),
-        NotificationSound::Alert => Box::new(|| Ok(Box::new(std::io::Cursor::new(ALERT)))),
-        NotificationSound::Custom(path) => Box::new(move || {
+    enum Playable {
+        File(Box<dyn Fn() -> std::io::Result<Box<dyn ReadSeek>> + Send>),
+        Samples(Vec<f32>),
+    }
+    let source = match sound {
+        NotificationSound::Receive => {
+            Playable::File(Box::new(|| Ok(Box::new(std::io::Cursor::new(RECEIVE)))))
+        }
+        NotificationSound::Alert => {
+            Playable::File(Box::new(|| Ok(Box::new(std::io::Cursor::new(ALERT)))))
+        }
+        NotificationSound::Tone(tone) => Playable::Samples(tone_samples(tone)),
+        NotificationSound::Custom(path) => Playable::File(Box::new(move || {
             Ok(Box::new(std::io::BufReader::new(std::fs::File::open(
                 &path,
             )?)))
-        }),
+        })),
         NotificationSound::System | NotificationSound::None => return,
     };
     let spawned = std::thread::Builder::new()
         .name("notification-sound".into())
         .spawn(move || {
             let played = (|| -> Result<(), String> {
-                let reader = source().map_err(|error| error.to_string())?;
-                let decoder = rodio::Decoder::new(reader).map_err(|error| error.to_string())?;
                 let device = crate::audio::open_output(None)?;
                 let player = rodio::Player::connect_new(device.mixer());
-                player.append(decoder);
+                match source {
+                    Playable::File(source) => {
+                        let reader = source().map_err(|error| error.to_string())?;
+                        let decoder =
+                            rodio::Decoder::new(reader).map_err(|error| error.to_string())?;
+                        player.append(decoder);
+                    }
+                    Playable::Samples(samples) => {
+                        player.append(rodio::buffer::SamplesBuffer::new(
+                            std::num::NonZero::<u16>::MIN,
+                            std::num::NonZero::new(TONE_RATE).expect("tone rate is not zero"),
+                            samples,
+                        ));
+                    }
+                }
                 // Not `sleep_until_end`: a stream that keeps failing plays nothing, so the
                 // sound would never end and the stream would stay open (#507).
                 while !player.empty() {
@@ -451,6 +472,151 @@ pub fn play_sound(sound: NotificationSound) {
     if let Err(error) = spawned {
         log::debug!("no thread for a notification sound: {error}");
     }
+}
+
+/// The rate the synthesised tones are rendered at, mono.
+const TONE_RATE: u32 = 48_000;
+
+/// One note of a synthesised tone: when it starts, the pitch it
+/// sweeps between (the same twice for a steady note), and how long
+/// it may ring, all in seconds and hertz.
+struct ToneNote {
+    start: f32,
+    from: f32,
+    to: f32,
+    length: f32,
+}
+
+const fn note(start: f32, hertz: f32, length: f32) -> ToneNote {
+    ToneNote {
+        start,
+        from: hertz,
+        to: hertz,
+        length,
+    }
+}
+
+const fn sweep(start: f32, from: f32, to: f32, length: f32) -> ToneNote {
+    ToneNote {
+        start,
+        from,
+        to,
+        length,
+    }
+}
+
+/// Renders one of We-App's notification tones: a few struck notes
+/// with overtones and a decay, made here so no audio file ships for
+/// them. Each tone differs in pitch, rhythm, sweep, or decay, so
+/// they can be told apart without looking.
+pub fn tone_samples(tone: NotificationTone) -> Vec<f32> {
+    use NotificationTone as T;
+    // (notes, overtones as (multiple, strength), decay seconds, level)
+    let (notes, overtones, decay, level): (&[ToneNote], &[(f32, f32)], f32, f32) = match tone {
+        T::GentleBell => (
+            &[note(0.0, 659.25, 0.55), note(0.22, 493.88, 0.7)],
+            &[(1.0, 1.0), (2.0, 0.25), (3.0, 0.08)],
+            0.22,
+            0.42,
+        ),
+        T::BrightDing => (
+            &[note(0.0, 1760.0, 0.5)],
+            &[(1.0, 1.0), (2.0, 0.45), (3.0, 0.2), (4.2, 0.08)],
+            0.13,
+            0.34,
+        ),
+        T::Marimba => (
+            &[note(0.0, 523.25, 0.3), note(0.16, 392.0, 0.38)],
+            &[(1.0, 1.0), (4.0, 0.28), (10.0, 0.05)],
+            0.075,
+            0.5,
+        ),
+        T::WaterDrop => (
+            &[sweep(0.0, 920.0, 430.0, 0.24)],
+            &[(1.0, 1.0), (2.0, 0.12)],
+            0.09,
+            0.46,
+        ),
+        T::SoftPop => (
+            &[sweep(0.0, 290.0, 540.0, 0.16)],
+            &[(1.0, 1.0)],
+            0.055,
+            0.52,
+        ),
+        T::RisingNotes => (
+            &[
+                note(0.0, 523.25, 0.4),
+                note(0.13, 659.25, 0.4),
+                note(0.26, 783.99, 0.4),
+                note(0.39, 1046.5, 0.6),
+            ],
+            &[(1.0, 1.0), (2.0, 0.22), (3.0, 0.06)],
+            0.16,
+            0.4,
+        ),
+        T::DoubleKnock => (
+            &[note(0.0, 185.0, 0.16), note(0.19, 165.0, 0.2)],
+            &[(1.0, 1.0), (2.7, 0.35), (5.4, 0.12)],
+            0.04,
+            0.58,
+        ),
+        T::MorningBird => (
+            &[
+                sweep(0.0, 2350.0, 3250.0, 0.13),
+                sweep(0.17, 2650.0, 3550.0, 0.15),
+            ],
+            &[(1.0, 1.0), (2.0, 0.1)],
+            0.07,
+            0.3,
+        ),
+        T::SmallGong => (
+            &[note(0.0, 196.0, 1.1)],
+            &[(1.0, 1.0), (1.48, 0.55), (2.09, 0.4), (2.94, 0.22)],
+            0.42,
+            0.44,
+        ),
+        T::Sparkle => (
+            &[
+                note(0.0, 1318.5, 0.3),
+                note(0.09, 1661.2, 0.3),
+                note(0.18, 1975.5, 0.3),
+                note(0.27, 2637.0, 0.45),
+            ],
+            &[(1.0, 1.0), (2.0, 0.3), (3.0, 0.1)],
+            0.09,
+            0.32,
+        ),
+    };
+    let rate = TONE_RATE as f32;
+    let total = notes
+        .iter()
+        .map(|note| note.start + note.length)
+        .fold(0.0f32, f32::max);
+    let mut samples = vec![0.0f32; (total * rate) as usize];
+    let strength: f32 = overtones.iter().map(|(_, amp)| amp).sum();
+    for note in notes {
+        let first = (note.start * rate) as usize;
+        let count = (note.length * rate) as usize;
+        let end = (first + count).min(samples.len());
+        for (offset, sample) in samples[first..end].iter_mut().enumerate() {
+            let t = offset as f32 / rate;
+            // A quick rise, the decay, and a short fade at the end of
+            // the note's slot so nothing clicks.
+            let attack = (t / 0.006).min(1.0);
+            let tail = ((note.length - t) / 0.02).clamp(0.0, 1.0);
+            let envelope = attack * (-t / decay).exp() * tail;
+            // Phase of a pitch sweeping linearly from `from` to `to`.
+            let cycles =
+                note.from * t + (note.to - note.from) * t * t / (2.0 * note.length.max(0.001));
+            let phase = std::f32::consts::TAU * cycles;
+            let voice: f32 = overtones
+                .iter()
+                .map(|(multiple, amp)| amp * (multiple * phase).sin())
+                .sum();
+            *sample += level * envelope * voice / strength;
+        }
+    }
+    samples
 }
 
 trait ReadSeek: std::io::Read + std::io::Seek + Send + Sync {}
@@ -739,6 +905,38 @@ mod tests {
             native_sound(&NotificationSound::None),
             fastframe_notifications::Sound::Silent
         );
+    }
+
+    #[test]
+    fn every_tone_renders_distinct_bounded_samples() {
+        let mut rendered = Vec::new();
+        for tone in NotificationTone::ALL {
+            let samples = tone_samples(tone);
+            assert!(!samples.is_empty(), "{tone:?} renders nothing");
+            assert!(
+                samples.len() <= TONE_RATE as usize * 2,
+                "{tone:?} rings too long"
+            );
+            let peak = samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+            assert!(peak > 0.05, "{tone:?} is silent (peak {peak})");
+            assert!(peak <= 0.9, "{tone:?} clips (peak {peak})");
+            assert!(
+                samples.iter().all(|s| s.is_finite()),
+                "{tone:?} has non-finite samples"
+            );
+            // No two tones render the same sound.
+            for other in &rendered {
+                assert_ne!(&samples, other, "{tone:?} duplicates another tone");
+            }
+            rendered.push(samples);
+            // A tone plays through We-App itself, never the banner.
+            assert_eq!(sound_file(&NotificationSound::Tone(tone)), None);
+            assert_eq!(
+                native_sound(&NotificationSound::Tone(tone)),
+                fastframe_notifications::Sound::Silent
+            );
+        }
+        assert_eq!(rendered.len(), 10);
     }
 
     #[test]

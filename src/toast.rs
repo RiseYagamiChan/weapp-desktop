@@ -56,6 +56,16 @@ pub struct DesktopToast {
     /// Whether the pointer is over the card, or its reply field has the
     /// keyboard, as of the last frame drawn: either pauses the countdown.
     pub held: bool,
+    /// How far the card has been dragged sideways, in points: it
+    /// follows the pointer, springs back under the threshold, and
+    /// slides out past it. There is no close button; the swipe (or
+    /// Escape in the reply field, or its time running out) is how a
+    /// toast is dismissed.
+    pub drag_offset: f32,
+    /// The pointer is dragging the card now.
+    pub dragging: bool,
+    /// Released past the threshold: sliding out to be removed.
+    pub exiting: bool,
     pub created: Instant,
     /// The full stay the toast was queued with, for its countdown bar.
     pub lifetime: Duration,
@@ -65,6 +75,10 @@ pub struct DesktopToast {
     last_tick: Instant,
 }
 
+/// How far a toast must be dragged sideways for letting go to
+/// dismiss it, in points. Under it, the card springs back.
+pub const DISMISS_DRAG: f32 = 90.0;
+
 impl DesktopToast {
     /// Height of this toast's card: the reply row is the only part that
     /// comes and goes, so the stack's size is known before it is drawn.
@@ -72,16 +86,39 @@ impl DesktopToast {
         if self.can_reply { 126.0 } else { 88.0 }
     }
 
-    /// Counts the toast down to `now`; whether its time is up. Hovering,
+    /// Counts the toast down to `now`; whether it should go. Hovering,
     /// holding the keyboard, or a half-typed reply pauses the count, so a
-    /// toast never vanishes from under the reader's hands.
+    /// toast never vanishes from under the reader's hands. A card let
+    /// go under the dismiss threshold springs back to rest; one let go
+    /// past it slides out and is removed once it has left.
     fn tick(&mut self, now: Instant) -> bool {
         let elapsed = now.saturating_duration_since(self.last_tick);
         self.last_tick = now;
-        if !self.held && self.reply.trim().is_empty() {
+        let seconds = elapsed.as_secs_f32();
+        if self.exiting {
+            let direction = if self.drag_offset < 0.0 { -1.0 } else { 1.0 };
+            self.drag_offset += direction * 1600.0 * seconds;
+            return self.drag_offset.abs() >= TOAST_WIDTH + STACK_PAD;
+        }
+        if !self.dragging && self.drag_offset != 0.0 {
+            self.drag_offset *= (-14.0 * seconds).exp();
+            if self.drag_offset.abs() < 0.5 {
+                self.drag_offset = 0.0;
+            }
+        }
+        if !self.held && !self.dragging && self.reply.trim().is_empty() {
             self.remaining = self.remaining.saturating_sub(elapsed);
         }
         self.remaining.is_zero()
+    }
+
+    /// The pointer let go of the card: past the threshold it slides
+    /// out, under it it springs back (in [`Self::tick`]).
+    pub fn release_drag(&mut self) {
+        self.dragging = false;
+        if self.drag_offset.abs() >= DISMISS_DRAG {
+            self.exiting = true;
+        }
     }
 
     /// How far the entrance has run, 0 to 1: a short slide and fade.
@@ -152,6 +189,9 @@ impl Toasts {
             preview: new.preview,
             reply: String::new(),
             held: false,
+            drag_offset: 0.0,
+            dragging: false,
+            exiting: false,
             created: now,
             lifetime: new.lifetime,
             remaining: new.lifetime,
@@ -267,6 +307,37 @@ mod tests {
         assert_eq!(toasts.items.len(), 1, "the count resumes where it paused");
         toasts.tick(start + Duration::from_secs(129));
         assert!(toasts.items.is_empty());
+    }
+
+    #[test]
+    fn a_swipe_past_the_threshold_slides_the_toast_out() {
+        let start = Instant::now();
+        let mut toasts = Toasts::default();
+        toasts.push_at(new("a"), start);
+        toasts.items[0].dragging = true;
+        toasts.items[0].drag_offset = DISMISS_DRAG + 10.0;
+        toasts.items[0].release_drag();
+        assert!(toasts.items[0].exiting);
+        // It slides, then goes; the countdown never had to run out.
+        toasts.tick(start + Duration::from_millis(100));
+        assert_eq!(toasts.items.len(), 1, "still sliding out");
+        assert!(toasts.items[0].drag_offset > DISMISS_DRAG + 10.0);
+        toasts.tick(start + Duration::from_millis(500));
+        assert!(toasts.items.is_empty(), "gone once it has left");
+    }
+
+    #[test]
+    fn a_short_drag_springs_back_and_keeps_the_toast() {
+        let start = Instant::now();
+        let mut toasts = Toasts::default();
+        toasts.push_at(new("a"), start);
+        toasts.items[0].dragging = true;
+        toasts.items[0].drag_offset = -(DISMISS_DRAG - 10.0);
+        toasts.items[0].release_drag();
+        assert!(!toasts.items[0].exiting);
+        toasts.tick(start + Duration::from_millis(500));
+        assert_eq!(toasts.items.len(), 1);
+        assert_eq!(toasts.items[0].drag_offset, 0.0, "back at rest");
     }
 
     #[test]

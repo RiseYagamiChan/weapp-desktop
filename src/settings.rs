@@ -561,6 +561,53 @@ impl ToastPrivacy {
     }
 }
 
+/// One of We-App's own notification tones, synthesised in code when
+/// played (`notify::tone_samples`): no audio file ships for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationTone {
+    GentleBell,
+    BrightDing,
+    Marimba,
+    WaterDrop,
+    SoftPop,
+    RisingNotes,
+    DoubleKnock,
+    MorningBird,
+    SmallGong,
+    Sparkle,
+}
+
+impl NotificationTone {
+    pub const ALL: [NotificationTone; 10] = [
+        Self::GentleBell,
+        Self::BrightDing,
+        Self::Marimba,
+        Self::WaterDrop,
+        Self::SoftPop,
+        Self::RisingNotes,
+        Self::DoubleKnock,
+        Self::MorningBird,
+        Self::SmallGong,
+        Self::Sparkle,
+    ];
+
+    pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::GentleBell => crate::i18n::gettext(locale, "Gentle bell"),
+            Self::BrightDing => crate::i18n::gettext(locale, "Bright ding"),
+            Self::Marimba => crate::i18n::gettext(locale, "Marimba"),
+            Self::WaterDrop => crate::i18n::gettext(locale, "Water drop"),
+            Self::SoftPop => crate::i18n::gettext(locale, "Soft pop"),
+            Self::RisingNotes => crate::i18n::gettext(locale, "Rising notes"),
+            Self::DoubleKnock => crate::i18n::gettext(locale, "Double knock"),
+            Self::MorningBird => crate::i18n::gettext(locale, "Morning bird"),
+            Self::SmallGong => crate::i18n::gettext(locale, "Small gong"),
+            Self::Sparkle => crate::i18n::gettext(locale, "Sparkle"),
+        }
+    }
+}
+
 /// The sound a new-message notification makes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -572,6 +619,8 @@ pub enum NotificationSound {
     /// Pidgin's alert sound, the default for mentions and replies to us.
     #[serde(alias = "ripple")]
     Alert,
+    /// One of We-App's synthesised tones.
+    Tone(NotificationTone),
     /// Whatever the operating system plays for notifications.
     System,
     /// No sound.
@@ -1425,6 +1474,22 @@ mod tests {
             serde_json::from_str(r#"{"message_sound":"chime","mention_sound":"ripple"}"#).unwrap();
         assert_eq!(settings.message_sound, NotificationSound::Receive);
         assert_eq!(settings.mention_sound, NotificationSound::Alert);
+    }
+
+    #[test]
+    fn every_tone_choice_is_saved_and_loaded_by_name() {
+        for tone in NotificationTone::ALL {
+            let sound = NotificationSound::Tone(tone);
+            let saved = serde_json::to_string(&sound).unwrap();
+            let loaded: NotificationSound = serde_json::from_str(&saved).unwrap();
+            assert_eq!(loaded, sound, "{saved}");
+        }
+        let settings: Settings =
+            serde_json::from_str(r#"{"message_sound":{"tone":"water_drop"}}"#).unwrap();
+        assert_eq!(
+            settings.message_sound,
+            NotificationSound::Tone(NotificationTone::WaterDrop)
+        );
     }
 
     #[test]

@@ -2507,11 +2507,37 @@ fn long_press_preview(
     }
     struct PreviewMessage {
         from_me: bool,
-        sender: Option<String>,
+        /// Group sender: display name, id, and profile picture, so the
+        /// preview shows who sent it like the room itself does.
+        sender: Option<(String, String, Option<std::path::PathBuf>)>,
         text: String,
         media: Option<PreviewMedia>,
     }
     let auto_download = app.settings.auto_download;
+    // Sender pictures first: asking for one needs the app mutably, which
+    // building the messages below cannot do.
+    let mut sender_pictures: std::collections::HashMap<String, Option<std::path::PathBuf>> =
+        std::collections::HashMap::new();
+    if chat.is_group() {
+        let sender_ids: Vec<String> = app
+            .conversations
+            .get(&chat.id)
+            .map(|conversation| {
+                conversation
+                    .messages
+                    .iter()
+                    .filter(|message| !message.from_me)
+                    .map(|message| message.sender.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in sender_ids {
+            if !sender_pictures.contains_key(&id) {
+                let picture = app.avatar(&id);
+                sender_pictures.insert(id, picture);
+            }
+        }
+    }
     let mut downloads: Vec<String> = Vec::new();
     let messages: Vec<PreviewMessage> = app
         .conversations
@@ -2576,7 +2602,17 @@ fn long_press_preview(
                         // group previews showed no sender at all while
                         // the room named everyone.
                         sender: (chat.is_group() && !message.from_me).then(|| {
-                            app.display_name_or(&message.sender, message.sender_name.as_deref())
+                            (
+                                app.display_name_or(
+                                    &message.sender,
+                                    message.sender_name.as_deref(),
+                                ),
+                                message.sender.clone(),
+                                sender_pictures
+                                    .get(&message.sender)
+                                    .cloned()
+                                    .unwrap_or_default(),
+                            )
                         }),
                         text,
                         media,
@@ -2748,7 +2784,7 @@ fn long_press_preview(
                                 } else {
                                     egui::Color32::BLACK
                                 };
-                                let fill = theme::readable_on(card_fill, base_fill, away, 1.4);
+                                let fill = theme::readable_on(card_fill, base_fill, away, 1.3);
                                 let edge = theme::readable_on(
                                     card_fill,
                                     theme::blend(
@@ -2759,6 +2795,47 @@ fn long_press_preview(
                                     palette.text,
                                     2.4,
                                 );
+                                // The sender's profile beside an incoming
+                                // group bubble, as in the room; without it
+                                // the preview named nobody visually.
+                                if let Some((name, id, picture)) = sender {
+                                    let (avatar_rect, _) =
+                                        ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                                    // A ring in the edge colour, so a pale
+                                    // picture or initials disc still stands
+                                    // off the card in every theme.
+                                    ui.painter().circle_stroke(
+                                        avatar_rect.center(),
+                                        15.0,
+                                        egui::Stroke::new(1.25, edge),
+                                    );
+                                    widgets::paint_avatar(
+                                        ui,
+                                        &palette,
+                                        avatar_rect,
+                                        name,
+                                        id,
+                                        picture.as_deref(),
+                                    );
+                                    ui.add_space(2.0);
+                                }
+                                // Words checked against the lifted fill
+                                // itself, not the palette's panel colours:
+                                // the sender hue and the text colour both
+                                // washed out on it in several themes.
+                                let ink = if theme::contrast(fill, egui::Color32::WHITE)
+                                    >= theme::contrast(fill, egui::Color32::BLACK)
+                                {
+                                    egui::Color32::WHITE
+                                } else {
+                                    egui::Color32::BLACK
+                                };
+                                let text_color = theme::readable_on(
+                                    fill,
+                                    palette.on_bubble(*from_me).text,
+                                    ink,
+                                    4.5,
+                                );
                                 Frame::new()
                                     .fill(fill)
                                     .stroke(egui::Stroke::new(1.25, edge))
@@ -2767,15 +2844,23 @@ fn long_press_preview(
                                     ))
                                     .inner_margin(Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
-                                        ui.set_max_width(preview_width - 84.0);
+                                        ui.set_max_width(
+                                            preview_width
+                                                - if sender.is_some() { 120.0 } else { 84.0 },
+                                        );
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 1.0;
-                                            if !from_me && let Some(name) = sender {
+                                            if !from_me && let Some((name, id, _)) = sender {
                                                 theme::text(
                                                     ui,
                                                     name,
                                                     theme::semibold(12.0),
-                                                    palette.accent,
+                                                    theme::readable_on(
+                                                        fill,
+                                                        palette.sender(crate::util::hue(id)),
+                                                        ink,
+                                                        4.5,
+                                                    ),
                                                 );
                                             }
                                             if let Some(media) = &message.media {
@@ -2797,7 +2882,7 @@ fn long_press_preview(
                                                     egui::Label::new(
                                                         egui::RichText::new(text)
                                                             .font(theme::regular(13.5))
-                                                            .color(palette.text),
+                                                            .color(text_color),
                                                     )
                                                     .wrap(),
                                                 );
@@ -3511,15 +3596,15 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
         });
     }
     ui.separator();
-    // A person's wa.me link, or the group's invite link.
-    if (chat.phone().is_some() || chat.can_share_invite_link())
+    // A channel's shareable link, for its admins and owner.
+    if chat.channel_link().is_some()
         && super::menu::item(
             ui,
             Some(Icon::Link),
-            &crate::i18n::gettext(locale, "Copy chat link"),
+            &crate::i18n::gettext(locale, "Copy channel link"),
         )
     {
-        app.actions.push(Action::CopyChatLink(chat.id.clone()));
+        app.actions.push(Action::CopyChannelLink(chat.id.clone()));
     }
     if let Some(phone) = chat.phone()
         && super::menu::item(

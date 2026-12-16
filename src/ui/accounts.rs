@@ -2,7 +2,7 @@
 //! opens a menu of the numbers linked here and a way to add another. The
 //! settings keep their own button above it.
 
-use egui::{Align2, CornerRadius, Rect, Sense, Vec2, pos2, vec2};
+use egui::{CornerRadius, Rect, Sense, Vec2, pos2, vec2};
 
 use crate::app::App;
 use crate::i18n::gettext;
@@ -52,8 +52,9 @@ pub fn avatar_button(app: &mut App, ui: &mut egui::Ui, size: f32) -> egui::Respo
     }
     let tooltip = match (&app.me_about, app.has_several_accounts()) {
         (_, true) => app.account().display_label(app.locale),
-        (Some(about), false) => format!("{name}\n{about}"),
-        (None, false) => name.clone(),
+        (Some(about), false) if !name.is_empty() => format!("{name}\n{about}"),
+        _ if !name.is_empty() => name.clone(),
+        _ => app.account().display_label(app.locale),
     };
     let response = response
         .on_hover_text(tooltip)
@@ -109,7 +110,7 @@ fn entries(app: &mut App) -> Vec<Entry> {
         .map(|index| {
             let account = &mut app.accounts[index];
             let me = account.me.clone().unwrap_or_default();
-            let picture = (!me.is_empty()).then(|| account.avatar(&me)).flatten();
+            let picture = account.own_avatar();
             let name = account.display_label(locale);
             let detail = if account.is_linked() {
                 account
@@ -236,7 +237,9 @@ fn account_row(app: &App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowClick> 
             ui,
             &palette,
             avatar,
-            &entry.name,
+            // No picture and no identity yet: the person icon, not the
+            // initials of "New account" / "Akun baru".
+            if entry.me.is_empty() { "" } else { &entry.name },
             if entry.me.is_empty() {
                 entry.id.as_str()
             } else {
@@ -412,19 +415,4 @@ pub fn login_choices(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     });
-}
-
-/// The switcher in the top-left corner of the linking screen, where there is
-/// no chat list, once more than one account is here.
-pub fn corner(app: &mut App, ctx: &egui::Context) {
-    if !app.has_several_accounts() {
-        return;
-    }
-    let inset = theme::traffic_light_inset(ctx);
-    egui::Area::new(egui::Id::unique("account-switcher-corner"))
-        .anchor(Align2::LEFT_TOP, vec2(14.0 + inset, 12.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            avatar_button(app, ui, 34.0);
-        });
 }
