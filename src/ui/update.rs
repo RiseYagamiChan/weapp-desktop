@@ -123,6 +123,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
             for line in [
+                "Menu klik kanan pesan sekarang nggak nutupin pesannya, dan ada Salin tautan chat di menu bubble",
+                "Daftar penonton status saya sekarang muncul sebagai panel di atas statusnya, kayak contoh",
+                "Lihat status sekarang lanjut otomatis ke orang berikutnya pas statusnya habis",
+                "Foto profil nggak ikut blur pas menu klik kanan dibuka, ikon nav WhatsApp dan Telegram sekarang tajem dan rapih",
                 "Nama pengirim di preview grup sekarang kelihatan juga di akun yang baru login",
                 "Tombol @ di grup hilang setelah ditandainya dilihat, nggak muncul terus",
                 "Update aplikasi sekarang mulus tanpa jendela CMD hitam, popup-nya bunyi ting pas muncul",
