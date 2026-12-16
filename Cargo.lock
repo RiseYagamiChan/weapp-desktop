@@ -8220,7 +8220,7 @@ dependencies = [
 
 [[package]]
 name = "we-app"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "aes 0.9.3",
  "anyhow",
