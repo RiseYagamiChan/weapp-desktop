@@ -86,6 +86,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat",
                 "Video GIF dan yang ditarik pengirim diputar di dalam aplikasi",
                 "Jendela chat sendiri sekarang scroll-nya stabil",
+                "Tema baru: WhatsApp, LINE, Telegram, Discord, dan Instagram",
                 "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri",
                 "Kualitas original buat foto, tanpa kompres",
                 "Kirim teks sekali lihat dari tombol di samping kirim",

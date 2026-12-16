@@ -1686,8 +1686,11 @@ impl App {
         let palette = settings
             .cached_palette()
             .unwrap_or_else(|| match settings.theme {
-                ThemeChoice::Light => Palette::light(),
+                ThemeChoice::Light | ThemeChoice::Line => Palette::light(),
                 ThemeChoice::Messages => Palette::messages(),
+                ThemeChoice::Telegram => Palette::telegram(),
+                ThemeChoice::Discord => Palette::discord(),
+                ThemeChoice::Instagram => Palette::instagram(),
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
@@ -8111,10 +8114,15 @@ impl App {
     fn apply_theme(&mut self, ctx: &egui::Context) {
         let preference = self.settings.cached_palette().map_or_else(
             || match self.settings.theme {
-                ThemeChoice::Dark => egui::ThemePreference::Dark,
-                ThemeChoice::Light => egui::ThemePreference::Light,
-                // Messages follows the system's appearance, as Messages does.
-                ThemeChoice::System | ThemeChoice::Messages => egui::ThemePreference::System,
+                ThemeChoice::Dark
+                | ThemeChoice::Telegram
+                | ThemeChoice::Discord
+                | ThemeChoice::Instagram => egui::ThemePreference::Dark,
+                ThemeChoice::Light | ThemeChoice::Line => egui::ThemePreference::Light,
+                // Messages and WhatsApp follow the system's appearance.
+                ThemeChoice::System | ThemeChoice::Messages | ThemeChoice::WhatsApp => {
+                    egui::ThemePreference::System
+                }
             },
             |palette| {
                 if palette.dark {
@@ -8157,19 +8165,21 @@ impl App {
                     == egui::Theme::Dark
             }
         };
-        let mut palette = self.settings.cached_palette().unwrap_or_else(|| {
-            if self.settings.theme == ThemeChoice::Messages {
-                if dark {
-                    Palette::messages()
-                } else {
-                    Palette::messages_light()
-                }
-            } else if dark {
-                Palette::dark()
-            } else {
-                Palette::light()
-            }
-        });
+        let mut palette =
+            self.settings
+                .cached_palette()
+                .unwrap_or_else(|| match self.settings.theme {
+                    ThemeChoice::Messages if dark => Palette::messages(),
+                    ThemeChoice::Messages => Palette::messages_light(),
+                    ThemeChoice::WhatsApp if dark => Palette::whatsapp(),
+                    ThemeChoice::WhatsApp => Palette::whatsapp_light(),
+                    ThemeChoice::Line => Palette::line(),
+                    ThemeChoice::Telegram => Palette::telegram(),
+                    ThemeChoice::Discord => Palette::discord(),
+                    ThemeChoice::Instagram => Palette::instagram(),
+                    _ if dark => Palette::dark(),
+                    _ => Palette::light(),
+                });
         if self.settings.ui_design == crate::settings::UiDesign::Web {
             // Desain web is a layout, not a colour scheme: bento glass
             // panels, floating rail, pill rows (the panel frames), over

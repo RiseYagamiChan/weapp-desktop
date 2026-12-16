@@ -36,13 +36,33 @@ pub enum ThemeChoice {
     /// macOS's greys, light or dark as the system is, with bubbles shaped as
     /// Messages draws them.
     Messages,
+    /// WhatsApp's own colours, light or dark as the system is.
+    WhatsApp,
+    /// LINE's green on white.
+    Line,
+    /// Telegram's dark blue-greys.
+    Telegram,
+    /// Discord's dark greys and blurple.
+    Discord,
+    /// Instagram's black with its gradient pink and purple.
+    Instagram,
 }
 
 impl ThemeChoice {
     /// The choices Settings offers, on every platform. Messages shows the
     /// desktop through its window where the platform can, and is opaque in
     /// its own colours elsewhere (see [`crate::backdrop`]).
-    pub const ALL: &[ThemeChoice] = &[Self::System, Self::Light, Self::Dark, Self::Messages];
+    pub const ALL: &[ThemeChoice] = &[
+        Self::System,
+        Self::Light,
+        Self::Dark,
+        Self::Messages,
+        Self::WhatsApp,
+        Self::Line,
+        Self::Telegram,
+        Self::Discord,
+        Self::Instagram,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -50,6 +70,11 @@ impl ThemeChoice {
             Self::Light => "Light",
             Self::System => "Follow system",
             Self::Messages => "Messages",
+            Self::WhatsApp => "WhatsApp",
+            Self::Line => "LINE",
+            Self::Telegram => "Telegram",
+            Self::Discord => "Discord",
+            Self::Instagram => "Instagram",
         }
     }
 
@@ -60,7 +85,13 @@ impl ThemeChoice {
             Self::Dark => crate::i18n::gettext(locale, "Dark"),
             Self::Light => crate::i18n::gettext(locale, "Light"),
             Self::System => crate::i18n::gettext(locale, "Follow system"),
+            // Brand names stay as they are in every language.
             Self::Messages => "Messages".into(),
+            Self::WhatsApp => "WhatsApp".into(),
+            Self::Line => "LINE".into(),
+            Self::Telegram => "Telegram".into(),
+            Self::Discord => "Discord".into(),
+            Self::Instagram => "Instagram".into(),
         }
     }
 }

@@ -174,6 +174,156 @@ impl Palette {
         }
     }
 
+    /// WhatsApp's own colours, dark: the classic teal-green on the dark
+    /// chat background.
+    pub fn whatsapp() -> Self {
+        Self {
+            accent: Color32::from_rgb(0x25, 0xd3, 0x66),
+            accent_hover: Color32::from_rgb(0x1d, 0xb9, 0x57),
+            on_accent: Color32::from_rgb(0x0b, 0x14, 0x1a),
+            ..Self::dark()
+        }
+    }
+
+    /// WhatsApp's own colours, light: teal header green, the beige chat
+    /// wallpaper and the pale green outgoing bubble.
+    pub fn whatsapp_light() -> Self {
+        Self {
+            window: Color32::from_rgb(0xf0, 0xf2, 0xf5),
+            panel: Color32::WHITE,
+            surface: Color32::from_rgb(0xf0, 0xf2, 0xf5),
+            surface_hover: Color32::from_rgb(0xe6, 0xe9, 0xec),
+            surface_active: Color32::from_rgb(0xd9, 0xfd, 0xd3),
+            outline: Color32::from_rgb(0xe9, 0xed, 0xef),
+            accent: Color32::from_rgb(0x00, 0x80, 0x69),
+            accent_hover: Color32::from_rgb(0x00, 0x6e, 0x5a),
+            on_accent: Color32::WHITE,
+            chat: Color32::from_rgb(0xef, 0xea, 0xe2),
+            bubble_in: Color32::WHITE,
+            bubble_out: Color32::from_rgb(0xd9, 0xfd, 0xd3),
+            ..Self::light()
+        }
+    }
+
+    /// LINE: its bright green on white, the blue-grey chat background and
+    /// the pale green outgoing bubble.
+    pub fn line() -> Self {
+        Self {
+            dark: false,
+            window: Color32::from_rgb(0xf7, 0xf7, 0xf7),
+            panel: Color32::WHITE,
+            surface: Color32::from_rgb(0xf0, 0xf0, 0xf0),
+            surface_hover: Color32::from_rgb(0xe6, 0xe6, 0xe6),
+            surface_active: Color32::from_rgb(0xd9, 0xf2, 0xe2),
+            outline: Color32::from_rgb(0xe3, 0xe3, 0xe3),
+            text: Color32::from_rgb(0x11, 0x11, 0x11),
+            secondary: Color32::from_rgb(0x5a, 0x5a, 0x5a),
+            dim: Color32::from_rgb(0x6b, 0x6b, 0x6b),
+            accent: Color32::from_rgb(0x06, 0xc7, 0x55),
+            accent_hover: Color32::from_rgb(0x05, 0xa8, 0x47),
+            on_accent: Color32::WHITE,
+            danger: Color32::from_rgb(0xe5, 0x39, 0x35),
+            warning: Color32::from_rgb(0xa0, 0x5a, 0x00),
+            overlay: Color32::WHITE,
+            shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
+            chat: Color32::from_rgb(0x8c, 0xab, 0xd8),
+            bubble_in: Color32::WHITE,
+            bubble_out: Color32::from_rgb(0x8d, 0xe0, 0x55),
+            link: Color32::from_rgb(0x05, 0x6b, 0xc9),
+            read: Color32::from_rgb(0x05, 0x6b, 0xc9),
+            bubbles: BubbleStyle::WhatsApp,
+        }
+    }
+
+    /// Telegram's dark blue-greys, sky accent and blue outgoing bubble.
+    pub fn telegram() -> Self {
+        Self {
+            dark: true,
+            window: Color32::from_rgb(0x0e, 0x16, 0x21),
+            panel: Color32::from_rgb(0x17, 0x21, 0x2b),
+            surface: Color32::from_rgb(0x1f, 0x2c, 0x3a),
+            surface_hover: Color32::from_rgb(0x27, 0x38, 0x4a),
+            surface_active: Color32::from_rgb(0x2b, 0x52, 0x78),
+            outline: Color32::from_rgb(0x10, 0x1a, 0x24),
+            text: Color32::WHITE,
+            secondary: Color32::from_rgb(0x8b, 0x9b, 0xab),
+            dim: Color32::from_rgb(0x7d, 0x8f, 0xa0),
+            accent: Color32::from_rgb(0x2a, 0xab, 0xee),
+            accent_hover: Color32::from_rgb(0x4d, 0xbc, 0xf2),
+            on_accent: Color32::WHITE,
+            danger: Color32::from_rgb(0xec, 0x6d, 0x6d),
+            warning: Color32::from_rgb(0xff, 0xd2, 0x79),
+            overlay: Color32::from_rgb(0x17, 0x21, 0x2b),
+            shadow: Color32::from_black_alpha(140),
+            chat: Color32::from_rgb(0x0e, 0x16, 0x21),
+            bubble_in: Color32::from_rgb(0x18, 0x25, 0x33),
+            bubble_out: Color32::from_rgb(0x2b, 0x52, 0x78),
+            link: Color32::from_rgb(0x6a, 0xb9, 0xf0),
+            read: Color32::from_rgb(0x6a, 0xb9, 0xf0),
+            bubbles: BubbleStyle::WhatsApp,
+        }
+    }
+
+    /// Discord's dark greys with the blurple accent.
+    pub fn discord() -> Self {
+        Self {
+            dark: true,
+            window: Color32::from_rgb(0x1e, 0x1f, 0x22),
+            panel: Color32::from_rgb(0x2b, 0x2d, 0x31),
+            surface: Color32::from_rgb(0x38, 0x3a, 0x40),
+            surface_hover: Color32::from_rgb(0x40, 0x42, 0x48),
+            surface_active: Color32::from_rgb(0x47, 0x52, 0xc4),
+            outline: Color32::from_rgb(0x1e, 0x1f, 0x22),
+            text: Color32::from_rgb(0xf2, 0xf3, 0xf5),
+            secondary: Color32::from_rgb(0xb5, 0xba, 0xc1),
+            dim: Color32::from_rgb(0xa8, 0xae, 0xb6),
+            accent: Color32::from_rgb(0x58, 0x65, 0xf2),
+            accent_hover: Color32::from_rgb(0x47, 0x52, 0xc4),
+            on_accent: Color32::WHITE,
+            danger: Color32::from_rgb(0xf2, 0x3f, 0x43),
+            warning: Color32::from_rgb(0xf0, 0xb2, 0x32),
+            overlay: Color32::from_rgb(0x2b, 0x2d, 0x31),
+            shadow: Color32::from_black_alpha(150),
+            chat: Color32::from_rgb(0x31, 0x33, 0x38),
+            bubble_in: Color32::from_rgb(0x2b, 0x2d, 0x31),
+            bubble_out: Color32::from_rgb(0x47, 0x52, 0xc4),
+            link: Color32::from_rgb(0x00, 0xa8, 0xfc),
+            read: Color32::from_rgb(0x00, 0xa8, 0xfc),
+            bubbles: BubbleStyle::WhatsApp,
+        }
+    }
+
+    /// Instagram's black with the gradient's pink as accent and its
+    /// purple as the outgoing bubble (a palette holds one colour each,
+    /// so the gradient itself cannot ride along).
+    pub fn instagram() -> Self {
+        Self {
+            dark: true,
+            window: Color32::BLACK,
+            panel: Color32::from_rgb(0x0f, 0x0f, 0x0f),
+            surface: Color32::from_rgb(0x1c, 0x1c, 0x1c),
+            surface_hover: Color32::from_rgb(0x26, 0x26, 0x26),
+            surface_active: Color32::from_rgb(0x33, 0x33, 0x33),
+            outline: Color32::from_rgb(0x26, 0x26, 0x26),
+            text: Color32::from_rgb(0xf5, 0xf5, 0xf5),
+            secondary: Color32::from_rgb(0xa8, 0xa8, 0xa8),
+            dim: Color32::from_rgb(0x9a, 0x9a, 0x9a),
+            accent: Color32::from_rgb(0xe1, 0x30, 0x6c),
+            accent_hover: Color32::from_rgb(0xc1, 0x35, 0x84),
+            on_accent: Color32::WHITE,
+            danger: Color32::from_rgb(0xed, 0x49, 0x56),
+            warning: Color32::from_rgb(0xfc, 0xaf, 0x45),
+            overlay: Color32::from_rgb(0x1c, 0x1c, 0x1c),
+            shadow: Color32::from_black_alpha(160),
+            chat: Color32::BLACK,
+            bubble_in: Color32::from_rgb(0x26, 0x26, 0x26),
+            bubble_out: Color32::from_rgb(0x7c, 0x3a, 0xed),
+            link: Color32::from_rgb(0x00, 0x95, 0xf6),
+            read: Color32::from_rgb(0x00, 0x95, 0xf6),
+            bubbles: BubbleStyle::WhatsApp,
+        }
+    }
+
     pub fn light() -> Self {
         Self {
             dark: false,
