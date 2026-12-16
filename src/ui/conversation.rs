@@ -3228,10 +3228,12 @@ fn mentions_us(message: &Message, ours: &[&str], unread_mention: Option<&str>) -
                 .any(|mention| crate::mentions::names_us(mention, ours)))
 }
 
-/// The mention the floating "@" button goes to: the first one not on
-/// screen after the last one the reader was looking at, wrapping back to
-/// the first, so repeated jumps walk every mention and scrolling away
-/// from the only one still offers the way back to it.
+/// The mention the floating "@" button goes to: the first one the
+/// reader has not seen yet after the last one they were looking at,
+/// wrapping back to the first, so repeated jumps walk every unseen
+/// mention. A mention already seen this session is never offered
+/// again: the button used to return after every jump, offering the
+/// mentions already read, forever.
 fn next_mention<'a>(
     mentions: &'a [String],
     unseen: &HashSet<String>,
@@ -5730,13 +5732,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         // Scrolling up releases stick-to-bottom.
         app.scroll_to_bottom = false;
     }
-    // The floating "@" button: while a mention of us in this group is off
-    // screen, it jumps to it (the next one, when several wait), stacked
-    // above the return-to-bottom button when that shows too. Opening the
-    // chat already lands on the oldest unread mention; this is the way
-    // back after scrolling away, and on to the mentions after it. While a
-    // jump to a mention is still landing, the button waits: the reader is
-    // already on their way there.
+    // The floating "@" button: while a mention of us in this group is
+    // still unseen, it jumps to it (the next one, when several wait),
+    // stacked above the return-to-bottom button when that shows too.
+    // Opening the chat already lands on the oldest unread mention;
+    // this walks on to the unseen ones after it, and a mention that
+    // arrives while reading older messages raises it. Once seen, a
+    // mention never raises it again. While a jump to a mention is
+    // still landing, the button waits: the reader is already on their
+    // way there.
     let mention_visited_id =
         ui.make_persistent_id(("mention-visited", &app.account().id, &chat.id));
     if let Some(visited) = mention_ids
@@ -5750,11 +5754,68 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let visited = ui
         .ctx()
         .data(|data| data.get_temp::<String>(mention_visited_id));
-    let unseen_mentions: HashSet<String> = mention_ids
+    // Mentions the reader has already seen this session, with the
+    // newest loaded timestamp when the chat was first shown. Seeded
+    // then with every mention older than the unread one (all of them,
+    // when none is unread: they were read before), so only genuinely
+    // new mentions raise the button — older history loaded later
+    // predates the seed and stays quiet — and a jump that lands on
+    // one retires it instead of offering it again.
+    let mention_seen_id = ui.make_persistent_id(("mention-seen", &app.account().id, &chat.id));
+    let loaded = !conversation.messages.is_empty() || conversation.complete;
+    let seen_mentions: Option<(HashSet<String>, HashSet<String>, i64)> =
+        ui.ctx().data_mut(|data| {
+            if loaded
+                && data
+                    .get_temp::<(HashSet<String>, HashSet<String>, i64)>(mention_seen_id)
+                    .is_none()
+            {
+                let unread_at = chat
+                    .unread_mention
+                    .as_ref()
+                    .and_then(|unread| mention_ids.iter().position(|id| id == unread));
+                let (seen, pending): (HashSet<String>, HashSet<String>) = match unread_at {
+                    Some(at) => (
+                        mention_ids[..at].iter().cloned().collect(),
+                        mention_ids[at..].iter().cloned().collect(),
+                    ),
+                    None => (mention_ids.iter().cloned().collect(), HashSet::new()),
+                };
+                let seeded_at = conversation
+                    .messages
+                    .iter()
+                    .map(|message| message.timestamp)
+                    .max()
+                    .unwrap_or(0);
+                data.insert_temp(mention_seen_id, (seen, pending, seeded_at));
+            }
+            let mut state =
+                data.get_temp::<(HashSet<String>, HashSet<String>, i64)>(mention_seen_id)?;
+            state.0.extend(visible_mentions.iter().cloned());
+            state.1.retain(|id| !visible_mentions.contains(id));
+            data.insert_temp(mention_seen_id, state.clone());
+            Some(state)
+        });
+    let mention_timestamps: std::collections::HashMap<&str, i64> = conversation
+        .messages
         .iter()
-        .filter(|id| !visible_mentions.contains(*id))
-        .cloned()
+        .map(|message| (message.id.as_str(), message.timestamp))
         .collect();
+    let unseen_mentions: HashSet<String> = match &seen_mentions {
+        Some((seen, pending, seeded_at)) => mention_ids
+            .iter()
+            .filter(|id| {
+                !visible_mentions.contains(*id)
+                    && !seen.contains(*id)
+                    && (pending.contains(*id)
+                        || mention_timestamps
+                            .get(id.as_str())
+                            .is_none_or(|timestamp| timestamp >= seeded_at))
+            })
+            .cloned()
+            .collect(),
+        None => HashSet::new(),
+    };
     let landing_on_mention = app
         .jump_highlight
         .as_ref()

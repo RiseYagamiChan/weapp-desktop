@@ -2565,7 +2565,14 @@ fn long_press_preview(
                     };
                     PreviewMessage {
                         from_me: message.from_me,
-                        sender: message.sender_name.clone(),
+                        // Resolve the sender the way the room itself
+                        // does. The stored push name alone is missing
+                        // for history a fresh account just synced, so
+                        // group previews showed no sender at all while
+                        // the room named everyone.
+                        sender: (chat.is_group() && !message.from_me).then(|| {
+                            app.display_name_or(&message.sender, message.sender_name.as_deref())
+                        }),
                         text,
                         media,
                     }
