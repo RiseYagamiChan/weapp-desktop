@@ -2274,6 +2274,15 @@ struct ParsedChat {
     reactions: Vec<HistoryReaction>,
     clips: Vec<HistoryClip>,
     pins: Vec<HistoryPin>,
+    group_statuses: Vec<HistoryGroupStatus>,
+}
+
+/// A group status from history, filed under its group in the Updates
+/// feed when it is still inside its 24 hours. `raw` is the inner content,
+/// kept so its picture can download again.
+struct HistoryGroupStatus {
+    status: crate::model::StatusUpdate,
+    raw: Vec<u8>,
 }
 
 /// A motion photo's clip from history, filed for its photo.
@@ -5968,6 +5977,15 @@ impl Worker {
             log::debug!("a broadcast-list message without its sender was not filed");
             return;
         };
+        // A group status is not a chat message: it belongs to the group's
+        // entry in the Updates feed, however it arrived (a member's post,
+        // or our own from the phone in a device-sent wrapper).
+        if crate::model::ChatKind::from_id(&chat) == crate::model::ChatKind::Group
+            && group_status_inner(message).is_some()
+        {
+            self.ingest_group_status(message, info, &chat);
+            return;
+        }
         // A list's disappearing timer is not that of the chat its messages
         // are filed in.
         let list = received_through_list(&info.source);
@@ -7628,6 +7646,30 @@ impl Worker {
                 };
                 self.file_motion_clip(&id, &clip.parent, &sender, &clip.raw);
             }
+            // Group statuses from history join the Updates feed while they
+            // are live; older ones are already past their 24 hours.
+            let mut filed_group_status = false;
+            for mut entry in chat.group_statuses {
+                if !entry.status.is_live(crate::util::now()) {
+                    continue;
+                }
+                entry.status.sender = if entry.status.from_me {
+                    self.me()
+                } else {
+                    self.canonical_str(&entry.status.sender)
+                };
+                entry.status.group = Some(id.clone());
+                if entry.status.sender_name.is_none() {
+                    entry.status.sender_name = self.name_for(&entry.status.sender);
+                }
+                if self.archive.put_status(&entry.status).is_ok() {
+                    let _ = self.archive.set_status_raw(&entry.status.id, &entry.raw);
+                    filed_group_status = true;
+                }
+            }
+            if filed_group_status {
+                self.emit_statuses();
+            }
             if (metadata || existing.is_none())
                 && let Some(snapshot_unread) = chat.unread
             {
@@ -8294,6 +8336,12 @@ impl Worker {
                 self.pick_group_status_media(chat, token)
             }
             Command::GroupStatusFailed { error } => self.emit(Event::Error(error)),
+            Command::GroupStatusPosted {
+                chat,
+                id,
+                content,
+                background,
+            } => self.group_status_posted(chat, id, content, background),
             Command::FetchLinkPreview { url } => self.fetch_link_preview(url),
             Command::SendLocation {
                 chat,
@@ -11050,7 +11098,8 @@ impl Worker {
     /// `status@broadcast`), so it never reaches contacts outside the
     /// group. The content is the text alone, or the photo or video at
     /// `media` — uploaded the way a chat attachment is, with the text as
-    /// its caption. Nothing is filed in the chat.
+    /// its caption. Nothing is filed in the chat; once WhatsApp accepts
+    /// it, the post is filed under its group in the Updates feed.
     fn send_group_status(&mut self, chat: ChatId, text: String, media: Option<PathBuf>) {
         let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
             self.emit(Event::Error(
@@ -11069,7 +11118,7 @@ impl Worker {
         tokio::spawn(async move {
             let caption = text.trim().to_owned();
             let send = async {
-                let inner = match &media {
+                let (inner, content, background) = match &media {
                     None => {
                         let mut inner = wa::Message::default();
                         inner.extended_text_message = MessageField::some({
@@ -11079,7 +11128,11 @@ impl Worker {
                             proto.font = Some(wa::message::extended_text_message::FontType::SYSTEM);
                             proto
                         });
-                        inner
+                        let content = Content::Text {
+                            text: caption.clone(),
+                            preview: None,
+                        };
+                        (inner, content, Some(0xFF1E6E4F))
                     }
                     Some(path) => {
                         let bytes = tokio::fs::read(path)
@@ -11124,24 +11177,56 @@ impl Worker {
                             )
                             .into_owned());
                         }
-                        prepared.message
+                        // Filed with the local file, so the viewer shows
+                        // the photo or clip without downloading our own.
+                        let mut content = prepared.content;
+                        match &mut content {
+                            Content::Image {
+                                caption: shown,
+                                media,
+                                ..
+                            }
+                            | Content::Video {
+                                caption: shown,
+                                media,
+                                ..
+                            } => {
+                                *shown = (!caption.is_empty()).then(|| caption.clone());
+                                media.path = Some(path.clone());
+                            }
+                            _ => {}
+                        }
+                        (prepared.message, content, None)
                     }
                 };
-                client
+                let sent = client
                     .send(whatsapp_rust::SendRequest::new(
                         &jid,
                         group_status_message(inner),
                     ))
                     .await
                     .map_err(|error| error.to_string())?;
-                Ok::<(), String>(())
+                Ok::<_, String>((sent.message_id.to_string(), content, background))
             }
             .await;
-            if let Err(error) = send {
-                let _ = commands.send(Command::GroupStatusFailed {
-                    error: crate::i18n::gettext(locale, "Could not post the group status: {error}")
+            match send {
+                Ok((id, content, background)) => {
+                    let _ = commands.send(Command::GroupStatusPosted {
+                        chat,
+                        id,
+                        content,
+                        background,
+                    });
+                }
+                Err(error) => {
+                    let _ = commands.send(Command::GroupStatusFailed {
+                        error: crate::i18n::gettext(
+                            locale,
+                            "Could not post the group status: {error}",
+                        )
                         .replace("{error}", &error),
-                });
+                    });
+                }
             }
         });
     }
@@ -15030,6 +15115,9 @@ fn classify_base(base: &wa::Message) -> Option<Content> {
         || motion_photo_child(base)
         || hd_copy(base)
         || group_status_mention(base)
+        // A group status is filed in the Updates feed by the ingest path,
+        // never as a bubble in the group.
+        || base.group_status_message_v2.is_set()
     {
         return None;
     }
@@ -15127,6 +15215,16 @@ fn motion_photo_child(base: &wa::Message) -> bool {
             .and_then(|video| video.context_info.as_option())
             .and_then(|context| context.paired_media_type)
             == Some(PairedMediaType::MOTION_PHOTO_CHILD)
+}
+
+/// The status content inside a group status (`groupStatusMessageV2`),
+/// peeling the device-sent wrapper our own phone's copy arrives in.
+fn group_status_inner(message: &wa::Message) -> Option<&wa::Message> {
+    message
+        .base_message()
+        .group_status_message_v2
+        .as_option()
+        .and_then(|wrapper| wrapper.message.as_option())
 }
 
 /// Wraps status content — a text, image or video message — as a group
@@ -16306,6 +16404,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
     let mut reactions = Vec::new();
     let mut clips = Vec::new();
     let mut pins = Vec::new();
+    let mut group_statuses = Vec::new();
     let mut newest = 0;
     for entry in &conversation.messages {
         let Some(info) = entry.message.as_option() else {
@@ -16453,6 +16552,41 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             .or_else(|| key.participant.clone())
             .filter(|sender| !sender.is_empty())
             .or_else(|| key.remote_jid.clone());
+        // A group status in history belongs to the group's Updates entry,
+        // not to the chat as a bubble.
+        if ChatKind::from_id(&conversation.id) == ChatKind::Group
+            && let Some(inner) = group_status_inner(message)
+        {
+            if let Some(content) = classify(inner) {
+                let content = match content {
+                    Content::Text { text, .. } => Content::Text {
+                        text,
+                        preview: None,
+                    },
+                    other => other,
+                };
+                group_statuses.push(HistoryGroupStatus {
+                    status: crate::model::StatusUpdate {
+                        id: id.clone(),
+                        sender: sender.clone().unwrap_or_else(|| conversation.id.clone()),
+                        sender_name: non_empty(&info.push_name),
+                        timestamp,
+                        from_me,
+                        content,
+                        background: inner
+                            .base_message()
+                            .extended_text_message
+                            .as_option()
+                            .and_then(|text| text.background_argb),
+                        viewed: from_me,
+                        download_failed: false,
+                        group: Some(conversation.id.clone()),
+                    },
+                    raw: inner.encode_to_vec(),
+                });
+            }
+            continue;
+        }
         if let Some(reaction) = base.reaction_message.as_option() {
             if let Some(target) = reaction
                 .key
@@ -16699,6 +16833,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         poll_updates,
         reactions,
         pins,
+        group_statuses,
     }
 }
 
@@ -19196,6 +19331,18 @@ mod tests {
             proto
         });
         assert_eq!(classify(&proto), None);
+    }
+
+    /// A group status is not a chat bubble: classify drops the wrapper,
+    /// and the ingest path reads the content inside it for the feed.
+    #[test]
+    fn a_group_status_is_not_a_message() {
+        let mut inner = wa::Message::default();
+        inner.conversation = Some("halo grup".into());
+        let wrapped = group_status_message(inner);
+        assert_eq!(classify(&wrapped), None);
+        let content = group_status_inner(&wrapped).expect("the content inside");
+        assert_eq!(content.conversation.as_deref(), Some("halo grup"));
     }
 
     /// A group status carries its content inside `groupStatusMessageV2`:
@@ -29461,6 +29608,7 @@ mod chat_removal_tests {
                 poll_updates: Vec::new(),
                 reactions: Vec::new(),
                 pins: Vec::new(),
+                group_statuses: Vec::new(),
             }],
             push_names: Vec::new(),
             lids: Vec::new(),
