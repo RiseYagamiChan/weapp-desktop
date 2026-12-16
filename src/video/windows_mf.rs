@@ -123,7 +123,7 @@ pub fn decode(
     // another apartment reports that here; Media Foundation usually still
     // works there, so it is logged, not fatal.
     // SAFETY: plain platform initialisation on this thread.
-    if let Err(error) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) } {
+    if let Err(error) = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok() {
         log::debug!("[VIDEO] COM initialisation on the decoder thread: {error}");
     }
     // MFStartup is process-wide and both it and COM are reference
