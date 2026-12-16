@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::model::{
     Chat, ChatKind, Contact, Content, Delivery, GroupSettings, LastMessage, Media, MediaItem,
-    Message, StatusUpdate,
+    Message, StatusUpdate, StatusViewer,
 };
 
 mod broadcast_lists;
@@ -189,6 +189,15 @@ CREATE TABLE IF NOT EXISTS statuses (
     group_chat TEXT
 );
 CREATE INDEX IF NOT EXISTS statuses_by_sender_time ON statuses (sender, timestamp);
+-- Who saw one of our own status posts, from its read receipts. One row per
+-- person per post; forgotten with the post.
+CREATE TABLE IF NOT EXISTS status_viewers (
+    status_id TEXT NOT NULL,
+    viewer TEXT NOT NULL,
+    viewer_name TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (status_id, viewer)
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -3506,20 +3515,108 @@ impl Archive {
         Ok(())
     }
 
-    /// Every status update in the archive, newest first.
+    /// Every status update in the archive, newest first, our own carrying
+    /// who has seen them.
     pub fn statuses(&self) -> Result<Vec<StatusUpdate>> {
-        self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat FROM statuses ORDER BY timestamp DESC")
+        let mut statuses = self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat FROM statuses ORDER BY timestamp DESC")?;
+        let mut viewers = self.all_status_viewers()?;
+        for status in &mut statuses {
+            if let Some(seen_by) = viewers.remove(&status.id) {
+                status.viewers = seen_by;
+            }
+        }
+        Ok(statuses)
     }
 
-    /// One status update by id.
+    /// One status update by id, with its viewers.
     pub fn status(&self, id: &str) -> Result<Option<StatusUpdate>> {
-        self.connection
+        let mut status = self
+            .connection
             .query_row(
                 "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat FROM statuses WHERE id = ?1",
                 params![id],
                 status_row,
             )
-            .optional()
+            .optional()?;
+        if let Some(status) = &mut status {
+            status.viewers = self.status_viewers(id)?;
+        }
+        Ok(status)
+    }
+
+    /// Files one person who saw our status post `id`. A second receipt from
+    /// the same person keeps the first time and takes a name when one is
+    /// known now. Returns whether the post is one of ours to file against:
+    /// a receipt for a post this device does not hold, or for somebody
+    /// else's, files nothing.
+    pub fn add_status_viewer(&self, id: &str, viewer: &StatusViewer) -> Result<bool> {
+        let ours: bool = self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM statuses WHERE id = ?1 AND from_me = 1)",
+            params![id],
+            |row| row.get(0),
+        )?;
+        if !ours {
+            return Ok(false);
+        }
+        self.connection.execute(
+            "INSERT INTO status_viewers (status_id, viewer, viewer_name, at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(status_id, viewer) DO UPDATE SET
+                viewer_name = COALESCE(excluded.viewer_name, status_viewers.viewer_name)",
+            params![id, viewer.id, viewer.name, viewer.at],
+        )?;
+        Ok(true)
+    }
+
+    /// Who saw the status post `id`, earliest first.
+    pub fn status_viewers(&self, id: &str) -> Result<Vec<StatusViewer>> {
+        let mut statement = self.connection.prepare(
+            "SELECT viewer, viewer_name, at FROM status_viewers WHERE status_id = ?1 ORDER BY at, viewer",
+        )?;
+        let rows = statement.query_map(params![id], |row| {
+            Ok(StatusViewer {
+                id: row.get(0)?,
+                name: saved_name(row.get(1)?),
+                at: row.get(2)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Every status post's viewers, by post id.
+    fn all_status_viewers(&self) -> Result<std::collections::HashMap<String, Vec<StatusViewer>>> {
+        let mut statement = self.connection.prepare(
+            "SELECT status_id, viewer, viewer_name, at FROM status_viewers ORDER BY at, viewer",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                StatusViewer {
+                    id: row.get(1)?,
+                    name: saved_name(row.get(2)?),
+                    at: row.get(3)?,
+                },
+            ))
+        })?;
+        let mut by_post: std::collections::HashMap<String, Vec<StatusViewer>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let (id, viewer) = row?;
+            by_post.entry(id).or_default().push(viewer);
+        }
+        Ok(by_post)
+    }
+
+    /// Replaces a status post's content in place, keeping a downloaded
+    /// picture or video the new content does not name: an edit made on the
+    /// phone changes the words, not the file already here.
+    pub fn set_status_content(&self, id: &str, content: &Content) -> Result<bool> {
+        let Some(mut status) = self.status(id)? else {
+            return Ok(false);
+        };
+        status.content = content.clone();
+        self.put_status(&status)?;
+        Ok(true)
     }
 
     /// The status's own protobuf, kept for downloading its picture again.
@@ -3567,6 +3664,11 @@ impl Archive {
     /// Forgets statuses posted before `before` (unix seconds); their 24 hours
     /// are up.
     pub fn prune_statuses(&self, before: i64) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM status_viewers WHERE status_id IN
+                (SELECT id FROM statuses WHERE timestamp < ?1)",
+            params![before],
+        )?;
         self.connection
             .execute("DELETE FROM statuses WHERE timestamp < ?1", params![before])?;
         Ok(())
@@ -3574,6 +3676,10 @@ impl Archive {
 
     /// Forgets one status update.
     pub fn remove_status(&self, id: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM status_viewers WHERE status_id = ?1",
+            params![id],
+        )?;
         self.connection
             .execute("DELETE FROM statuses WHERE id = ?1", params![id])?;
         Ok(())
@@ -3690,7 +3796,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM status_viewers; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }
@@ -3736,6 +3842,8 @@ fn status_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StatusUpdate> {
         viewed: row.get::<_, i64>(7)? != 0,
         download_failed: row.get::<_, i64>(8)? != 0,
         group: row.get(9)?,
+        // Filled by `status`/`statuses` from `status_viewers`.
+        viewers: Vec::new(),
     })
 }
 
@@ -7558,6 +7666,7 @@ pub(crate) mod tests {
             viewed: false,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         };
         archive.put_status(&status).expect("stored");
         archive.mark_status_viewed("status-1").expect("viewed");
@@ -7616,6 +7725,7 @@ pub(crate) mod tests {
             viewed: false,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         };
         archive.put_status(&status).expect("stored");
         let clip = std::path::Path::new("/cache/status-video.mp4");
@@ -7636,6 +7746,49 @@ pub(crate) mod tests {
         );
     }
 
+    /// Viewers file only against our own posts, once per person, and go
+    /// when the post goes.
+    #[test]
+    fn status_viewers_file_once_per_person_on_our_posts_only() {
+        let archive = super::Archive::in_memory().expect("opens");
+        let ours = StatusUpdate {
+            id: "mine".into(),
+            sender: "me@s.whatsapp.net".into(),
+            sender_name: None,
+            timestamp: 1_700_000_000,
+            from_me: true,
+            content: Content::text("hello"),
+            background: None,
+            viewed: true,
+            download_failed: false,
+            group: None,
+            viewers: Vec::new(),
+        };
+        archive.put_status(&ours).expect("stored");
+        let ada = crate::model::StatusViewer {
+            id: "1@s.whatsapp.net".into(),
+            name: None,
+            at: 1_700_000_100,
+        };
+        assert!(archive.add_status_viewer("mine", &ada).expect("filed"));
+        // The same person again, now named: one entry, first time kept.
+        let named = crate::model::StatusViewer {
+            name: Some("Ada".into()),
+            at: 1_700_000_200,
+            ..ada.clone()
+        };
+        assert!(archive.add_status_viewer("mine", &named).expect("filed"));
+        // A post this device does not hold files nothing.
+        assert!(!archive.add_status_viewer("gone", &ada).expect("refused"));
+        let stored = archive.status("mine").expect("read").expect("there");
+        assert_eq!(stored.viewers.len(), 1);
+        assert_eq!(stored.viewers[0].name.as_deref(), Some("Ada"));
+        assert_eq!(stored.viewers[0].at, 1_700_000_100);
+        assert_eq!(archive.statuses().expect("read")[0].viewers.len(), 1);
+        archive.remove_status("mine").expect("removed");
+        assert!(archive.status_viewers("mine").expect("read").is_empty());
+    }
+
     /// Unlinking clears statuses with the rest of the archive, so the next
     /// number linked into the slot never sees the last one's posts.
     #[test]
@@ -7653,6 +7806,7 @@ pub(crate) mod tests {
                 viewed: false,
                 download_failed: false,
                 group: None,
+                viewers: Vec::new(),
             })
             .expect("stored");
         archive.clear().expect("cleared");
@@ -7676,6 +7830,7 @@ pub(crate) mod tests {
                 viewed: false,
                 download_failed: false,
                 group: None,
+                viewers: Vec::new(),
             })
             .expect("stored");
         archive.put_lid("42", "15550000001").expect("mapped");

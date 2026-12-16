@@ -677,6 +677,51 @@ pub enum Command {
         attempt: u64,
         error: String,
     },
+    /// Deletes our own status post for everyone: a protocol revoke to the
+    /// post's audience, or to its group for a group status.
+    DeleteStatus {
+        id: String,
+    },
+    /// Changes our own status post's words. There is no status edit in the
+    /// protocol library, so this posts the corrected post and then revokes
+    /// the old one; `caption` is a text post's new text, or a picture's or
+    /// video's new caption.
+    EditStatusCaption {
+        id: String,
+        caption: String,
+    },
+    /// Replies to somebody else's status with a direct message to its
+    /// poster quoting the post.
+    ReplyToStatus {
+        id: String,
+        sender: ChatId,
+        text: String,
+    },
+    /// Internal: a status delete settled, under `session`; `error` is why
+    /// WhatsApp refused it, when it did.
+    StatusDeleteSettled {
+        session: u64,
+        id: String,
+        error: Option<String>,
+    },
+    /// Internal: a status edit's replacement went out as `id` under
+    /// `session`, replacing `old_id`; `revoke_error` is why the old post
+    /// could not be taken back, when it could not (both posts then stand).
+    StatusReposted {
+        session: u64,
+        old_id: String,
+        id: String,
+        content: Content,
+        background: Option<u32>,
+        group: Option<ChatId>,
+        revoke_error: Option<String>,
+    },
+    /// Internal: a status delete or edit could not be done, under
+    /// `session`; the post stands as it was.
+    StatusActionFailed {
+        session: u64,
+        error: String,
+    },
     /// Sends a played receipt for a voice message.
     MarkPlayed {
         chat: ChatId,
