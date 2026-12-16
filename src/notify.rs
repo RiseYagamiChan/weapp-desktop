@@ -499,6 +499,37 @@ pub fn lines(
     (title, body)
 }
 
+/// The title and body of a group notification for a message that mentions
+/// us: the title carries the "@" the chat list shows, and the body says who
+/// mentioned us before the message itself, so it reads apart from an
+/// ordinary group message at a glance. The account suffix follows the same
+/// rule as [`lines`]. A reply to us is not a mention and keeps [`lines`]:
+/// only the caller knows which of the two arrived.
+pub fn mention_lines(
+    locale: crate::i18n::Locale,
+    chat_name: &str,
+    sender: &str,
+    summary: &str,
+    account: Option<&str>,
+) -> (String, String) {
+    // Filled in one pass, as in `lines`: a name that reads like a
+    // placeholder of the text around it is put in as it is.
+    let body = crate::a11y::fill(
+        // Translators: the body of a notification for a group message that
+        // mentions the reader: who mentioned them, then the message.
+        &crate::i18n::gettext(locale, "{sender} mentioned you: {summary}"),
+        &[("sender", sender), ("summary", summary)],
+    );
+    let title = match account {
+        Some(account) => crate::a11y::fill(
+            &crate::i18n::gettext(locale, "@ {chat_name} · {account}"),
+            &[("chat_name", chat_name), ("account", account)],
+        ),
+        None => format!("@ {chat_name}"),
+    };
+    (title, body)
+}
+
 /// The bundle identifier packaging/macos gives the app.
 const MACOS_BUNDLE_ID: &str = "me.paolino.fastsapp";
 
@@ -991,6 +1022,38 @@ mod tests {
                 None,
             ),
             ("Ada Lovelace".to_owned(), "Photo".to_owned())
+        );
+    }
+
+    /// A mention reads apart from an ordinary group message: "@" on the
+    /// title, and who mentioned us ahead of the message.
+    #[test]
+    fn a_mention_notification_says_who_mentioned_us() {
+        assert_eq!(
+            mention_lines(
+                crate::i18n::Locale::default(),
+                "Keluarga",
+                "Mira",
+                "besok jadi?",
+                None,
+            ),
+            (
+                "@ Keluarga".to_owned(),
+                "Mira mentioned you: besok jadi?".to_owned()
+            )
+        );
+        assert_eq!(
+            mention_lines(
+                crate::i18n::Locale::default(),
+                "{account}",
+                "{summary}",
+                "halo",
+                Some("Work"),
+            ),
+            (
+                "@ {account} · Work".to_owned(),
+                "{summary} mentioned you: halo".to_owned()
+            )
         );
     }
 

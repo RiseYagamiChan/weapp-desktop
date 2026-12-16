@@ -2602,14 +2602,43 @@ fn long_press_preview(
         .fixed_pos(origin)
         .show(ui.ctx(), |ui| {
             let _ = start;
+            // Vibrant in the selected theme's own colours, not dead
+            // flat: the card is the overlay pulled toward the copied
+            // app's brand gradient, its edge and header band carry the
+            // gradient itself (LINE green, Telegram sky, Discord
+            // blurple, Instagram pink-purple, WhatsApp green).
+            let style = theme::AppIconStyle::from_choice(app.settings.theme);
+            let (brand_from, brand_to) = style.gradient(&palette);
             Frame::new()
-                .fill(palette.overlay)
-                .stroke(egui::Stroke::new(1.0, palette.outline))
+                .fill(theme::vibrant_surface(
+                    style,
+                    &palette,
+                    palette.overlay,
+                    0.16,
+                ))
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    theme::blend(palette.outline, brand_from, 0.55),
+                ))
                 .corner_radius(egui::CornerRadius::same(theme::RADIUS + 6))
                 .inner_margin(Margin::same(14))
                 .shadow(palette.modal_shadow())
                 .show(ui, |ui| {
                     ui.set_width(preview_width - 28.0);
+                    // The header band, painted first so the avatar, name
+                    // and close button sit on the gradient. Inset to the
+                    // card's own padding, so nothing spills past its edge.
+                    let band = Rect::from_min_size(
+                        ui.cursor().min - vec2(6.0, 6.0),
+                        vec2(preview_width - 16.0, 56.0),
+                    );
+                    theme::paint_gradient_rounded(
+                        ui,
+                        band,
+                        f32::from(theme::RADIUS + 4),
+                        theme::blend(palette.overlay, brand_from, 0.45),
+                        theme::blend(palette.overlay, brand_to, 0.45),
+                    );
                     ui.horizontal(|ui| {
                         let (avatar_rect, _) =
                             ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
@@ -2628,7 +2657,10 @@ fn long_press_preview(
                                 ui,
                                 crate::i18n::gettext(locale, "Preview — not marked as read"),
                                 theme::regular(12.0),
-                                palette.accent,
+                                // On the gradient band the accent would
+                                // vanish into itself; lean on the text
+                                // colour, tinted toward the brand.
+                                theme::blend(palette.text, brand_from, 0.3),
                             );
                         });
                         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -2676,11 +2708,16 @@ fn long_press_preview(
                                 ui.with_layout(align, |ui| {
                                     Frame::new()
                                         .fill(if *from_me {
-                                            palette.bubble_out
+                                            // Own bubbles carry the brand
+                                            // gradient's far end, as the
+                                            // copied app colours them.
+                                            theme::blend(palette.bubble_out, brand_to, 0.18)
                                         } else {
-                                            palette.bubble_in
+                                            theme::blend(palette.bubble_in, brand_from, 0.10)
                                         })
-                                        .corner_radius(egui::CornerRadius::same(10))
+                                        .corner_radius(egui::CornerRadius::same(
+                                            palette.corner_radius() + 4,
+                                        ))
                                         .inner_margin(Margin::symmetric(10, 6))
                                         .show(ui, |ui| {
                                             ui.set_max_width(preview_width - 84.0);
@@ -2725,7 +2762,16 @@ fn long_press_preview(
                             }
                         });
                     ui.add_space(6.0);
-                    ui.separator();
+                    // A brand-tinted hairline instead of the flat grey
+                    // separator, matching the card's edge.
+                    let line =
+                        Rect::from_min_size(ui.cursor().min, vec2(preview_width - 28.0, 1.0));
+                    ui.painter().rect_filled(
+                        line,
+                        0.0,
+                        theme::blend(palette.outline, brand_from, 0.45),
+                    );
+                    ui.add_space(7.0);
                     ui.vertical_centered(|ui| {
                         if ui
                             .add(

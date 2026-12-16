@@ -1144,7 +1144,9 @@ fastframe_icons::icons! {
         Megaphone => "megaphone",
         NavChat => "nav-chat",
         NavChatFill => "nav-chat-fill",
+        NavHeartFill => "nav-heart-fill",
         NavMegaphoneFill => "nav-megaphone-fill",
+        NavPlaneFill => "nav-plane-fill",
         NavPhoneFill => "nav-phone-fill",
         NavStatus => "nav-status",
         NavStatusFill => "nav-status-fill",
@@ -1695,6 +1697,209 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
+/// How the navigation icons dress for the chosen theme. The special
+/// themes copy their app's own navigation: WhatsApp's green circle,
+/// LINE's bright green extra-round plate, Telegram's sky paper-plane
+/// circle, Discord's blurple squircle (its server icons morph from a
+/// circle to a squircle when active), and Instagram's pink-to-purple
+/// gradient rounded square. Plain themes keep the quiet accent wash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppIconStyle {
+    Plain,
+    WhatsApp,
+    Line,
+    Telegram,
+    Discord,
+    Instagram,
+}
+
+impl AppIconStyle {
+    pub fn from_choice(choice: crate::settings::ThemeChoice) -> Self {
+        use crate::settings::ThemeChoice;
+        match choice {
+            ThemeChoice::WhatsApp => Self::WhatsApp,
+            ThemeChoice::Line => Self::Line,
+            ThemeChoice::Telegram => Self::Telegram,
+            ThemeChoice::Discord => Self::Discord,
+            ThemeChoice::Instagram => Self::Instagram,
+            ThemeChoice::Dark
+            | ThemeChoice::Light
+            | ThemeChoice::System
+            | ThemeChoice::Messages => Self::Plain,
+        }
+    }
+
+    /// Whether this is one of the copied apps, whose lit plate is a solid
+    /// brand gradient with a white glyph instead of a faint wash.
+    pub fn special(self) -> bool {
+        self != Self::Plain
+    }
+
+    /// The two ends of the lit plate's diagonal gradient, top-left to
+    /// bottom-right, in the copied app's brand colours. Plain themes run
+    /// through the palette's own accent instead.
+    pub fn gradient(self, palette: &Palette) -> (Color32, Color32) {
+        let rgb = Color32::from_rgb;
+        match self {
+            Self::Plain => (palette.accent, palette.accent_hover),
+            // WhatsApp green into its teal.
+            Self::WhatsApp => (rgb(0x25, 0xd3, 0x66), rgb(0x00, 0xa8, 0x84)),
+            // LINE's bright green, lightening as its own buttons do.
+            Self::Line => (rgb(0x06, 0xc7, 0x55), rgb(0x3e, 0xd9, 0x7a)),
+            // Telegram sky into its deeper blue.
+            Self::Telegram => (rgb(0x37, 0xa6, 0xf0), rgb(0x1e, 0x7f, 0xd6)),
+            // Discord blurple into its lighter periwinkle.
+            Self::Discord => (rgb(0x58, 0x65, 0xf2), rgb(0x72, 0x89, 0xda)),
+            // Instagram's gradient: pink into purple.
+            Self::Instagram => (rgb(0xe1, 0x30, 0x6c), rgb(0x83, 0x3a, 0xb4)),
+        }
+    }
+
+    /// Corner radius of a lit plate `plate` points across: a circle for
+    /// WhatsApp and Telegram, extra-round for LINE, Discord's squircle,
+    /// Instagram's rounded square.
+    pub fn plate_radius(self, plate: f32) -> f32 {
+        match self {
+            Self::Plain | Self::WhatsApp | Self::Telegram => plate / 2.0,
+            Self::Line => plate * 0.36,
+            Self::Discord => plate * 0.32,
+            Self::Instagram => plate * 0.30,
+        }
+    }
+
+    /// An unlit icon's tint: the secondary colour pulled toward the
+    /// brand colour, so every rail icon visibly changes with the theme,
+    /// not only the lit one. Plain themes stay neutral.
+    pub fn unlit_tint(self, palette: &Palette) -> Color32 {
+        if self.special() {
+            blend(palette.secondary, self.gradient(palette).0, 0.45)
+        } else {
+            palette.secondary
+        }
+    }
+
+    /// A hovered (but unlit) icon's tint.
+    pub fn hover_tint(self, palette: &Palette) -> Color32 {
+        if self.special() {
+            self.gradient(palette).0
+        } else {
+            palette.text
+        }
+    }
+
+    /// The lit icon's tint: white on the solid brand plate, as the
+    /// copied apps draw it; the accent on a plain theme's wash.
+    pub fn lit_tint(self, palette: &Palette) -> Color32 {
+        if self.special() {
+            Color32::WHITE
+        } else {
+            palette.accent
+        }
+    }
+
+    /// Paints a destination's plate: the brand gradient while lit, a
+    /// brand-tinted wash under the pointer, nothing at rest. Plain
+    /// themes keep their accent wash and surface hover.
+    pub fn paint_plate(
+        self,
+        ui: &egui::Ui,
+        plate: egui::Rect,
+        palette: &Palette,
+        lit: bool,
+        hovered: bool,
+    ) {
+        let radius = self.plate_radius(plate.width());
+        if lit && self.special() {
+            let (from, to) = self.gradient(palette);
+            paint_gradient_rounded(ui, plate, radius, from, to);
+            if self == Self::Instagram {
+                // The gradient ring Instagram wraps its marks in.
+                ui.painter().rect_stroke(
+                    plate.shrink(0.75),
+                    radius,
+                    Stroke::new(1.5, Color32::from_rgb(0xfc, 0xaf, 0x45)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        } else if lit {
+            ui.painter()
+                .rect_filled(plate, radius, palette.accent.gamma_multiply(0.18));
+        } else if hovered {
+            let wash = if self.special() {
+                blend(palette.surface_hover, self.gradient(palette).0, 0.22)
+            } else {
+                palette.surface_hover
+            };
+            ui.painter().rect_filled(plate, radius, wash);
+        }
+    }
+}
+
+/// Fills a rounded rect with a diagonal gradient, `from` at the
+/// top-left to `to` at the bottom-right, as a triangle fan around its
+/// centre so the corners stay truly round.
+pub fn paint_gradient_rounded(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    radius: f32,
+    from: Color32,
+    to: Color32,
+) {
+    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let mut points = Vec::with_capacity(28);
+    // One arc per corner, clockwise from the top-right.
+    for (centre, start) in [
+        (
+            egui::pos2(rect.right() - radius, rect.top() + radius),
+            -90.0_f32,
+        ),
+        (
+            egui::pos2(rect.right() - radius, rect.bottom() - radius),
+            0.0,
+        ),
+        (
+            egui::pos2(rect.left() + radius, rect.bottom() - radius),
+            90.0,
+        ),
+        (egui::pos2(rect.left() + radius, rect.top() + radius), 180.0),
+    ] {
+        for step in 0..=6 {
+            let angle = (start + step as f32 * 15.0).to_radians();
+            points.push(centre + Vec2::new(angle.cos(), angle.sin()) * radius);
+        }
+    }
+    let shade = |point: egui::Pos2| {
+        let t = ((point.x - rect.left()) / rect.width().max(1.0)
+            + (point.y - rect.top()) / rect.height().max(1.0))
+            / 2.0;
+        blend(from, to, t.clamp(0.0, 1.0))
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.center(), shade(rect.center()));
+    for point in &points {
+        mesh.colored_vertex(*point, shade(*point));
+    }
+    for index in 0..points.len() {
+        let next = (index + 1) % points.len();
+        mesh.add_triangle(0, (index + 1) as u32, (next + 1) as u32);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+/// A vibrant surface in the theme's own colours: `base` pulled toward
+/// the brand gradient, so floating cards and empty panes follow the
+/// selected app instead of sitting dead flat. `strength` is how far
+/// the pull goes (0 keeps `base`).
+pub fn vibrant_surface(
+    style: AppIconStyle,
+    palette: &Palette,
+    base: Color32,
+    strength: f32,
+) -> Color32 {
+    let (from, to) = style.gradient(palette);
+    blend(base, blend(from, to, 0.5), strength.clamp(0.0, 1.0))
+}
+
 /// WCAG contrast ratio between two opaque colours, from 1 to 21.
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn luminance(color: Color32) -> f32 {
@@ -2106,6 +2311,74 @@ mod tests {
         assert!(discord.corner_radius() < whatsapp.corner_radius());
         assert!(line.corner_radius() > whatsapp.corner_radius());
         assert_eq!(instagram.corner_radius(), line.corner_radius());
+    }
+
+    /// The rail icons dress per special theme: each copied app gets its
+    /// own style, brand gradient, plate shape and tints, so switching
+    /// themes visibly changes the navigation, not only the accent.
+    #[test]
+    fn nav_icons_follow_the_special_theme() {
+        use crate::settings::ThemeChoice;
+        let cases = [
+            (
+                ThemeChoice::WhatsApp,
+                Palette::whatsapp(),
+                AppIconStyle::WhatsApp,
+            ),
+            (ThemeChoice::Line, Palette::line(), AppIconStyle::Line),
+            (
+                ThemeChoice::Telegram,
+                Palette::telegram(),
+                AppIconStyle::Telegram,
+            ),
+            (
+                ThemeChoice::Discord,
+                Palette::discord(),
+                AppIconStyle::Discord,
+            ),
+            (
+                ThemeChoice::Instagram,
+                Palette::instagram(),
+                AppIconStyle::Instagram,
+            ),
+        ];
+        let mut gradients = Vec::new();
+        for (choice, palette, style) in cases {
+            assert_eq!(AppIconStyle::from_choice(choice), style);
+            assert!(style.special());
+            // White glyph on the solid brand plate; unlit icons pulled
+            // toward the brand colour, never left neutral grey.
+            assert_eq!(style.lit_tint(&palette), Color32::WHITE);
+            assert_ne!(style.unlit_tint(&palette), palette.secondary);
+            assert_eq!(style.hover_tint(&palette), style.gradient(&palette).0);
+            gradients.push(style.gradient(&palette));
+        }
+        // No two copied apps share a gradient.
+        for (index, gradient) in gradients.iter().enumerate() {
+            assert!(!gradients[..index].contains(gradient));
+        }
+        // Shapes follow the apps: circles for WhatsApp/Telegram, LINE
+        // rounder than Discord's squircle, Instagram squarest.
+        assert_eq!(AppIconStyle::WhatsApp.plate_radius(40.0), 20.0);
+        assert_eq!(AppIconStyle::Telegram.plate_radius(40.0), 20.0);
+        assert!(AppIconStyle::Line.plate_radius(40.0) > AppIconStyle::Discord.plate_radius(40.0));
+        assert!(
+            AppIconStyle::Discord.plate_radius(40.0) > AppIconStyle::Instagram.plate_radius(40.0)
+        );
+        // Plain themes keep the quiet wash and neutral unlit icons.
+        for choice in [
+            ThemeChoice::System,
+            ThemeChoice::Light,
+            ThemeChoice::Dark,
+            ThemeChoice::Messages,
+        ] {
+            let style = AppIconStyle::from_choice(choice);
+            assert_eq!(style, AppIconStyle::Plain);
+            assert_eq!(
+                style.unlit_tint(&Palette::dark()),
+                Palette::dark().secondary
+            );
+        }
     }
 
     /// Bubble contents stay readable for every palette, custom ones included.

@@ -2345,6 +2345,24 @@ pub struct StatusUpdate {
     /// ordinary status from `status@broadcast`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<ChatId>,
+    /// Who has seen this post, for our own posts: one entry per person,
+    /// from the read receipts WhatsApp sends for `status@broadcast`.
+    /// Empty for other people's posts (their viewers are theirs to see)
+    /// and until somebody's receipt arrives. Only ever filled by the
+    /// archive; a post being filed carries none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub viewers: Vec<StatusViewer>,
+}
+
+/// One person who saw our status post, and when their read receipt came.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusViewer {
+    /// The viewer's chat id, canonicalized like a poster's.
+    pub id: ChatId,
+    /// The viewer's display name when it was known as they viewed.
+    pub name: Option<String>,
+    /// Unix seconds their read receipt carries.
+    pub at: i64,
 }
 
 impl StatusUpdate {
@@ -2367,6 +2385,32 @@ impl StatusUpdate {
     /// status, otherwise its poster.
     pub fn entry_key(&self) -> &str {
         self.group.as_deref().unwrap_or(&self.sender)
+    }
+
+    /// The post's words: a text post's text, or a picture's or video's
+    /// caption. `None` for a post with no words to change.
+    pub fn caption(&self) -> Option<&str> {
+        match &self.content {
+            Content::Text { text, .. } => Some(text),
+            Content::Image { caption, .. } | Content::Video { caption, .. } => caption.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this post's words can be changed here: our own text post,
+    /// or our own picture or video whose file is on this device to post
+    /// again (see `Action::EditStatusCaption`).
+    pub fn editable(&self) -> bool {
+        if !self.from_me {
+            return false;
+        }
+        match &self.content {
+            Content::Text { .. } => true,
+            Content::Image { media, .. } | Content::Video { media, .. } => {
+                media.path.as_deref().is_some_and(|path| path.is_file())
+            }
+            _ => false,
+        }
     }
 
     /// Whether the post is still within its 24-hour life at `now` (unix secs).
@@ -3127,6 +3171,25 @@ pub enum Action {
     /// asked for once.
     FetchStatusVideo {
         id: String,
+    },
+    /// Deletes our own status post for everyone (a protocol revoke).
+    DeleteStatus {
+        id: String,
+    },
+    /// Changes our own status post's words: a text post's text, or a
+    /// picture's or video's caption. WhatsApp's protocol library has no
+    /// status edit, so the worker posts the corrected post and revokes
+    /// the old one; the viewer says so before this is sent.
+    EditStatusCaption {
+        id: String,
+        caption: String,
+    },
+    /// Replies to somebody else's status: a direct message to its poster
+    /// quoting the post, as on the phone.
+    ReplyToStatus {
+        id: String,
+        sender: ChatId,
+        text: String,
     },
     /// Answers the ringing incoming call.
     AnswerCall,
