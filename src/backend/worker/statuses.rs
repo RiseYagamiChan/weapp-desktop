@@ -9,7 +9,7 @@
 
 use super::*;
 
-use crate::model::{STATUS_LIFE_SECS, StatusUpdate};
+use crate::model::{STATUS_LIFE_SECS, StatusUpdate, StatusViewer};
 
 /// Why a status has nobody to go to.
 #[derive(Debug, PartialEq, Eq)]
@@ -169,6 +169,28 @@ impl Worker {
                 let _ = self.archive.remove_status(&target);
                 self.emit_statuses();
             }
+            // An edit made on the phone changes the post's words in place.
+            // (This device has no protocol edit of its own to send: see
+            // `edit_status_caption`.)
+            if protocol.r#type == Some(wa::message::protocol_message::Type::MESSAGE_EDIT)
+                && let Some(target) = protocol.key.as_option().and_then(|key| key.id.clone())
+                && let Some(edited) = protocol.edited_message.as_option()
+                && let Some(content) = classify(edited)
+            {
+                let content = match content {
+                    Content::Text { text, .. } => Content::Text {
+                        text,
+                        preview: None,
+                    },
+                    other => other,
+                };
+                if matches!(self.archive.set_status_content(&target, &content), Ok(true)) {
+                    let _ = self
+                        .archive
+                        .set_status_raw(&target, &edited.encode_to_vec());
+                    self.emit_statuses();
+                }
+            }
             return;
         }
         if base.reaction_message.is_set() || base.enc_reaction_message.is_set() {
@@ -212,6 +234,7 @@ impl Worker {
             viewed: from_me,
             download_failed: false,
             group,
+            viewers: Vec::new(),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store a status update: {error}");
@@ -252,6 +275,7 @@ impl Worker {
             viewed: true,
             download_failed: false,
             group: Some(group),
+            viewers: Vec::new(),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our group status update: {error}");
@@ -556,6 +580,7 @@ impl Worker {
             viewed: true,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our status update: {error}");
@@ -596,6 +621,505 @@ impl Worker {
         self.emit_statuses();
     }
 
+    /// Files a read receipt for one of our own status posts: who saw it.
+    /// WhatsApp addresses these to `status@broadcast` with the viewer as
+    /// the receipt's sender and the post ids it names. Called from
+    /// `on_receipt` for that chat only; every other receipt is a chat's.
+    pub(super) fn on_status_receipt(&mut self, receipt: &wa_events::Receipt) {
+        if receipt.source.is_from_me
+            || !matches!(receipt.r#type, ReceiptType::Read | ReceiptType::Played)
+        {
+            return;
+        }
+        let viewer = self.canonical(&receipt.source.sender);
+        if self.is_me(&viewer) {
+            return;
+        }
+        let seen_by = StatusViewer {
+            name: self.contact_name(&viewer),
+            id: viewer,
+            at: receipt.timestamp.as_secs(),
+        };
+        let mut filed = false;
+        for id in &receipt.message_ids {
+            match self.archive.add_status_viewer(id, &seen_by) {
+                Ok(true) => filed = true,
+                // A post this device does not hold (not yet filed, or
+                // already expired) has nowhere to file its viewers.
+                Ok(false) => {}
+                Err(error) => log::warn!("could not file a status viewer: {error}"),
+            }
+        }
+        if filed {
+            self.emit_statuses();
+        }
+    }
+
+    /// The stored post `id` when it is ours to delete or edit, or the
+    /// refusal told to the window.
+    fn own_status(&mut self, id: &str) -> Option<StatusUpdate> {
+        match self.archive.status(id).ok().flatten() {
+            Some(status) if status.from_me => Some(status),
+            _ => {
+                self.emit(Event::Error(
+                    crate::i18n::gettext(self.locale, "That status is no longer here").into_owned(),
+                ));
+                None
+            }
+        }
+    }
+
+    /// Deletes our own status post for everyone: a protocol revoke to the
+    /// audience the post went to (the phone's current audience setting,
+    /// the best this device knows), or to its group for a group status.
+    /// The post stays in the feed until WhatsApp accepts the revoke.
+    pub(super) fn delete_status(&mut self, id: String) {
+        let Some(status) = self.own_status(&id) else {
+            return;
+        };
+        let Some(client) = self.connected_client() else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let commands = self.commands.clone();
+        let session = self.account_session;
+        if let Some(group) = &status.group {
+            let Some(jid) = Self::jid_of(group) else {
+                return;
+            };
+            tokio::spawn(async move {
+                let error = client
+                    .revoke_message_raw(jid, id.clone(), RevokeType::Sender)
+                    .await
+                    .err()
+                    .map(|error| error.to_string());
+                let _ = commands.send(Command::StatusDeleteSettled { session, id, error });
+            });
+            return;
+        }
+        let (recipients, privacy) = match self.status_recipients(&client) {
+            Ok(target) => target,
+            Err(error) => {
+                self.emit(Event::Error(error));
+                return;
+            }
+        };
+        let target = match whatsapp_rust::MessageId::new(&id) {
+            Ok(target) => target,
+            Err(error) => {
+                self.emit(Event::Error(error.to_string()));
+                return;
+            }
+        };
+        tokio::spawn(async move {
+            let options = whatsapp_rust::StatusSendOptions::default().with_privacy(privacy);
+            let error = client
+                .status()
+                .revoke(target, &recipients, options)
+                .await
+                .err()
+                .map(|error| error.to_string());
+            let _ = commands.send(Command::StatusDeleteSettled { session, id, error });
+        });
+    }
+
+    /// A status delete settled: WhatsApp took the post back, or refused
+    /// and it stands.
+    pub(super) fn status_delete_settled(&mut self, id: String, error: Option<String>) {
+        match error {
+            None => {
+                let _ = self.archive.remove_status(&id);
+                self.emit(Event::Info(
+                    crate::i18n::gettext(self.locale, "Status deleted").into_owned(),
+                ));
+                self.emit_statuses();
+            }
+            Some(error) => self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Could not delete the status: {error}")
+                    .replace("{error}", &error),
+            )),
+        }
+    }
+
+    /// Changes our own status post's words. The protocol library has no
+    /// status edit to send (only the phone's edits arrive, handled in
+    /// `file_status`), so this posts the corrected post to the same
+    /// audience and then revokes the old one. The viewer tells the person
+    /// first: the replacement is a new post, with a new 24 hours and no
+    /// viewers yet. If the revoke is refused both posts stand and the
+    /// person is told, so they can delete the old one by hand.
+    pub(super) fn edit_status_caption(&mut self, id: String, caption: String) {
+        let Some(status) = self.own_status(&id) else {
+            return;
+        };
+        let caption = caption.trim().to_owned();
+        if matches!(status.content, Content::Text { .. }) && caption.is_empty() {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "A text status cannot be empty").into_owned(),
+            ));
+            return;
+        }
+        if !status.editable() {
+            self.emit(Event::Error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "This status cannot be edited here: its picture or video is not on this device",
+                )
+                .into_owned(),
+            ));
+            return;
+        }
+        let Some(client) = self.connected_client() else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        // The replacement as it will be filed: the old post with its words
+        // changed, so its picture, size and background carry over.
+        let mut content = status.content.clone();
+        match &mut content {
+            Content::Text { text, .. } => *text = caption.clone(),
+            Content::Image { caption: slot, .. } | Content::Video { caption: slot, .. } => {
+                *slot = (!caption.is_empty()).then(|| caption.clone())
+            }
+            _ => {}
+        }
+        let background = status.background;
+        let group = status.group.clone();
+        // A video's thumbnail rides in its stored protobuf; the repost
+        // carries the same one.
+        let thumbnail = self
+            .archive
+            .status_raw(&id)
+            .ok()
+            .flatten()
+            .and_then(|raw| wa::Message::decode_from_slice(&raw).ok())
+            .and_then(|message| {
+                message
+                    .get_base_message()
+                    .video_message
+                    .as_option()
+                    .and_then(|video| video.jpeg_thumbnail.clone())
+            })
+            .unwrap_or_default();
+        let audience = if group.is_none() {
+            match self.status_recipients(&client) {
+                Ok(target) => Some(target),
+                Err(error) => {
+                    self.emit(Event::Error(error));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let commands = self.commands.clone();
+        let session = self.account_session;
+        let locale = self.locale;
+        tokio::spawn(async move {
+            let failed = |error: String| Command::StatusActionFailed { session, error };
+            let repost = async {
+                let new_id = match (&group, &content) {
+                    (Some(group), _) => {
+                        let jid = group.parse::<Jid>().map_err(|error| error.to_string())?;
+                        let inner =
+                            group_status_inner_message(&client, &content, &caption, background)
+                                .await?;
+                        let sent = client
+                            .send(whatsapp_rust::SendRequest::new(
+                                &jid,
+                                group_status_message(inner),
+                            ))
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        sent.message_id.to_string()
+                    }
+                    (None, Content::Text { text, .. }) => {
+                        let (recipients, privacy) = audience.as_ref().expect("audience");
+                        let options =
+                            whatsapp_rust::StatusSendOptions::default().with_privacy(*privacy);
+                        let sent = client
+                            .status()
+                            .send_text(
+                                text,
+                                background.unwrap_or(0xFF1E6E4F),
+                                wa::message::extended_text_message::FontType::SYSTEM,
+                                recipients,
+                                options,
+                            )
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        sent.message_id.to_string()
+                    }
+                    (None, Content::Image { media, .. }) => {
+                        let (recipients, privacy) = audience.as_ref().expect("audience");
+                        let path = media.path.clone().expect("editable checked the file");
+                        let data = tokio::fs::read(&path)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        let picture =
+                            image::load_from_memory(&data).map_err(|error| error.to_string())?;
+                        let thumb = encode_jpeg(&picture.thumbnail(320, 320), 70)?;
+                        let jpeg = encode_jpeg(&picture, 90)?;
+                        let upload = client
+                            .upload(jpeg, MediaType::Image, UploadOptions::default())
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        let options =
+                            whatsapp_rust::StatusSendOptions::default().with_privacy(*privacy);
+                        let sent = client
+                            .status()
+                            .send_image(
+                                upload,
+                                thumb,
+                                (!caption.is_empty()).then_some(caption.as_str()),
+                                recipients,
+                                options,
+                            )
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        sent.message_id.to_string()
+                    }
+                    (None, Content::Video { media, seconds, .. }) => {
+                        let (recipients, privacy) = audience.as_ref().expect("audience");
+                        let path = media.path.clone().expect("editable checked the file");
+                        let data = tokio::fs::read(&path)
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        let upload = client
+                            .upload(data, MediaType::Video, UploadOptions::default())
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        let options =
+                            whatsapp_rust::StatusSendOptions::default().with_privacy(*privacy);
+                        let sent = client
+                            .status()
+                            .send_video(
+                                upload,
+                                thumbnail,
+                                seconds.unwrap_or(0),
+                                (!caption.is_empty()).then_some(caption.as_str()),
+                                recipients,
+                                options,
+                            )
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        sent.message_id.to_string()
+                    }
+                    (None, _) => {
+                        return Err(crate::i18n::gettext(
+                            locale,
+                            "This status cannot be edited here",
+                        )
+                        .into_owned());
+                    }
+                };
+                Ok::<String, String>(new_id)
+            }
+            .await;
+            let new_id = match repost {
+                Ok(new_id) => new_id,
+                Err(error) => {
+                    let _ = commands.send(failed(
+                        crate::i18n::gettext(locale, "Could not edit the status: {error}")
+                            .replace("{error}", &error),
+                    ));
+                    return;
+                }
+            };
+            // The replacement stands; now take the old post back.
+            let revoke_error = match (&group, &audience) {
+                (Some(group), _) => match group.parse::<Jid>() {
+                    Ok(jid) => client
+                        .revoke_message_raw(jid, id.clone(), RevokeType::Sender)
+                        .await
+                        .err()
+                        .map(|error| error.to_string()),
+                    Err(error) => Some(error.to_string()),
+                },
+                (None, Some((recipients, privacy))) => match whatsapp_rust::MessageId::new(&id) {
+                    Ok(target) => {
+                        let options =
+                            whatsapp_rust::StatusSendOptions::default().with_privacy(*privacy);
+                        client
+                            .status()
+                            .revoke(target, recipients, options)
+                            .await
+                            .err()
+                            .map(|error| error.to_string())
+                    }
+                    Err(error) => Some(error.to_string()),
+                },
+                (None, None) => None,
+            };
+            let _ = commands.send(Command::StatusReposted {
+                session,
+                old_id: id,
+                id: new_id,
+                content,
+                background,
+                group,
+                revoke_error,
+            });
+        });
+    }
+
+    /// A status edit's replacement went out: file it, forget the old post
+    /// when its revoke landed, and say plainly when both stand.
+    pub(super) fn status_reposted(
+        &mut self,
+        old_id: String,
+        id: String,
+        content: Content,
+        background: Option<u32>,
+        group: Option<String>,
+        revoke_error: Option<String>,
+    ) {
+        let status = StatusUpdate {
+            id,
+            sender: self.me(),
+            sender_name: self.me_name.clone(),
+            timestamp: crate::util::now(),
+            from_me: true,
+            content,
+            background,
+            viewed: true,
+            download_failed: false,
+            group,
+            viewers: Vec::new(),
+        };
+        if let Err(error) = self.archive.put_status(&status) {
+            log::warn!("could not store our edited status update: {error}");
+        }
+        match revoke_error {
+            None => {
+                let _ = self.archive.remove_status(&old_id);
+                self.emit(Event::Info(
+                    crate::i18n::gettext(self.locale, "Status edited").into_owned(),
+                ));
+            }
+            Some(error) => self.emit(Event::Error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "The edited status is posted, but the old one could not be deleted: {error}",
+                )
+                .replace("{error}", &error),
+            )),
+        }
+        self.emit_statuses();
+    }
+
+    /// Replies to somebody else's status: a direct message to its poster
+    /// quoting the post, as on the phone. The quote names
+    /// `status@broadcast` (or the group, for a group status) as where the
+    /// post lives, and carries the post itself, so the poster's phone
+    /// draws it as a status reply. Filed in the chat with the poster like
+    /// any message sent here.
+    pub(super) fn reply_to_status(&mut self, id: String, sender: String, text: String) {
+        let text = text.trim().to_owned();
+        let Some(status) = self.archive.status(&id).ok().flatten() else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "That status is no longer here").into_owned(),
+            ));
+            return;
+        };
+        if status.from_me || text.is_empty() {
+            return;
+        }
+        let chat = self.canonical_str(&sender);
+        let (Some(client), Some(jid), Some(poster)) = (
+            self.connected_client(),
+            Self::jid_of(&chat),
+            Self::jid_of(&status.sender),
+        ) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let Some(original) = self
+            .archive
+            .status_raw(&id)
+            .ok()
+            .flatten()
+            .and_then(|raw| wa::Message::decode_from_slice(&raw).ok())
+        else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "This status cannot be replied to here: the post itself is not on this device",
+                )
+                .into_owned(),
+            ));
+            return;
+        };
+        let source = match &status.group {
+            Some(group) => match Self::jid_of(group) {
+                Some(jid) => jid,
+                None => return,
+            },
+            None => Jid::status_broadcast(),
+        };
+        let context = whatsapp_rust::wacore::proto_helpers::build_quote_context_with_info(
+            status.id.clone(),
+            &poster,
+            &source,
+            &jid,
+            &original,
+        );
+        let shown = Quoted {
+            labelled: Some(status.content.labelled()),
+            chat: Some(source.to_string()),
+            mentions: Vec::new(),
+            id: status.id.clone(),
+            sender_name: status
+                .sender_name
+                .clone()
+                .or_else(|| self.contact_name(&status.sender)),
+            sender: status.sender.clone(),
+            summary: status.content.summary(),
+        };
+        let mut message = outgoing_text(text.clone(), Some(context), &[]);
+        let expiration = self.apply_ephemeral(&chat, &mut message);
+        let row_id = client.generate_message_id().into_string();
+        let row = Message {
+            id: row_id.clone(),
+            chat: chat.clone(),
+            sender: self.me(),
+            sender_name: None,
+            from_me: true,
+            timestamp: crate::util::now(),
+            content: Content::text(text),
+            status: Delivery::Pending,
+            delivered_at: None,
+            read_at: None,
+            quoted: Some(shown),
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        self.store_message(row, Some(message.encode_to_vec()), None);
+        tokio::spawn(send_outgoing(
+            client,
+            self.commands.clone(),
+            chat,
+            jid,
+            row_id,
+            message,
+            expiration,
+            None,
+        ));
+        self.emit(Event::Info(
+            crate::i18n::gettext(self.locale, "Reply sent").into_owned(),
+        ));
+    }
+
     /// Picks a picture for a status post with the desktop picker.
     pub(super) fn pick_status_image(&self, token: u64) {
         let events = self.events.clone();
@@ -615,6 +1139,59 @@ impl Worker {
             let _ = events.send(Event::StatusImagePicked { token, path });
             waker.wake();
         });
+    }
+}
+
+/// The inner message of a group status being reposted with new words: the
+/// text alone, or the picture or video at its local file uploaded again
+/// with `caption`, as `send_group_status` builds a first post.
+async fn group_status_inner_message(
+    client: &Client,
+    content: &Content,
+    caption: &str,
+    background: Option<u32>,
+) -> Result<wa::Message, String> {
+    match content {
+        Content::Text { text, .. } => {
+            let mut inner = wa::Message::default();
+            inner.extended_text_message = MessageField::some({
+                let mut proto = wa::message::ExtendedTextMessage::default();
+                proto.text = Some(text.clone());
+                proto.background_argb = Some(background.unwrap_or(0xFF1E6E4F));
+                proto.font = Some(wa::message::extended_text_message::FontType::SYSTEM);
+                proto
+            });
+            Ok(inner)
+        }
+        Content::Image { media, .. } | Content::Video { media, .. } => {
+            let path = media.path.clone().expect("editable checked the file");
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            let mime = mime_guess2::from_path(&path)
+                .first_or_octet_stream()
+                .to_string();
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            let mut prepared = prepare_media(
+                client,
+                bytes,
+                &mime,
+                file_name.as_deref(),
+                false,
+                false,
+                None,
+            )
+            .await?;
+            if !caption.is_empty() && !caption_group_status_media(&mut prepared.message, caption) {
+                return Err(
+                    "A group status photo or video must be a picture or an MP4 video".to_owned(),
+                );
+            }
+            Ok(prepared.message)
+        }
+        _ => Err("This status cannot be edited here".to_owned()),
     }
 }
 
@@ -683,6 +1260,7 @@ mod tests {
             viewed: false,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         };
         // Filed without its protobuf, so there is nothing to download from.
         worker.archive.put_status(&status).expect("stored");
