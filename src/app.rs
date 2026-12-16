@@ -8594,6 +8594,17 @@ impl App {
                     });
                 }
             }
+            Action::DeleteStatus { id } => {
+                self.backend.send(Command::DeleteStatus { id });
+            }
+            Action::EditStatusCaption { id, caption } => {
+                self.backend
+                    .send(Command::EditStatusCaption { id, caption });
+            }
+            Action::ReplyToStatus { id, sender, text } => {
+                self.backend
+                    .send(Command::ReplyToStatus { id, sender, text });
+            }
             Action::NavigateBack => self.navigate_back(ctx),
             Action::NavigateForward => self.navigate_forward(ctx),
             Action::StartChat {
@@ -29641,6 +29652,7 @@ mod name_tests {
             viewed: false,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         }];
         app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
         let shown = || Action::MarkStatusViewed {
@@ -29695,6 +29707,7 @@ mod name_tests {
             viewed: true,
             download_failed: false,
             group: None,
+            viewers: Vec::new(),
         }
     }
 
