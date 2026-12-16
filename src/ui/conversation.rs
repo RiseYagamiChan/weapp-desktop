@@ -25,6 +25,9 @@ use super::widgets;
 
 /// Group-message avatar size.
 const SENDER_AVATAR: f32 = 28.0;
+/// Room between an unsaved group sender's `~name` and their phone number
+/// at the bubble's top right.
+const SENDER_PHONE_GAP: f32 = 12.0;
 const BODY_SIZE: f32 = widgets::MESSAGE_TEXT_SIZE;
 /// Extra space above the first message of a run from one side. With the
 /// list's 3 points between rows, runs stand 8 points apart and a run's
@@ -7285,29 +7288,60 @@ fn bubble_frame(
     let inner = Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_max_width(max_width);
         ui.spacing_mut().item_spacing.y = 4.0;
+        // An unsaved group sender (`~name`) also shows their phone number
+        // at the bubble's top right, as on the phone. The row is reserved
+        // at the width name + gap + number need, so a short message's
+        // bubble widens to fit both; the words themselves are painted once
+        // the contents are measured, the number against the bubble's right
+        // edge however wide the contents made it. A saved contact's name
+        // has no tilde and keeps the plain row below.
+        let mut sender_phone = None;
         if show_sender && view.chat.is_group() {
             let name = (view.names_or)(&message.sender, message.sender_name.as_deref());
-            let response = widgets::rich_text(
-                ui,
-                &name,
-                theme::semibold(if palette.bubbles == theme::BubbleStyle::Flat {
-                    15.0
-                } else {
-                    13.0
-                }),
-                palette.sender(crate::util::hue(&message.sender)),
-            );
-            let response = ui
-                .interact(
-                    response.rect,
-                    ui.scope_id().with(("sender", &message.id)),
-                    Sense::CLICK,
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(bubble_id.with("sender"), response.rect));
-            if response.clicked() {
-                actions.push(sender_info_action(message));
+            let name_font = theme::semibold(if palette.bubbles == theme::BubbleStyle::Flat {
+                15.0
+            } else {
+                13.0
+            });
+            let name_color = palette.sender(crate::util::hue(&message.sender));
+            if let Some(phone) = unsaved_sender_phone(&name, &message.sender) {
+                // No wider than the contents may be: the bubble's cap
+                // inside its margins.
+                let room = (max_width - margin.sum().x).max(0.0);
+                let phone_line = widgets::line(
+                    ui,
+                    &phone,
+                    theme::regular(12.5),
+                    palette.secondary,
+                    room.max(1.0),
+                    1,
+                );
+                // The number always shows whole; a long name gives way
+                // with an ellipsis instead of pushing it out.
+                let name_room = (room - SENDER_PHONE_GAP - phone_line.size().x).max(1.0);
+                let name_line = widgets::line(ui, &name, name_font, name_color, name_room, 1);
+                let row = vec2(
+                    (name_line.size().x + SENDER_PHONE_GAP + phone_line.size().x).min(room),
+                    name_line.size().y.max(phone_line.size().y),
+                );
+                let (reserved, _) = ui.allocate_exact_size(row, Sense::hover());
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(bubble_id.with("sender"), reserved));
+                sender_phone = Some((reserved, name_line, phone_line, name_color));
+            } else {
+                let response = widgets::rich_text(ui, &name, name_font, name_color);
+                let response = ui
+                    .interact(
+                        response.rect,
+                        ui.scope_id().with(("sender", &message.id)),
+                        Sense::CLICK,
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(bubble_id.with("sender"), response.rect));
+                if response.clicked() {
+                    actions.push(sender_info_action(message));
+                }
             }
         } else {
             // A name from an earlier frame must not trim the text's
@@ -7434,6 +7468,33 @@ fn bubble_frame(
             ui.ctx().data_mut(|data| {
                 data.insert_temp(bubble_id.with("forwarded"), painted);
             });
+        }
+        if let Some((reserved, name_line, phone_line, name_color)) = sender_phone {
+            let content = ui.min_rect();
+            let name_rect =
+                Rect::from_min_size(pos2(content.left(), reserved.top()), name_line.size());
+            let phone_at = pos2(
+                (content.right() - phone_line.size().x).max(name_rect.right() + SENDER_PHONE_GAP),
+                reserved.top() + (name_line.size().y - phone_line.size().y).max(0.0) / 2.0,
+            );
+            let phone_rect = Rect::from_min_size(phone_at, phone_line.size());
+            if ui.is_rect_visible(name_rect.union(phone_rect)) {
+                name_line.paint(ui, name_rect.min, name_color);
+                phone_line.paint(ui, phone_rect.min, palette.secondary);
+            }
+            let response = ui
+                .interact(
+                    name_rect.union(phone_rect),
+                    ui.scope_id().with(("sender", &message.id)),
+                    Sense::CLICK,
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(bubble_id.with("sender"), name_rect.union(phone_rect))
+            });
+            if response.clicked() {
+                actions.push(sender_info_action(message));
+            }
         }
     });
     if fill != Color32::TRANSPARENT && ui.is_rect_visible(inner.response.rect) {
@@ -9214,6 +9275,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Copy link"),
         gettext(locale, "Copy text"),
         gettext(locale, "Copy chat link"),
+        gettext(locale, "Salin tautan pesan"),
         gettext(locale, "Edit"),
         gettext(locale, "Delete for everyone"),
         gettext(locale, "Delete for me"),
@@ -9752,6 +9814,17 @@ fn context_menu(
     {
         actions.push(Action::CopyChatLink(chat.clone()));
     }
+    // This message's own link, Telegram style: pasted into any chat here,
+    // clicking it opens this chat at this message. It names the chat and
+    // message by id, so a private chat's link only lands for its owner.
+    if widgets::menu_item(
+        ui,
+        &palette,
+        Some(Icon::Link),
+        &crate::i18n::gettext(view.locale, "Salin tautan pesan"),
+    ) {
+        actions.push(Action::CopyText(message_link(chat, &message.id)));
+    }
     let age = view.now - message.timestamp;
     let can_edit = message.from_me
         && matches!(message.content, Content::Text { .. })
@@ -10067,6 +10140,169 @@ fn copyable_link(url: &str) -> Option<&str> {
     } else {
         Some(url)
     }
+}
+
+/// The phone number shown beside an unsaved group sender's `~name`: the
+/// tilde marks a profile name, so a saved contact (no tilde) and a sender
+/// already named by their number show nothing extra. A privacy id carries
+/// no number to show.
+fn unsaved_sender_phone(name: &str, sender: &str) -> Option<String> {
+    if !name.starts_with('~') {
+        return None;
+    }
+    crate::model::phone_of(sender)
+        .map(crate::util::phone)
+        .filter(|phone| !phone.is_empty())
+}
+
+/// A message's own link, as "Salin tautan pesan" copies it:
+/// `weapp://chat/<chat>/<message>`, both ids percent-encoded.
+fn message_link(chat: &str, message: &str) -> String {
+    format!(
+        "weapp://chat/{}/{}",
+        encode_link_id(chat),
+        encode_link_id(message)
+    )
+}
+
+/// Percent-encodes one id for [`message_link`]. The dot is encoded too, so
+/// a chat id like `628…@s.whatsapp.net` cannot be read back as a web
+/// address inside the link.
+fn encode_link_id(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Reads a [`message_link`] back into its chat and message ids.
+fn parse_message_link(url: &str) -> Option<(String, String)> {
+    const PREFIX: &str = "weapp://chat/";
+    let rest = url
+        .get(..PREFIX.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(PREFIX))
+        .then(|| &url[PREFIX.len()..])?;
+    let (chat, message) = rest.split_once('/')?;
+    if message.contains('/') {
+        return None;
+    }
+    Some((decode_link_id(chat)?, decode_link_id(message)?))
+}
+
+/// Decodes one percent-encoded id; a `+` is itself, as in a path segment.
+fn decode_link_id(segment: &str) -> Option<String> {
+    if segment.is_empty() {
+        return None;
+    }
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let hex = segment.get(index + 1..index + 3)?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    let decoded = String::from_utf8(out).ok()?;
+    // Encoded separators are unambiguous once split, so only control
+    // characters, which no id holds, refuse the link.
+    (!decoded.is_empty() && !decoded.chars().any(char::is_control)).then_some(decoded)
+}
+
+/// One message link found in laid-out text: its character range, the link
+/// as written, and the chat and message it names.
+struct MessageLink {
+    range: std::ops::Range<usize>,
+    url: String,
+    chat: String,
+    message: String,
+}
+
+/// Every `weapp://chat/…` link in `text`. Markup does not linkify the
+/// scheme, so the bubble finds them itself; trailing sentence dots are
+/// not part of a link (a generated link encodes its dots).
+fn message_links_in(text: &str) -> Vec<MessageLink> {
+    const PREFIX: &str = "weapp://chat/";
+    let mut links = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        // Only a `w` can start the scheme; this runs for every bubble
+        // drawn, so the rest of the text is not read letter by letter.
+        let Some(found) = text.as_bytes()[from..]
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| matches!(byte, b'w' | b'W'))
+            .find_map(|(offset, _)| {
+                let at = from + offset;
+                text.get(at..at + PREFIX.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(PREFIX))
+                    .then_some(at)
+            })
+        else {
+            break;
+        };
+        from = found + PREFIX.len();
+        // Glued to a word before it, it is part of that word, no link.
+        if text[..found]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '_' | '-' | '.' | '%'))
+        {
+            continue;
+        }
+        let mut end = found;
+        for (offset, c) in text[found..].char_indices() {
+            if c.is_ascii_alphanumeric() || matches!(c, ':' | '/' | '%' | '.' | '_' | '-' | '~') {
+                end = found + offset + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        while text[..end].ends_with('.') {
+            end -= 1;
+        }
+        let url = &text[found..end];
+        if let Some((chat, message)) = parse_message_link(url) {
+            links.push(MessageLink {
+                range: text[..found].chars().count()..text[..end].chars().count(),
+                url: url.to_owned(),
+                chat,
+                message,
+            });
+            from = end;
+        }
+    }
+    links
+}
+
+/// The message link under `pos` inside laid-out message text at `origin`.
+fn message_link_at_pos<'a>(
+    laid: &markup::Text,
+    origin: egui::Pos2,
+    pos: egui::Pos2,
+    links: &'a [MessageLink],
+) -> Option<&'a MessageLink> {
+    if links.is_empty()
+        || !laid
+            .galley
+            .rows
+            .iter()
+            .any(|row| Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos))
+    {
+        return None;
+    }
+    let character = laid.galley.cursor_from_pos(pos - origin).index.0;
+    links.iter().find(|link| link.range.contains(&character))
 }
 
 /// Returns the link under `pos` inside laid-out message text at `origin`.
@@ -10493,6 +10729,23 @@ fn content(
             theme::text(
                 ui,
                 crate::i18n::gettext(view.locale, "Retracted by sender"),
+                theme::regular(11.0),
+                palette.dim,
+            );
+        });
+        return rect;
+    }
+    // Anti view-once: draw the kept original, then the small marker.
+    if let Content::ViewOnceKept { original } = &message.content {
+        let mut kept = message.clone();
+        kept.content = (**original).clone();
+        let rect = content(ui, view, &kept, width, reserve, actions);
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            theme::icon(ui, Icon::Eye, 11.0, palette.dim);
+            theme::text(
+                ui,
+                crate::i18n::gettext(view.locale, "View once"),
                 theme::regular(11.0),
                 palette.dim,
             );
@@ -11040,6 +11293,7 @@ fn content(
             // renders the kept original plus the retracted marker.
             None
         }
+        Content::ViewOnceKept { .. } => None,
     }
 }
 
@@ -11835,6 +12089,9 @@ fn interactive_action(
 ) -> Option<Action> {
     use crate::model::InteractiveAction;
     if let Some(url) = &button.url {
+        if let Some((chat, message)) = parse_message_link(url) {
+            return Some(Action::OpenMessage { chat, message });
+        }
         return Some(Action::OpenUrl(url.clone()));
     }
     match &button.action {
@@ -12188,10 +12445,37 @@ fn rich_body(
     if visible || selection_alive {
         markup::paint_selectable(ui, &laid, &response, origin, palette.text, visible);
     }
+    // Message links markup does not linkify: underline them as links, and
+    // take their clicks below before any web or phone link inside them.
+    let message_links = message_links_in(laid.galley.text());
+    if visible {
+        for link in &message_links {
+            for (_, bounds) in
+                crate::bidi::char_bounds_by_row(&laid.galley, link.range.start, link.range.end)
+            {
+                let bounds = bounds.translate(origin.to_vec2());
+                ui.painter().line_segment(
+                    [
+                        pos2(bounds.left(), bounds.bottom() - 1.0),
+                        pos2(bounds.right(), bounds.bottom() - 1.0),
+                    ],
+                    Stroke::new(1.0, palette.link),
+                );
+            }
+        }
+    }
     let message_number = crate::i18n::gettext(view.locale, "Message");
     let copy_number = crate::i18n::gettext(view.locale, "Copy number");
     let menu_labels = [message_number.as_ref(), copy_number.as_ref()];
     for (range, url) in &laid.links {
+        // A number inside a message link is part of that link, not a
+        // phone number to message or copy.
+        if message_links
+            .iter()
+            .any(|link| link.range.start <= range.start && range.end <= link.range.end)
+        {
+            continue;
+        }
         let Some(phone) = url.strip_prefix("tel:") else {
             continue;
         };
@@ -12264,6 +12548,19 @@ fn rich_body(
         }
     }
     if let Some(pos) = response.hover_pos()
+        && let Some(link) = message_link_at_pos(&laid, origin, pos, &message_links)
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if response.clicked() && !long_press_fired(ui, view, message) {
+            // Opens that chat at that message, highlighted; a chat this
+            // account does not have (someone else's private chat) simply
+            // does not open.
+            actions.push(Action::OpenMessage {
+                chat: link.chat.clone(),
+                message: link.message.clone(),
+            });
+        }
+    } else if let Some(pos) = response.hover_pos()
         && let Some(url) = link_at_pos(&laid, origin, pos)
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -12276,6 +12573,7 @@ fn rich_body(
     // selects text, and a double-click still selects the word.
     if !view.selecting
         && let Some(pos) = response.hover_pos()
+        && message_link_at_pos(&laid, origin, pos, &message_links).is_none()
         && let Some((range, mono)) = mono_at_pos(&laid, origin, pos)
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -12297,7 +12595,9 @@ fn rich_body(
     if ui.input(|input| input.pointer.secondary_clicked())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && ui.clip_rect().contains(pos)
-        && let Some(url) = link_at_pos(&laid, origin, pos).and_then(copyable_link)
+        && let Some(url) = message_link_at_pos(&laid, origin, pos, &message_links)
+            .map(|link| link.url.as_str())
+            .or_else(|| link_at_pos(&laid, origin, pos).and_then(copyable_link))
     {
         ui.ctx().data_mut(|data| {
             data.insert_temp(right_clicked_link_id(), url.to_owned());
@@ -12360,7 +12660,10 @@ fn preview_card(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
-        actions.push(Action::OpenUrl(preview.url.clone()));
+        match parse_message_link(&preview.url) {
+            Some((chat, message)) => actions.push(Action::OpenMessage { chat, message }),
+            None => actions.push(Action::OpenUrl(preview.url.clone())),
+        }
     }
     if ui.input(|input| input.pointer.secondary_clicked())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
@@ -16138,6 +16441,69 @@ END:VCARD"
             Some("hello@example.com")
         );
         assert_eq!(copyable_link("tel:+15550109999"), None);
+    }
+
+    #[test]
+    fn a_message_link_round_trips_its_ids() {
+        let link = message_link("6281234567890@s.whatsapp.net", "3EB0A1B2C3");
+        assert_eq!(
+            link,
+            "weapp://chat/6281234567890%40s%2Ewhatsapp%2Enet/3EB0A1B2C3"
+        );
+        assert_eq!(
+            parse_message_link(&link),
+            Some((
+                "6281234567890@s.whatsapp.net".to_owned(),
+                "3EB0A1B2C3".to_owned()
+            ))
+        );
+        let group = message_link("120363012345678901@g.us", "a/b c+d");
+        assert_eq!(
+            parse_message_link(&group),
+            Some(("120363012345678901@g.us".to_owned(), "a/b c+d".to_owned()))
+        );
+        for bad in [
+            "https://example.com/chat/a/b",
+            "weapp://chat/onlyone",
+            "weapp://chat/a/b/c",
+            "weapp://chat//b",
+            "weapp://chat/a/",
+            "weapp://chat/%zz/b",
+            "weapp://chat/%2/b",
+        ] {
+            assert_eq!(parse_message_link(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn message_links_are_found_in_text() {
+        let link = message_link("6281234567890@s.whatsapp.net", "ABC123");
+        let text = format!("lihat {link}. Atau ({link}) ya");
+        let found = message_links_in(&text);
+        assert_eq!(found.len(), 2);
+        for found in &found {
+            assert_eq!(found.url, link);
+            assert_eq!(found.chat, "6281234567890@s.whatsapp.net");
+            assert_eq!(found.message, "ABC123");
+            let written: String = text
+                .chars()
+                .skip(found.range.start)
+                .take(found.range.len())
+                .collect();
+            assert_eq!(written, link);
+        }
+        assert!(message_links_in("xweapp://chat/a/b").is_empty());
+        assert!(message_links_in("weapp://chat/a").is_empty());
+    }
+
+    #[test]
+    fn only_an_unsaved_sender_shows_a_phone() {
+        assert!(unsaved_sender_phone("~Budi", "6281234567890@s.whatsapp.net").is_some());
+        assert_eq!(
+            unsaved_sender_phone("Budi", "6281234567890@s.whatsapp.net"),
+            None
+        );
+        assert_eq!(unsaved_sender_phone("~Budi", "98765@lid"), None);
     }
 
     #[test]
