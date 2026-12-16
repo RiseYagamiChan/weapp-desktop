@@ -1,5 +1,7 @@
-name: Build We-App Desktop Windows
+name: Build We-App Windows
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -9,5 +11,19 @@ jobs:
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
-          name: weapp-desktop-windows
+          name: We-App-Windows
           path: target/release/*.exe
+      - name: Publish release with We-App.exe
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $tag = "v$version"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "We-App $tag" --notes "Update We-App. Yang baru bisa dilihat di popup update di dalam aplikasi."
+          }
+          gh release upload $tag target/release/We-App.exe --clobber
+          gh release edit $tag --latest
