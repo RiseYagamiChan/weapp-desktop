@@ -1251,7 +1251,8 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
 }
 
 /// The website's page on writing a theme.
-const THEMES_GUIDE: &str = "https://github.com/RiseYagamiChan/weapp-desktop";
+const THEMES_GUIDE: &str =
+    "https://github.com/RiseYagamiChan/weapp-desktop/blob/main/docs/_reference/themes.md";
 
 /// The interface language menu.
 fn logo_picker(ui: &mut egui::Ui, app: &mut App) {

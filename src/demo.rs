@@ -26307,7 +26307,10 @@ mod tests {
                     }),
             );
         }
-        assert_eq!(opened, ["https://github.com/RiseYagamiChan/weapp-desktop"]);
+        assert_eq!(
+            opened,
+            ["https://github.com/RiseYagamiChan/weapp-desktop/blob/main/docs/_reference/themes.md"]
+        );
     }
 
     /// The chat list is one clickable surface: each row starts where the one
