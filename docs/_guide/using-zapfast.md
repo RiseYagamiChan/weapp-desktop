@@ -277,6 +277,19 @@ white. Type the emojis that describe it, for search here and for WhatsApp's
 sticker suggestions, then **Send** it to the open chat or **Add to favorites**.
 The sticker is a 512 × 512 WebP under WhatsApp's 100 KB limit.
 
+**Add a sound** in the same window makes it an audio sticker: choose an MP3,
+M4A, OGG, WAV or similar file and its first ten seconds are kept, trimmed
+exactly there and converted for WhatsApp. A shorter sound is kept whole.
+The sound is kept beside the sticker here, so favorites, your own packs and
+sending it again from the picker keep it; the copy that syncs to your phone
+is the picture only.
+
+**Make a sticker from a video…** turns the first five seconds of a video
+into an animated sticker at its own speed; a longer video is trimmed there,
+not squeezed. MP4 and MOV videos, GIFs and animated WebP are read directly;
+other videos need `ffmpeg` installed. Drag the square over the poster's
+picture to choose the part you want, as with a picture.
+
 ## Attachments
 
 Paste a picture or copied files, drop files on the window, or select them with
