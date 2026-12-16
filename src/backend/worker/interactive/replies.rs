@@ -282,6 +282,7 @@ impl Worker {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         self.interactive_sending

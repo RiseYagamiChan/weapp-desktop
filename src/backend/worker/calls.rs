@@ -1134,6 +1134,7 @@ impl Worker {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         if let Err(error) = self.archive.insert_message(&message, None) {
@@ -2326,6 +2327,7 @@ mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         let (mut worker, _events, _inbox, _wa) = super::super::receipt_tests::worker();

@@ -62,6 +62,7 @@ impl Worker {
                         &self.mentions_of(&recorded_mention_ids(base)),
                         thumbnail_of(base).as_deref(),
                         forwarded_of(base),
+                        forwarded_channel_of(base).as_ref(),
                     )?;
                     updated += 1;
                 }
@@ -554,6 +555,7 @@ impl Worker {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         if let Err(error) =

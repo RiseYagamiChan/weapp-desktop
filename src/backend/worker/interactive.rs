@@ -1,7 +1,10 @@
 //! Presentation of interactive payloads decoded by whatsapp-rust.
 //! Never expose flow JSON, internal ids, or template substitution parameters.
 
-use super::{BaseMessage, Content, MessageExt, Worker, forwarded_of, recorded_mention_ids, wa};
+use super::{
+    BaseMessage, Content, MessageExt, Worker, forwarded_channel_of, forwarded_of,
+    recorded_mention_ids, wa,
+};
 use crate::model::{InteractiveAction, InteractiveButton, InteractiveCard, InteractiveOption};
 use whatsapp_rust::waproto::protobuf::Message as _;
 
@@ -529,6 +532,7 @@ impl Worker {
                     &self.mentions_of(&recorded_mention_ids(base)),
                     image(base).and_then(|image| image.jpeg_thumbnail.as_deref()),
                     forwarded_of(base),
+                    forwarded_channel_of(base).as_ref(),
                 )?;
                 updated += 1;
             }
@@ -1155,6 +1159,7 @@ mod tests {
                 &[],
                 None,
                 false,
+                None,
             )
             .unwrap();
         worker.backfill_interactive();

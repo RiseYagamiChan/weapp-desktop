@@ -1144,6 +1144,7 @@ impl Worker {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
