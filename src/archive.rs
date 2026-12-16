@@ -292,7 +292,7 @@ const CHAT_COLUMNS: &str =
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
                     c.group_settings, c.parent_group_jid,
                     (c.is_parent_group != 0 OR EXISTS(SELECT 1 FROM communities cm WHERE cm.id = c.id)),
-                    c.is_default_sub_group";
+                    c.is_default_sub_group, c.channel_invite";
 
 /// The indexes `Archive::unread_mention` reads. They name columns that
 /// `MIGRATIONS` adds, so they are created after it.
@@ -393,6 +393,10 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
         "is_default_sub_group",
         "INTEGER NOT NULL DEFAULT 0",
     ),
+    // The channel a forwarded post came from, as JSON; NULL otherwise.
+    ("messages", "forwarded_channel", "TEXT"),
+    // A channel's invite code, for its admins' shareable link.
+    ("chats", "channel_invite", "TEXT"),
 ];
 
 /// One copy of a message that a merge meets twice, as stored.
@@ -502,15 +506,16 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
         parent_group_jid: row.get(28)?,
         is_parent_group: row.get(29)?,
         is_default_sub_group: row.get(30)?,
+        channel_invite: row.get(31)?,
     })
 }
 
 /// The columns [`searched_message`] reads, in its order.
-const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
+const SEARCH_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, forwarded_channel";
 
 /// The same columns without the preview blob, for rows whose preview is
 /// never drawn.
-const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order";
+const BARE_COLUMNS: &str = "chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, NULL AS thumbnail, mentions, forwarded, delivered_at, read_at, history_order, forwarded_channel";
 
 /// The text a search matches, folded by [`SEARCH_KEY`] so case and accents
 /// do not matter: text, captions, file names, poll questions, contact names
@@ -569,6 +574,11 @@ fn search_pattern(needle: &str) -> Option<String> {
     })
 }
 
+/// A stored forwarded channel, from its JSON column.
+fn forwarded_channel_of(json: Option<String>) -> Option<crate::model::ForwardedChannel> {
+    json.and_then(|json| serde_json::from_str(&json).ok())
+}
+
 /// A message from a row of [`SEARCH_COLUMNS`].
 fn searched_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
     let content: String = row.get(6)?;
@@ -594,6 +604,7 @@ fn searched_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         edited: row.get(10)?,
         mentions: serde_json::from_str(&mentions).unwrap_or_default(),
         forwarded: row.get(13)?,
+        forwarded_channel: forwarded_channel_of(row.get(17)?),
         thumbnail: row.get(11)?,
     })
 }
@@ -1072,6 +1083,15 @@ impl Archive {
         self.connection.execute(
             "UPDATE chats SET group_admin = ?2 WHERE id = ?1",
             params![id, admin],
+        )?;
+        Ok(())
+    }
+
+    /// Records a channel's invite code as the server's list gave it.
+    pub fn set_channel_invite(&self, id: &str, invite: Option<&str>) -> Result<()> {
+        self.connection.execute(
+            "UPDATE chats SET channel_invite = ?2 WHERE id = ?1",
+            params![id, invite],
         )?;
         Ok(())
     }
@@ -1733,8 +1753,8 @@ impl Archive {
         )?;
         let copies = self.duplicate_copies(&lid_chat, &phone_chat)?;
         transaction.execute(
-            "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list)
-             SELECT ?2, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list
+            "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list, forwarded_channel)
+             SELECT ?2, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list, forwarded_channel
              FROM messages WHERE chat = ?1 AND timestamp > COALESCE(
                 (SELECT through FROM chat_removals WHERE chat = ?2), -1)
              ON CONFLICT(chat, id) DO UPDATE SET
@@ -1749,6 +1769,7 @@ impl Archive {
                 mentions = CASE WHEN excluded.edited > messages.edited OR messages.mentions = '[]'
                     THEN excluded.mentions ELSE messages.mentions END,
                 forwarded = MAX(messages.forwarded, excluded.forwarded),
+                forwarded_channel = COALESCE(messages.forwarded_channel, excluded.forwarded_channel),
                 delivered_at = COALESCE(messages.delivered_at, excluded.delivered_at),
                 read_at = COALESCE(messages.read_at, excluded.read_at),
                 history_order = COALESCE(messages.history_order, excluded.history_order),
@@ -2064,6 +2085,12 @@ impl Archive {
     /// Upserts a message, preserves the furthest delivery state, and updates
     /// chat activity. `raw` contains attachment metadata.
     ///
+    /// A placeholder copy (phone-only or unsupported: what a history replay
+    /// or an unavailable fanout files for a message this device could not
+    /// open, view-once among them) never replaces a copy that arrived
+    /// whole, nor its raw protobuf with the download keys: the whole copy
+    /// wins whichever order they land in.
+    ///
     /// Both preservation rules run inside the UPSERT: the stored delivery state
     /// only moves forward, and a history row that arrives without reactions
     /// keeps the reactions already stored. Inserting a message is therefore one
@@ -2073,12 +2100,15 @@ impl Archive {
             return Ok(());
         }
         self.connection.execute(
-            "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?19)
+            "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, forwarded_channel)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?19, ?20)
              ON CONFLICT(chat, id) DO UPDATE SET
                 history_order = COALESCE(excluded.history_order, messages.history_order),
                 sender_name = COALESCE(excluded.sender_name, sender_name),
-                content = excluded.content,
+                content = CASE
+                    WHEN json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
+                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported')
+                    THEN messages.content ELSE excluded.content END,
                 status = CASE
                     WHEN messages.status > excluded.status AND excluded.status <> ?18
                     THEN messages.status
@@ -2090,10 +2120,18 @@ impl Archive {
                     ELSE excluded.reactions
                 END,
                 edited = excluded.edited,
-                raw = COALESCE(excluded.raw, raw),
+                raw = CASE
+                    WHEN json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
+                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported')
+                    THEN COALESCE(raw, excluded.raw)
+                    ELSE COALESCE(excluded.raw, raw) END,
                 thumbnail = COALESCE(excluded.thumbnail, thumbnail),
-                mentions = excluded.mentions,
-                forwarded = excluded.forwarded,
+                mentions = CASE
+                    WHEN json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
+                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported')
+                    THEN messages.mentions ELSE excluded.mentions END,
+                forwarded = MAX(messages.forwarded, excluded.forwarded),
+                forwarded_channel = COALESCE(excluded.forwarded_channel, messages.forwarded_channel),
                 delivered_at = COALESCE(delivered_at, excluded.delivered_at),
                 read_at = COALESCE(read_at, excluded.read_at)",
             params![
@@ -2120,6 +2158,10 @@ impl Archive {
                 // An explicit failure still writes over a further state.
                 status_rank(Delivery::Failed),
                 message.history_order,
+                message
+                    .forwarded_channel
+                    .as_ref()
+                    .map(|channel| serde_json::to_string(channel).unwrap_or_default()),
             ],
         )?;
         if matches!(message.content, Content::Image { motion: None, .. }) {
@@ -2142,7 +2184,7 @@ impl Archive {
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order
+            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, forwarded_channel
              FROM messages
              WHERE chat = ?1 AND (timestamp < ?2 OR (timestamp = ?2 AND (COALESCE(history_order, 9223372036854775807), rowid) <
                  (SELECT COALESCE(history_order, 9223372036854775807), rowid
@@ -2176,6 +2218,7 @@ impl Archive {
                     edited: row.get(9)?,
                     mentions: serde_json::from_str(&mentions).unwrap_or_default(),
                     forwarded: row.get(12)?,
+                    forwarded_channel: forwarded_channel_of(row.get(16)?),
                     thumbnail: row.get(10)?,
                 })
             })?;
@@ -2312,7 +2355,7 @@ impl Archive {
         limit: usize,
     ) -> Result<Vec<Message>> {
         let mut statement = self.connection.prepare(
-            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order
+            "SELECT id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, forwarded_channel
              FROM messages
              WHERE chat = ?1 AND timestamp >= ?2 AND (timestamp < ?3 OR (timestamp = ?3 AND (COALESCE(history_order, 9223372036854775807), rowid) <
                  (SELECT COALESCE(history_order, 9223372036854775807), rowid
@@ -2346,6 +2389,7 @@ impl Archive {
                     edited: row.get(9)?,
                     mentions: serde_json::from_str(&mentions).unwrap_or_default(),
                     forwarded: row.get(12)?,
+                    forwarded_channel: forwarded_channel_of(row.get(16)?),
                     thumbnail: row.get(10)?,
                 })
             },
@@ -2508,9 +2552,11 @@ impl Archive {
         mentions: &[crate::model::MentionRef],
         thumbnail: Option<&[u8]>,
         forwarded: bool,
+        forwarded_channel: Option<&crate::model::ForwardedChannel>,
     ) -> Result<()> {
         self.connection.execute(
-            "UPDATE messages SET content = ?3, mentions = ?4, thumbnail = COALESCE(?5, thumbnail), forwarded = ?6
+            "UPDATE messages SET content = ?3, mentions = ?4, thumbnail = COALESCE(?5, thumbnail), forwarded = ?6,
+                forwarded_channel = COALESCE(?7, forwarded_channel)
              WHERE chat = ?1 AND id = ?2",
             params![
                 chat,
@@ -2518,7 +2564,9 @@ impl Archive {
                 serde_json::to_string(content).unwrap_or_default(),
                 serde_json::to_string(mentions).unwrap_or_default(),
                 thumbnail,
-                forwarded
+                forwarded,
+                forwarded_channel
+                    .map(|channel| serde_json::to_string(channel).unwrap_or_default())
             ],
         )?;
         Ok(())
@@ -3097,7 +3145,7 @@ impl Archive {
 
     pub fn message(&self, chat: &str, id: &str) -> Result<Option<Message>> {
         let mut statement = self.connection.prepare(
-            "SELECT sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order
+            "SELECT sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, forwarded_channel
              FROM messages WHERE chat = ?1 AND id = ?2",
         )?;
         statement
@@ -3125,6 +3173,7 @@ impl Archive {
                     edited: row.get(8)?,
                     mentions: serde_json::from_str(&mentions).unwrap_or_default(),
                     forwarded: row.get(11)?,
+                    forwarded_channel: forwarded_channel_of(row.get(15)?),
                     thumbnail: row.get(9)?,
                 })
             })
@@ -4289,6 +4338,7 @@ pub(crate) mod tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
@@ -7646,6 +7696,65 @@ pub(crate) mod tests {
         ));
     }
 
+    /// A placeholder replay (history sync masking a view-once message)
+    /// never replaces a copy that arrived whole, nor its raw protobuf
+    /// with the download keys; the forwarded channel rides along too.
+    #[test]
+    fn a_placeholder_replay_keeps_the_whole_copy_and_its_raw() {
+        let archive = super::Archive::in_memory().expect("opens");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").unwrap();
+        let mut whole = message(chat, "once", 100, false);
+        whole.content = Content::ViewOnceKept {
+            original: Box::new(Content::text("sekali lihat")),
+        };
+        whole.forwarded = true;
+        whole.forwarded_channel = Some(crate::model::ForwardedChannel {
+            jid: "120363000000000001@newsletter".into(),
+            name: Some("Saluran Fixture".into()),
+        });
+        archive
+            .insert_message(&whole, Some(b"whole raw with keys"))
+            .unwrap();
+        let mut placeholder = message(chat, "once", 100, false);
+        placeholder.content = Content::PhoneOnly {
+            view_once: true,
+            live_location: false,
+            once: None,
+        };
+        archive
+            .insert_message(&placeholder, Some(b"masked placeholder raw"))
+            .unwrap();
+        let stored = archive.message(chat, "once").unwrap().unwrap();
+        assert!(stored.content.is_view_once_kept(), "{:?}", stored.content);
+        assert_eq!(
+            stored.forwarded_channel.as_ref().map(|c| c.jid.as_str()),
+            Some("120363000000000001@newsletter")
+        );
+        assert_eq!(
+            archive.raw(chat, "once").unwrap().as_deref(),
+            Some(b"whole raw with keys".as_slice())
+        );
+        // The other order still fills in: a whole copy beats a stored
+        // placeholder.
+        let mut masked = message(chat, "later", 200, false);
+        masked.content = placeholder.content.clone();
+        archive.insert_message(&masked, None).unwrap();
+        let mut filled = message(chat, "later", 200, false);
+        filled.content = whole.content.clone();
+        archive
+            .insert_message(&filled, Some(b"whole raw with keys"))
+            .unwrap();
+        assert!(
+            archive
+                .message(chat, "later")
+                .unwrap()
+                .unwrap()
+                .content
+                .is_view_once_kept()
+        );
+    }
+
     /// A merge reads only the copies it has something to settle on, and
     /// never their raw messages.
     #[test]
@@ -7952,6 +8061,7 @@ mod sticker_tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }
@@ -8132,6 +8242,7 @@ mod media_path_tests {
             edited: false,
             mentions: Vec::new(),
             forwarded: false,
+            forwarded_channel: None,
             thumbnail: None,
         }
     }

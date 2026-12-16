@@ -1393,6 +1393,9 @@ pub enum Command {
     /// Internal: followed channels and whether we admin each one, so
     /// our own channel accepts posts.
     ChannelAdmins(Vec<(String, bool)>),
+    /// Internal: followed channels and each one's invite code, so an
+    /// admin or owner can copy the channel's shareable link.
+    ChannelInvites(Vec<(String, Option<String>)>),
     /// Internal: every followed channel and the name the server gives it
     /// (blank when it has none), from the query numbered `generation`.
     ChannelNames {

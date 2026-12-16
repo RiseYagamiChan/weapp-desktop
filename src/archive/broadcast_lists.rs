@@ -241,8 +241,8 @@ impl Archive {
             // A person's messages in the chat with them are filed under that
             // chat's id, as they arrive.
             transaction.execute(
-                "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list)
-                 SELECT ?2, id, ?2, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, ?1
+                "INSERT INTO messages (chat, id, sender, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, broadcast_list, forwarded_channel)
+                 SELECT ?2, id, ?2, sender_name, from_me, timestamp, content, status, quoted, reactions, edited, raw, thumbnail, mentions, forwarded, delivered_at, read_at, history_order, ?1, forwarded_channel
                  FROM messages WHERE chat = ?1 AND id IN (SELECT value FROM json_each(?3))
                  ON CONFLICT(chat, id) DO UPDATE SET
                     content = CASE WHEN excluded.edited > messages.edited THEN excluded.content ELSE messages.content END,
@@ -256,6 +256,7 @@ impl Archive {
                     mentions = CASE WHEN excluded.edited > messages.edited OR messages.mentions = '[]'
                         THEN excluded.mentions ELSE messages.mentions END,
                     forwarded = MAX(messages.forwarded, excluded.forwarded),
+                    forwarded_channel = COALESCE(messages.forwarded_channel, excluded.forwarded_channel),
                     delivered_at = COALESCE(messages.delivered_at, excluded.delivered_at),
                     read_at = COALESCE(messages.read_at, excluded.read_at),
                     history_order = COALESCE(messages.history_order, excluded.history_order),
