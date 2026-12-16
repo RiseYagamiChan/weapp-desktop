@@ -207,62 +207,23 @@ impl Palette {
         }
     }
 
-    /// We-App web design: bento glass panels in deep green-black (or
-    /// pale green-white in light), brand-green accent, pill rows on
-    /// green-tinted surfaces. Choosing Classic returns to the theme.
-    pub fn web(dark: bool) -> Self {
-        if dark {
-            Self {
-                dark: true,
-                window: Color32::from_rgb(0x04, 0x12, 0x0b),
-                panel: Color32::from_rgb(0x0a, 0x1f, 0x16),
-                surface: Color32::from_rgb(0x12, 0x30, 0x22),
-                surface_hover: Color32::from_rgb(0x18, 0x3d, 0x2b),
-                surface_active: Color32::from_rgb(0x0e, 0x4d, 0x2e),
-                outline: Color32::from_rgb(0x1c, 0x45, 0x32),
-                text: Color32::from_rgb(0xec, 0xf7, 0xef),
-                secondary: Color32::from_rgb(0xa7, 0xc4, 0xb2),
-                dim: Color32::from_rgb(0x8f, 0xad, 0x9a),
-                accent: Color32::from_rgb(0x01, 0xc8, 0x50),
-                accent_hover: Color32::from_rgb(0x01, 0xf8, 0x5d),
-                on_accent: Color32::from_rgb(0x04, 0x28, 0x18),
-                danger: Color32::from_rgb(0xf1, 0x5c, 0x6d),
-                warning: Color32::from_rgb(0xff, 0xd2, 0x79),
-                overlay: Color32::from_rgb(0x0d, 0x26, 0x1b),
-                shadow: Color32::from_black_alpha(160),
-                chat: Color32::from_rgb(0x06, 0x18, 0x10),
-                bubble_in: Color32::from_rgb(0x14, 0x2e, 0x21),
-                bubble_out: Color32::from_rgb(0x06, 0x5c, 0x33),
-                link: Color32::from_rgb(0x01, 0xf8, 0x5d),
-                read: Color32::from_rgb(0x53, 0xbd, 0xeb),
-                bubbles: BubbleStyle::WhatsApp,
-            }
-        } else {
-            Self {
-                dark: false,
-                window: Color32::from_rgb(0xd8, 0xf3, 0xe2),
-                panel: Color32::from_rgb(0xf2, 0xfb, 0xf5),
-                surface: Color32::from_rgb(0xdd, 0xf2, 0xe4),
-                surface_hover: Color32::from_rgb(0xc9, 0xea, 0xd4),
-                surface_active: Color32::from_rgb(0xa9, 0xe8, 0xbf),
-                outline: Color32::from_rgb(0xb9, 0xdf, 0xc6),
-                text: Color32::from_rgb(0x0b, 0x24, 0x17),
-                secondary: Color32::from_rgb(0x3d, 0x5c, 0x4a),
-                dim: Color32::from_rgb(0x4c, 0x6b, 0x58),
-                accent: Color32::from_rgb(0x00, 0x9e, 0x46),
-                accent_hover: Color32::from_rgb(0x00, 0x85, 0x3a),
-                on_accent: Color32::WHITE,
-                danger: Color32::from_rgb(0xd7, 0x00, 0x15),
-                warning: Color32::from_rgb(0xa0, 0x6b, 0x00),
-                overlay: Color32::WHITE,
-                shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
-                chat: Color32::from_rgb(0xe4, 0xf5, 0xea),
-                bubble_in: Color32::WHITE,
-                bubble_out: Color32::from_rgb(0xb9, 0xf4, 0xcb),
-                link: Color32::from_rgb(0x00, 0x7a, 0x38),
-                read: Color32::from_rgb(0x02, 0x7e, 0xb5),
-                bubbles: BubbleStyle::WhatsApp,
-            }
+    /// We-App web design over the chosen theme: the layout (bento glass
+    /// panels, floating rail, pill rows) is the design's, the colours are
+    /// the theme's — surfaces and outlines only lean a little toward the
+    /// theme's own accent, custom colours included, never a forced green.
+    pub fn web_from(base: Self) -> Self {
+        let accent = base.accent;
+        Self {
+            window: base.window.lerp_to_gamma(accent, 0.06),
+            panel: base.panel.lerp_to_gamma(accent, 0.05),
+            surface: base.surface.lerp_to_gamma(accent, 0.08),
+            surface_hover: base.surface_hover.lerp_to_gamma(accent, 0.12),
+            surface_active: base.surface_active.lerp_to_gamma(accent, 0.22),
+            outline: base.outline.lerp_to_gamma(accent, 0.25),
+            overlay: base.overlay.lerp_to_gamma(accent, 0.06),
+            chat: base.chat.lerp_to_gamma(accent, 0.04),
+            bubble_in: base.bubble_in.lerp_to_gamma(accent, 0.05),
+            ..base
         }
     }
 

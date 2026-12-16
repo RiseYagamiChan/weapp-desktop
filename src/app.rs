@@ -8171,10 +8171,10 @@ impl App {
             }
         });
         if self.settings.ui_design == crate::settings::UiDesign::Web {
-            // Desain web is a whole design, not just an accent: bento
-            // glass panels, floating rail, pill rows (see Palette::web
-            // and the panel frames). Classic returns to the theme.
-            palette = Palette::web(dark);
+            // Desain web is a layout, not a colour scheme: bento glass
+            // panels, floating rail, pill rows (the panel frames), over
+            // the chosen theme's colours, custom accent included.
+            palette = Palette::web_from(palette);
         }
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;

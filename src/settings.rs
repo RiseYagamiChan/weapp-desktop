@@ -118,7 +118,7 @@ impl LogoChoice {
 #[serde(rename_all = "snake_case")]
 pub enum UiDesign {
     /// We-App web look: bento glass panels, floating icon rail, pill chat
-    /// rows, green accent.
+    /// rows; colours follow the chosen theme.
     #[default]
     Web,
     /// The classic look.

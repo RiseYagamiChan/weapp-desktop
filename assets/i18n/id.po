@@ -5854,3 +5854,6 @@ msgstr "Jendela chat sendiri sekarang scroll-nya stabil"
 
 msgid "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri"
 msgstr "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri"
+
+msgid "Desain web warnanya ngikutin tema yang dipilih, nggak maksa hijau"
+msgstr "Desain web warnanya ngikutin tema yang dipilih, nggak maksa hijau"

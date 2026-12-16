@@ -75,6 +75,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Format teks langsung jadi pas ngetik, bintangnya transparan",
                 "List otomatis: ketik 1. terus Shift+Enter, nomornya lanjut sendiri",
                 "Desain web beneran jalan: panel bento glass, rail melayang, baris pill",
+                "Desain web warnanya ngikutin tema yang dipilih, nggak maksa hijau",
                 "Saluran pindah ke paling bawah, dan admin bisa kirim pesan di salurannya sendiri",
                 "Logo We-App yang asli di semua tempat",
                 "Video diputar di dalam aplikasi, ada volume + layar penuh",
