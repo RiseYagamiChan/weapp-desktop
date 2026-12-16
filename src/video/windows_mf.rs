@@ -29,13 +29,18 @@ pub fn decode(
     // COM and Media Foundation start once for the process and are never
     // shut down: decoder threads come and go, and both are reference
     // counted, so leaving them up is the safe side.
+    // COM is per-thread: every decoder thread must initialise its own
+    // apartment, or Media Foundation calls on later threads fail and the
+    // video falls through to the system player. MFStartup is process-wide.
+    // SAFETY: plain platform initialisation on this thread.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     static STARTED: Once = Once::new();
     let mut start_error = None;
     STARTED.call_once(|| {
-        // SAFETY: plain platform initialisation on this thread; a failure
-        // is reported, not hidden.
+        // SAFETY: plain platform initialisation; a failure is reported.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_FULL) {
                 start_error = Some(error.to_string());
             }
@@ -73,19 +78,41 @@ unsafe fn decode_inner(
     let (width, height) = frame_size(&native).ok_or("the video has no frame size")?;
     let (out_width, out_height) = super::fitted(width, height, side);
 
-    let want = MFCreateMediaType().map_err(|error| error.to_string())?;
-    want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
-        .map_err(|error| error.to_string())?;
-    want.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)
-        .map_err(|error| error.to_string())?;
-    want.SetUINT64(
-        &MF_MT_FRAME_SIZE,
-        (u64::from(out_width) << 32) | u64::from(out_height),
-    )
-    .map_err(|error| error.to_string())?;
-    reader
-        .SetCurrentMediaType(stream, None, &want)
-        .map_err(|error| format!("Windows cannot convert this video: {error}"))?;
+    // Ask for RGB32 scaled, then RGB32 native, then the formats HEVC/AV1
+    // decoders commonly offer (NV12, YUY2): some refuse RGB32 outright,
+    // and refusing here used to hand the video to the system player.
+    let mut last_error = String::new();
+    let mut accepted = false;
+    for (subtype, sized) in [
+        (&MFVideoFormat_RGB32, true),
+        (&MFVideoFormat_RGB32, false),
+        (&MFVideoFormat_ARGB32, false),
+        (&MFVideoFormat_NV12, false),
+        (&MFVideoFormat_YUY2, false),
+    ] {
+        let want = MFCreateMediaType().map_err(|error| error.to_string())?;
+        want.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+            .map_err(|error| error.to_string())?;
+        want.SetGUID(&MF_MT_SUBTYPE, subtype)
+            .map_err(|error| error.to_string())?;
+        if sized {
+            want.SetUINT64(
+                &MF_MT_FRAME_SIZE,
+                (u64::from(out_width) << 32) | u64::from(out_height),
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        match reader.SetCurrentMediaType(stream, None, &want) {
+            Ok(()) => {
+                accepted = true;
+                break;
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    if !accepted {
+        return Err(format!("Windows cannot convert this video: {last_error}"));
+    }
 
     if let Some(total) = presentation_duration(&reader) {
         length(total);
@@ -212,16 +239,30 @@ unsafe fn picture(
 ) -> Option<egui::ColorImage> {
     let current = reader.GetCurrentMediaType(stream).ok()?;
     let (width, height) = frame_size(&current)?;
+    let subtype = current.GetGUID(&MF_MT_SUBTYPE).ok()?;
+    let default_stride = if subtype == MFVideoFormat_NV12 {
+        width as i32
+    } else if subtype == MFVideoFormat_YUY2 {
+        width as i32 * 2
+    } else {
+        width as i32 * 4
+    };
     let stride = current
         .GetUINT32(&MF_MT_DEFAULT_STRIDE)
         .map(|stride| stride as i32)
-        .unwrap_or(width as i32 * 4);
+        .unwrap_or(default_stride);
     let buffer = sample.ConvertToContiguousBuffer().ok()?;
     let mut data = std::ptr::null_mut();
     let mut len = 0u32;
     buffer.Lock(&mut data, None, Some(&mut len)).ok()?;
     let bytes = std::slice::from_raw_parts(data, len as usize);
-    let image = convert(bytes, width, height, stride, side);
+    let image = if subtype == MFVideoFormat_NV12 {
+        convert_nv12(bytes, width, height, stride, side)
+    } else if subtype == MFVideoFormat_YUY2 {
+        convert_yuy2(bytes, width, height, stride, side)
+    } else {
+        convert(bytes, width, height, stride, side)
+    };
     let _ = buffer.Unlock();
     image
 }
@@ -255,6 +296,93 @@ fn convert(
             let from = &source[source_x * 4..source_x * 4 + 4];
             let to = &mut rgba[(y * out_width as usize + x) * 4..][..4];
             to.copy_from_slice(&[from[2], from[1], from[0], 255]);
+        }
+    }
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [out_width as usize, out_height as usize],
+        &rgba,
+    ))
+}
+
+/// BT.601 limited-range YUV to RGB, as `super` converts its H.264 frames.
+fn yuv_rgb(y: i32, u: i32, v: i32) -> [u8; 4] {
+    let (c, d, e) = (298 * (y - 16), u - 128, v - 128);
+    let channel = |value: i32| ((value + 128) >> 8).clamp(0, 255) as u8;
+    [
+        channel(c + 409 * e),
+        channel(c - 100 * d - 208 * e),
+        channel(c + 516 * d),
+        255,
+    ]
+}
+
+/// NV12: a luma plane, then interleaved U/V at half resolution.
+fn convert_nv12(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    stride: i32,
+    side: u32,
+) -> Option<egui::ColorImage> {
+    let step = stride.unsigned_abs() as usize;
+    if step < width as usize || bytes.len() < step * height as usize + step * (height as usize / 2)
+    {
+        return None;
+    }
+    let (out_width, out_height) = super::fitted(width, height, side);
+    let mut rgba = vec![0u8; out_width as usize * out_height as usize * 4];
+    let uv_base = step * height as usize;
+    for y in 0..out_height as usize {
+        let source_y = y * height as usize / out_height as usize;
+        let row = if stride < 0 {
+            height as usize - 1 - source_y
+        } else {
+            source_y
+        };
+        for x in 0..out_width as usize {
+            let source_x = x * width as usize / out_width as usize;
+            let luma = bytes[row * step + source_x] as i32;
+            let uv = uv_base + (row / 2) * step + (source_x / 2) * 2;
+            let pixel = yuv_rgb(luma, bytes[uv] as i32, bytes[uv + 1] as i32);
+            let to = &mut rgba[(y * out_width as usize + x) * 4..][..4];
+            to.copy_from_slice(&pixel);
+        }
+    }
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [out_width as usize, out_height as usize],
+        &rgba,
+    ))
+}
+
+/// YUY2: packed Y0 U Y1 V groups of two pixels.
+fn convert_yuy2(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    stride: i32,
+    side: u32,
+) -> Option<egui::ColorImage> {
+    let step = stride.unsigned_abs() as usize;
+    if step < width as usize * 2 || bytes.len() < step * height as usize {
+        return None;
+    }
+    let (out_width, out_height) = super::fitted(width, height, side);
+    let mut rgba = vec![0u8; out_width as usize * out_height as usize * 4];
+    for y in 0..out_height as usize {
+        let source_y = y * height as usize / out_height as usize;
+        let row = if stride < 0 {
+            height as usize - 1 - source_y
+        } else {
+            source_y
+        };
+        let source = &bytes[row * step..];
+        for x in 0..out_width as usize {
+            let source_x = x * width as usize / out_width as usize;
+            let group = (source_x / 2) * 4;
+            let luma = source[group + (source_x % 2) * 2] as i32;
+            let pixel = yuv_rgb(luma, source[group + 1] as i32, source[group + 3] as i32);
+            let to = &mut rgba[(y * out_width as usize + x) * 4..][..4];
+            to.copy_from_slice(&pixel);
         }
     }
     Some(egui::ColorImage::from_rgba_unmultiplied(

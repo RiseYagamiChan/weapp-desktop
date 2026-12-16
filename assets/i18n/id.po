@@ -5833,3 +5833,24 @@ msgstr "Kualitas original buat foto, tanpa kompres"
 
 msgid "Kirim teks sekali lihat dari tombol di samping kirim"
 msgstr "Kirim teks sekali lihat dari tombol di samping kirim"
+
+msgid "Group status"
+msgstr "Status grup"
+
+msgid "Post a group status"
+msgstr "Posting status grup"
+
+msgid "Write a status for this group"
+msgstr "Tulis status buat grup ini"
+
+msgid "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat"
+msgstr "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat"
+
+msgid "Video GIF dan yang ditarik pengirim diputar di dalam aplikasi"
+msgstr "Video GIF dan yang ditarik pengirim diputar di dalam aplikasi"
+
+msgid "Jendela chat sendiri sekarang scroll-nya stabil"
+msgstr "Jendela chat sendiri sekarang scroll-nya stabil"
+
+msgid "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri"
+msgstr "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri"

@@ -82,7 +82,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 "Bahasa Indonesia sekarang lengkap di semua layar, Sunda/Jawa nggak lagi nyampur Inggris",
                 "Di paling atas sekarang ada logo + nama We-App, biar jelas ini aplikasi apa",
                 "Pin pesan bisa selamanya, atau 24 jam / 7 hari / 30 hari",
-                "Status grup: cuma anggota grup itu yang bisa lihat",
+                "Status grup bisa diposting dari Info grup, cuma anggota grup itu yang bisa lihat",
+                "Video GIF dan yang ditarik pengirim diputar di dalam aplikasi",
+                "Jendela chat sendiri sekarang scroll-nya stabil",
+                "List bullet: ketik - terus Shift+Enter, bullet-nya lanjut sendiri",
                 "Kualitas original buat foto, tanpa kompres",
                 "Kirim teks sekali lihat dari tombol di samping kirim",
             ] {

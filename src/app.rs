@@ -720,6 +720,15 @@ pub struct App {
     /// Chat shown alone in its own resizable window (right-click >
     /// Open in new window), if any.
     pub popout_chat: Option<ChatId>,
+    /// The popout window's own scroll state, swapped in while it draws so
+    /// it never fights the main window over stick-to-bottom.
+    pub popout_scroll_to_bottom: bool,
+    pub popout_at_bottom: bool,
+    pub(crate) popout_rows: HashMap<String, RowHeight>,
+    pub(crate) popout_key_scroll: Option<KeyScroll>,
+    pub popout_reader_moved: bool,
+    /// Draft for posting a group status from the group info panel.
+    pub group_status_draft: Option<String>,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -1794,6 +1803,12 @@ impl App {
             next_pending_id: 0,
             composer_tools_open: false,
             popout_chat: None,
+            popout_scroll_to_bottom: true,
+            popout_at_bottom: true,
+            popout_rows: HashMap::new(),
+            popout_key_scroll: None,
+            popout_reader_moved: false,
+            group_status_draft: None,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -8664,12 +8679,14 @@ impl App {
                         "Write the group status in the message box first",
                     ));
                 } else {
+                    if self.composer.trim() == text {
+                        self.composer.clear();
+                        self.store_draft(&chat, "");
+                    }
                     self.backend.send(Command::SendGroupStatus {
                         chat: chat.clone(),
                         text,
                     });
-                    self.composer.clear();
-                    self.store_draft(&chat, "");
                     self.toast(crate::i18n::gettext(
                         self.locale,
                         "Group status posted — only this group sees it",

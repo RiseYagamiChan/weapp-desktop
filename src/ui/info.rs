@@ -708,6 +708,10 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     }
     ui.add_space(4.0);
     actions(app, ui, shown, mine, editable);
+    if shown.group && shown.has_chat && !shown.left {
+        ui.add_space(8.0);
+        group_status_section(app, ui, id);
+    }
     ui.vertical_centered(|ui| super::blocking::button(app, ui, id, Stop::InfoControl(BLOCK_STOP)));
     let describing = app.group_description_edit.take().filter(|_| group_editable);
     if let Some(mut draft) = describing {
@@ -823,6 +827,57 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     if leave {
         app.actions
             .push(Action::ShowDialog(Dialog::ConfirmLeaveGroup(id.to_owned())));
+    }
+}
+
+/// Post a group status from the group info panel: only this group's
+/// members see it. The draft lives on the app so it survives redraws.
+fn group_status_section(app: &mut App, ui: &mut egui::Ui, id: &str) {
+    let palette = app.palette;
+    theme::text(
+        ui,
+        crate::i18n::gettext(app.locale, "Group status"),
+        theme::medium(12.5),
+        palette.secondary,
+    );
+    ui.add_space(4.0);
+    if app.group_status_draft.is_none() {
+        let label = crate::i18n::gettext(app.locale, "Post a group status");
+        if widgets::menu_item(ui, &palette, Some(Icon::CircleDashed), label.as_ref()) {
+            app.group_status_draft = Some(String::new());
+        }
+        return;
+    }
+    let mut draft = app.group_status_draft.take().unwrap_or_default();
+    let hint = crate::i18n::gettext(app.locale, "Write a status for this group");
+    ui.add(
+        egui::TextEdit::multiline(&mut draft)
+            .id(egui::Id::unique(("group-status-draft", id)))
+            .hint_text(hint.as_ref())
+            .desired_rows(2)
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(4.0);
+    let mut done = false;
+    ui.horizontal(|ui| {
+        let post = crate::i18n::gettext(app.locale, "Post");
+        if theme::soft_button(ui, &palette, Some(Icon::CircleDashed), post.as_ref(), false)
+            .clicked()
+            && !draft.trim().is_empty()
+        {
+            app.actions.push(Action::SendGroupStatus {
+                chat: id.to_owned(),
+                text: draft.clone(),
+            });
+            done = true;
+        }
+        let cancel = crate::i18n::gettext(app.locale, "Cancel");
+        if theme::soft_button(ui, &palette, None, cancel.as_ref(), false).clicked() {
+            done = true;
+        }
+    });
+    if !done {
+        app.group_status_draft = Some(draft);
     }
 }
 

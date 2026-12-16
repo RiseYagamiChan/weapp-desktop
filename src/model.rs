@@ -481,7 +481,7 @@ impl Chat {
     }
 
     pub fn is_group(&self) -> bool {
-        self.kind == ChatKind::Group
+        self.kind == ChatKind::Group || self.id.ends_with("@g.us")
     }
 
     /// Never held a message: history sync files such a conversation for

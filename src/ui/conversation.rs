@@ -1789,21 +1789,31 @@ fn next_list_item(composer: &str, caret: usize) -> Option<(String, usize)> {
         line_start -= 1;
     }
     let line: String = chars[line_start..caret].iter().collect();
-    if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("• ")) {
-        if rest.trim().is_empty() {
-            return Some((String::new(), line.chars().count()));
+    let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let (indent, body) = line.split_at(indent_len);
+    for marker in ["- ", "* ", "\u{2022} ", "\u{25e6} "] {
+        if let Some(rest) = body.strip_prefix(marker) {
+            if rest.trim().is_empty() {
+                return Some((String::new(), line.chars().count()));
+            }
+            return Some((format!("\n{indent}{marker}"), 0));
         }
-        return Some((" \n- ".trim_start().to_owned(), 0));
     }
-    let digits: String = line.chars().take_while(char::is_ascii_digit).collect();
-    if !digits.is_empty()
-        && let Some(rest) = line[digits.len()..].strip_prefix(". ")
-    {
-        if rest.trim().is_empty() {
-            return Some((String::new(), line.chars().count()));
+    // A lone "-" the reader just typed is a bullet waiting for its space.
+    if body == "-" {
+        return Some((format!(" \n{indent}- "), 0));
+    }
+    let digits: String = body.chars().take_while(char::is_ascii_digit).collect();
+    if !digits.is_empty() {
+        for sep in [". ", ") "] {
+            if let Some(rest) = body[digits.len()..].strip_prefix(sep) {
+                if rest.trim().is_empty() {
+                    return Some((String::new(), line.chars().count()));
+                }
+                let next = digits.parse::<u64>().ok()?.saturating_add(1);
+                return Some((format!("\n{indent}{next}{sep}"), 0));
+            }
         }
-        let next = digits.parse::<u64>().ok()?.saturating_add(1);
-        return Some((format!("\n{next}. "), 0));
     }
     None
 }
@@ -8948,7 +8958,7 @@ fn context_menu(
     if let Some(media) = message.content.media() {
         match &media.path {
             Some(path) => {
-                let open = if matches!(message.content, Content::Video { gif: false, .. }) {
+                let open = if matches!(message.content, Content::Video { .. }) {
                     crate::i18n::gettext(view.locale, "Open in system player")
                 } else {
                     crate::i18n::gettext(view.locale, "Open file")
@@ -12393,7 +12403,6 @@ fn video(
     // The two clicks of a double-click play and pause between them; the
     // video then opens over the window as it was.
     if response.double_clicked()
-        && !gif
         && let Some(path) = &media.path
     {
         actions.push(expand_video_action(&message.id, path));
@@ -12424,8 +12433,8 @@ fn video_clicked(
     downloading: bool,
     actions: &mut Vec<Action>,
 ) {
+    let _ = gif;
     match &media.path {
-        Some(path) if gif => actions.push(Action::OpenFile(path.clone())),
         Some(path) => actions.push(Action::PlayVideo {
             message: message.id.clone(),
             path: path.clone(),
@@ -12439,9 +12448,7 @@ fn video_clicked(
                     message: message.id.clone(),
                 });
             }
-            if !gif {
-                actions.push(Action::PlayVideoWhenDownloaded(message.id.clone()));
-            }
+            actions.push(Action::PlayVideoWhenDownloaded(message.id.clone()));
         }
     }
 }
@@ -13588,6 +13595,15 @@ fn chat_of(chat: &ChatId) -> &str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shift_enter_continues_bullet_and_numbered_lists() {
+        assert_eq!(next_list_item("- halo", 6), Some(("\n- ".into(), 0)));
+        assert_eq!(next_list_item("* halo", 6), Some(("\n* ".into(), 0)));
+        assert_eq!(next_list_item("1. halo", 7), Some(("\n2. ".into(), 0)));
+        assert_eq!(next_list_item("- ", 2), Some((String::new(), 2)));
+        assert_eq!(next_list_item("halo", 4), None);
+    }
+
     /// A participant named like a placeholder of the header's line goes in
     /// as they are, whoever else is typing or recording.
     #[test]

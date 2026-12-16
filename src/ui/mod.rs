@@ -174,11 +174,42 @@ fn popout_window(app: &mut App, ctx: &egui::Context) {
             if ctx.input(|input| input.viewport().close_requested()) {
                 close = true;
             }
+            // Per-window scroll state: swap the popout's in, draw, swap
+            // back, so neither window's stick-to-bottom, row-height cache
+            // or keyboard scroll can pull the other around.
+            let main_scroll = (
+                std::mem::replace(&mut app.scroll_to_bottom, app.popout_scroll_to_bottom),
+                std::mem::replace(&mut app.at_bottom, app.popout_at_bottom),
+                std::mem::take(&mut app.scroll_to_bottom_forced),
+                std::mem::take(&mut app.scroll_page),
+            );
+            let mut main_rows = std::mem::take(&mut app.popout_rows);
+            let mut main_key = std::mem::take(&mut app.popout_key_scroll);
+            let mut main_moved = app.popout_reader_moved;
+            if let Some(conv) = app.conversations.get_mut(&chat_id) {
+                std::mem::swap(&mut conv.rows, &mut main_rows);
+                std::mem::swap(&mut conv.key_scroll, &mut main_key);
+                std::mem::swap(&mut conv.reader_moved, &mut main_moved);
+            }
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(app.palette.window))
                 .show(ctx, |ui| {
-                    conversation::show(app, ui);
+                    ui.push_id("weapp-popout", |ui| conversation::show(app, ui));
                 });
+            app.popout_scroll_to_bottom = app.scroll_to_bottom;
+            app.popout_at_bottom = app.at_bottom;
+            app.scroll_to_bottom = main_scroll.0;
+            app.at_bottom = main_scroll.1;
+            app.scroll_to_bottom_forced = main_scroll.2;
+            app.scroll_page = main_scroll.3;
+            if let Some(conv) = app.conversations.get_mut(&chat_id) {
+                std::mem::swap(&mut conv.rows, &mut main_rows);
+                std::mem::swap(&mut conv.key_scroll, &mut main_key);
+                std::mem::swap(&mut conv.reader_moved, &mut main_moved);
+            }
+            app.popout_rows = main_rows;
+            app.popout_key_scroll = main_key;
+            app.popout_reader_moved = main_moved;
         },
     );
     if close {
