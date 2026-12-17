@@ -3372,9 +3372,16 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                 }
                 // Ask Gemini anything, in the floating panel: the answer
                 // stays there unless the reader puts it in the composer.
-                let ask_gemini = crate::i18n::gettext(app.locale, "Ask Gemini");
+                let ask_gemini = crate::i18n::gettext(app.locale, "Ask Wynnie");
                 if widgets::menu_item(ui, &app.palette, Some(Icon::MessageCircle), &ask_gemini) {
-                    open_gemini_panel(ui.ctx(), GeminiPanel::asking(chat.id.clone(), None));
+                    open_gemini_panel(
+                        ui.ctx(),
+                        GeminiPanel::asking(
+                            chat.id.clone(),
+                            None,
+                            gemini_default_target(app.locale),
+                        ),
+                    );
                 }
             });
     }
@@ -3409,10 +3416,14 @@ struct GeminiPanel {
     >,
     answer: Option<Result<String, crate::gemini::Error>>,
     focus_question: bool,
+    /// Where Translate lands; the source language is detected by
+    /// itself, as Google Translate does.
+    translate_target: &'static str,
 }
 
 impl GeminiPanel {
-    fn translating(chat: ChatId, message: String, prompt: String) -> Self {
+    fn translating(chat: ChatId, message: String, target: &'static str) -> Self {
+        let prompt = crate::gemini::translate_prompt(&message, target);
         Self {
             chat,
             message: Some(message),
@@ -3421,10 +3432,11 @@ impl GeminiPanel {
             waiting: None,
             answer: None,
             focus_question: false,
+            translate_target: target,
         }
     }
 
-    fn asking(chat: ChatId, message: Option<String>) -> Self {
+    fn asking(chat: ChatId, message: Option<String>, target: &'static str) -> Self {
         Self {
             chat,
             message,
@@ -3433,6 +3445,7 @@ impl GeminiPanel {
             waiting: None,
             answer: None,
             focus_question: true,
+            translate_target: target,
         }
     }
 
@@ -3450,13 +3463,15 @@ fn open_gemini_panel(ctx: &egui::Context, panel: GeminiPanel) {
     ctx.request_repaint();
 }
 
-/// The languages Translate works between: the interface language, and
-/// the other of Indonesian/English when the message is already in it.
-fn gemini_languages(locale: crate::i18n::Locale) -> (&'static str, &'static str) {
+/// Translate's starting target: the interface language. The source is
+/// detected automatically, and the panel's picker changes the target.
+fn gemini_default_target(locale: crate::i18n::Locale) -> &'static str {
     use crate::i18n::Locale;
     match locale {
-        Locale::Indonesian | Locale::Javanese | Locale::Sundanese => ("Indonesian", "English"),
-        _ => ("English", "Indonesian"),
+        Locale::Indonesian => "Indonesian",
+        Locale::Javanese => "Javanese",
+        Locale::Sundanese => "Sundanese",
+        _ => "English",
     }
 }
 
@@ -3485,7 +3500,7 @@ fn gemini_error_said(
         Error::Network => (
             gettext(
                 locale,
-                "Could not reach Gemini. Check your connection and try again.",
+                "Could not reach Wynnie. Check your connection and try again.",
             )
             .into_owned(),
             None,
@@ -3494,13 +3509,13 @@ fn gemini_error_said(
             let said = match status {
                 400 | 401 | 403 => gettext(
                     locale,
-                    "Gemini rejected the request (error {code}). Check that your API key is correct.",
+                    "Wynnie rejected the request (error {code}). Check that your API key is correct.",
                 ),
                 429 => gettext(
                     locale,
-                    "Gemini is rate-limiting this key (error {code}). Wait a bit and try again.",
+                    "Wynnie is rate-limiting this key (error {code}). Wait a bit and try again.",
                 ),
-                _ => gettext(locale, "Gemini request failed (error {code})."),
+                _ => gettext(locale, "Wynnie request failed (error {code})."),
             }
             .replace("{code}", &status.to_string());
             (said, message.clone())
@@ -3508,17 +3523,17 @@ fn gemini_error_said(
         Error::Blocked => (
             gettext(
                 locale,
-                "Gemini blocked this request, so there is no answer.",
+                "Wynnie blocked this request, so there is no answer.",
             )
             .into_owned(),
             None,
         ),
         Error::Empty => (
-            gettext(locale, "Gemini returned an empty answer. Try again.").into_owned(),
+            gettext(locale, "Wynnie returned an empty answer. Try again.").into_owned(),
             None,
         ),
         Error::BadResponse => (
-            gettext(locale, "Gemini sent a response We-App could not read.").into_owned(),
+            gettext(locale, "Wynnie sent a response We-App could not read.").into_owned(),
             None,
         ),
     }
@@ -3582,7 +3597,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
         .inner_margin(Margin::same(14))
         .shadow(palette.float_shadow());
     let mut close = false;
-    egui::Window::new(crate::i18n::gettext(locale, "Ask Gemini"))
+    egui::Window::new(crate::i18n::gettext(locale, "Ask Wynnie"))
         .id(egui::Id::unique("gemini-window"))
         .title_bar(false)
         .resizable(false)
@@ -3599,7 +3614,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                 theme::icon(ui, Icon::MessageCircle, 17.0, palette.accent);
                 theme::text(
                     ui,
-                    crate::i18n::gettext(locale, "Ask Gemini"),
+                    crate::i18n::gettext(locale, "Ask Wynnie"),
                     theme::semibold(15.0),
                     palette.text,
                 );
@@ -3619,7 +3634,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
             if key.is_none() {
                 theme::paragraph(
                     ui,
-                    crate::i18n::gettext(locale, "Fill in your Gemini API key first"),
+                    crate::i18n::gettext(locale, "Fill in Wynnie's API key first"),
                     theme::semibold(13.5),
                     palette.text,
                 );
@@ -3628,7 +3643,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                     ui,
                     crate::i18n::gettext(
                         locale,
-                        "Gemini here uses your own API key from Google AI Studio (aistudio.google.com). The key is stored only on this computer, and text is sent to Google only when you click Translate or Ask — nothing is sent automatically, and answers never go to the chat.",
+                        "Wynnie runs on your own Gemini API key from Google AI Studio (aistudio.google.com). The key is stored only on this computer, and text is sent to Google only when you click Translate or Ask — nothing is sent automatically, and answers never go to the chat.",
                     ),
                     theme::regular(13.0),
                     palette.secondary,
@@ -3644,7 +3659,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                 .clicked()
                 {
                     app.actions.push(Action::ToggleSettings);
-                    app.actions.push(Action::SearchSettings("Gemini".into()));
+                    app.actions.push(Action::SearchSettings("Wynnie".into()));
                 }
                 return;
             }
@@ -3657,6 +3672,34 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                 };
                 theme::paragraph(ui, shown, theme::regular(12.5), palette.secondary);
                 ui.add_space(8.0);
+                // Like Google Translate: the source language is detected
+                // by itself, the reader picks only where it lands.
+                ui.horizontal(|ui| {
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Detect language"),
+                        theme::regular(12.5),
+                        palette.secondary,
+                    );
+                    theme::text(ui, "→", theme::regular(12.5), palette.secondary);
+                    let shown_target = crate::gemini::TRANSLATE_TARGETS
+                        .iter()
+                        .find(|(prompt, _)| *prompt == panel.translate_target)
+                        .map(|(_, shown)| *shown)
+                        .unwrap_or(panel.translate_target);
+                    egui::ComboBox::from_id_salt("wynnie-translate-target")
+                        .selected_text(shown_target)
+                        .show_ui(ui, |ui| {
+                            for (prompt, shown) in crate::gemini::TRANSLATE_TARGETS {
+                                ui.selectable_value(
+                                    &mut panel.translate_target,
+                                    prompt,
+                                    *shown,
+                                );
+                            }
+                        });
+                });
+                ui.add_space(8.0);
             }
             // Enter asks; Shift+Enter keeps writing.
             let ask_by_enter = ui.memory(|memory| memory.has_focus(gemini_question_id()))
@@ -3666,7 +3709,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                     .id(gemini_question_id())
                     .hint_text(crate::i18n::gettext(
                         locale,
-                        "Type your question for Gemini…",
+                        "Type your question for Wynnie…",
                     ))
                     .font(theme::regular(13.5))
                     .text_color(palette.text)
@@ -3709,9 +3752,9 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                         )
                         .clicked()
                 {
-                    let (target, fallback) = gemini_languages(locale);
                     panel.pending_prompt = Some(crate::gemini::translate_prompt(
-                        &message, target, fallback,
+                        &message,
+                        panel.translate_target,
                     ));
                     panel.answer = None;
                 }
@@ -3719,7 +3762,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                     ui.spinner();
                     theme::text(
                         ui,
-                        crate::i18n::gettext(locale, "Gemini is thinking…"),
+                        crate::i18n::gettext(locale, "Wynnie is thinking…"),
                         theme::regular(12.5),
                         palette.secondary,
                     );
@@ -9854,8 +9897,8 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Select"),
         gettext(locale, "Copy link"),
         gettext(locale, "Copy text"),
-        gettext(locale, "Translate with Gemini"),
-        gettext(locale, "Ask Gemini"),
+        gettext(locale, "Translate with Wynnie"),
+        gettext(locale, "Ask Wynnie"),
         gettext(locale, "Salin tautan pesan"),
         gettext(locale, "Edit"),
         gettext(locale, "Delete for everyone"),
@@ -10395,15 +10438,14 @@ fn context_menu(
                 ui,
                 &palette,
                 Some(Icon::MessageCircle),
-                &crate::i18n::gettext(view.locale, "Translate with Gemini"),
+                &crate::i18n::gettext(view.locale, "Translate with Wynnie"),
             ) {
-                let (target, fallback) = gemini_languages(view.locale);
                 open_gemini_panel(
                     ui.ctx(),
                     GeminiPanel::translating(
                         chat.clone(),
                         text.clone(),
-                        crate::gemini::translate_prompt(&text, target, fallback),
+                        gemini_default_target(view.locale),
                     ),
                 );
             }
@@ -10411,9 +10453,16 @@ fn context_menu(
                 ui,
                 &palette,
                 Some(Icon::MessageCircle),
-                &crate::i18n::gettext(view.locale, "Ask Gemini"),
+                &crate::i18n::gettext(view.locale, "Ask Wynnie"),
             ) {
-                open_gemini_panel(ui.ctx(), GeminiPanel::asking(chat.clone(), Some(text)));
+                open_gemini_panel(
+                    ui.ctx(),
+                    GeminiPanel::asking(
+                        chat.clone(),
+                        Some(text),
+                        gemini_default_target(view.locale),
+                    ),
+                );
             }
         }
     }

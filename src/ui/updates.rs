@@ -174,6 +174,13 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            // "My status" is always there, as on the phone: with a live
+            // post it is the first group below; without one this row
+            // stands in its place, so adding a status never depends on
+            // already having one. It used to vanish with the last post.
+            if !groups.iter().any(|group| group.ours()) {
+                my_status_row(app, ui, &mut actions);
+            }
             if groups.is_empty() {
                 let (title, body) = if app.statuses_loaded {
                     (
@@ -207,6 +214,90 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     app.actions.extend(actions);
+}
+
+/// The permanent "My status" row, shown while we have no live post:
+/// our picture with a plus badge, and a tap opens the composer, as on
+/// the phone.
+fn my_status_row(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    use super::chats::row_layout as layout;
+    let palette = app.palette;
+    let locale = app.locale;
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::ROW_HEIGHT), Sense::hover());
+    let response = ui
+        .interact(rect, row_id("my-status"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    theme::reveal_focus(&response);
+    let name = gettext(locale, "My status").into_owned();
+    let summary = gettext(locale, "Tap to add a status update").into_owned();
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            ui.is_enabled(),
+            format!("{name}, {summary}"),
+        )
+    });
+    if response.clicked() && !app.status_composing {
+        actions.push(Action::ComposeStatus);
+    }
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    if app.status_composing {
+        widgets::row_highlight(ui, &palette, rect, palette.surface_active);
+    } else if response.hovered() {
+        widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+    }
+    let avatar_rect = Rect::from_center_size(
+        pos2(rect.left() + layout::AVATAR_CENTER, rect.center().y),
+        Vec2::splat(layout::AVATAR),
+    );
+    let picture = app.own_avatar();
+    let own_name = app.display_label(locale);
+    let own_id = app.me.clone().unwrap_or_default();
+    widgets::paint_avatar(
+        ui,
+        &palette,
+        avatar_rect,
+        &own_name,
+        &own_id,
+        picture.as_deref(),
+    );
+    // The plus badge on the picture's corner, as on the phone.
+    let badge = Rect::from_center_size(
+        pos2(avatar_rect.right() - 7.0, avatar_rect.bottom() - 7.0),
+        Vec2::splat(18.0),
+    );
+    ui.painter()
+        .circle_filled(badge.center(), 9.0, palette.accent);
+    ui.painter()
+        .circle_stroke(badge.center(), 9.0, egui::Stroke::new(2.0, palette.panel));
+    theme::paint_icon(ui, Icon::Plus, badge.shrink(3.0), 12.0, palette.on_accent);
+    let left = rect.left() + layout::TEXT_LEFT;
+    let right = rect.right() - layout::RIGHT_INSET;
+    widgets::line(
+        ui,
+        &name,
+        theme::medium(layout::NAME_SIZE),
+        palette.text,
+        (right - left).max(0.0),
+        1,
+    )
+    .paint(ui, pos2(left, rect.top() + layout::NAME_TOP), palette.text);
+    widgets::line(
+        ui,
+        &summary,
+        theme::regular(layout::LINE_SIZE),
+        palette.secondary,
+        (right - left).max(0.0),
+        1,
+    )
+    .paint(
+        ui,
+        pos2(left, rect.top() + layout::LINE_TOP),
+        palette.secondary,
+    );
 }
 
 /// What a poster's row says under their name: how many posts, and how many

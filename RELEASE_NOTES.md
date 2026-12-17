@@ -1,6 +1,6 @@
-Yang baru di We-App v0.24.2:
+Yang baru di We-App v0.24.3:
 
-- Catatan rilis di popup update sekarang beneran tampil, nggak kosong lagi
-- Ada Terjemahkan dan Tanya Gemini: isi API key Gemini kamu sendiri di Pengaturan, klik di pesan, jawabannya muncul melayang di atas chat dan nggak terkirim ke siapa-siapa
-- Efek suara pas telepon: suara normal, pria, wanita, atau anak kecil, bisa diganti di tengah panggilan
-- Telepon dan video call sekarang buka di jendela kecil terpisah, jendela utama tetap bisa dipakai chat
+- Kenalin Wynnie, asisten AI We-App sendiri: Terjemahkan dan Tanya sekarang namanya Wynnie, punya kepribadian sendiri dan sadar namanya Wynnie. Kemarin gagal karena model lamanya sudah dimatikan Google, sekarang sudah diganti yang baru
+- Terjemahan kayak Google Translate: bahasa pesan dideteksi otomatis, kamu tinggal pilih mau diterjemahkan ke bahasa apa (Indonesia, Inggris, Jepang, Korea, Arab, dan banyak lagi)
+- Baris Status saya sekarang selalu ada di paling atas halaman Pembaruan kayak di HP, lengkap dengan foto profil dan tanda tambah, nggak hilang lagi pas statusmu habis
+- Nama dan foto profil Muse dicek lagi, tampil beneran bukan inisial polos

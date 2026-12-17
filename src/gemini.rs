@@ -11,7 +11,10 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 /// The model every request goes to.
-const MODEL: &str = "gemini-2.0-flash";
+/// The `latest` alias, so a model Google retires (as it did
+/// `gemini-2.0-flash`, shut down 2026-06-01) never breaks Wynnie again:
+/// the alias always points at the current Flash release.
+const MODEL: &str = "gemini-flash-latest";
 const ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 /// Longest text handed to Gemini in one request. A chat message past
 /// this is cut, so one huge paste cannot run up a huge bill on the
@@ -38,9 +41,19 @@ pub enum Error {
     BadResponse,
 }
 
-/// The JSON body of one `generateContent` request.
+/// Who Wynnie is, sent as the system instruction on every request so
+/// she knows her own name and character. She is We-App's own mascot
+/// assistant; the Gemini key behind her is only her engine, and she
+/// never calls herself Gemini.
+pub const PERSONA: &str = "You are Wynnie, the cheerful AI assistant who lives     inside We-App, a WhatsApp desktop app. You know your name is Wynnie, and     when anyone asks who you are, you say so proudly. You are warm, friendly,     a little playful, and you explain things simply, never stiffly. You answer     in the same language the user writes in (casual Indonesian when they write     Indonesian). You are not Gemini and not Meta AI; if asked what powers you,     you may say you run on the user's own API key, but your name and     personality are Wynnie's own. Keep answers clear and brief unless asked     for more.";
+
+/// The JSON body of one `generateContent` request, with Wynnie's
+/// persona as the system instruction.
 fn request_body(prompt: &str) -> serde_json::Value {
     serde_json::json!({
+        "systemInstruction": {
+            "parts": [{ "text": PERSONA }],
+        },
         "contents": [{
             "parts": [{ "text": prompt }],
         }],
@@ -125,15 +138,39 @@ fn capped(text: &str) -> String {
     cut
 }
 
-/// The prompt behind Translate: into `target`, or into `fallback` when
-/// the message is already in `target`, so translating your own language
-/// still does something useful.
-pub fn translate_prompt(text: &str, target: &str, fallback: &str) -> String {
+/// The languages Translate can aim at, as (prompt name, shown name):
+/// the source language is detected automatically, as Google Translate
+/// does, and the reader picks only where it lands.
+pub const TRANSLATE_TARGETS: &[(&str, &str)] = &[
+    ("Indonesian", "Bahasa Indonesia"),
+    ("English", "English"),
+    ("Malay", "Bahasa Melayu"),
+    ("Javanese", "Basa Jawa"),
+    ("Sundanese", "Basa Sunda"),
+    ("Japanese", "日本語"),
+    ("Korean", "한국어"),
+    ("Simplified Chinese", "中文"),
+    ("Arabic", "العربية"),
+    ("Hindi", "हिन्दी"),
+    ("Thai", "ไทย"),
+    ("Vietnamese", "Tiếng Việt"),
+    ("Spanish", "Español"),
+    ("French", "Français"),
+    ("German", "Deutsch"),
+    ("Portuguese", "Português"),
+    ("Russian", "Русский"),
+    ("Turkish", "Türkçe"),
+];
+
+/// The prompt behind Translate: detect the message's language by
+/// itself and translate into `target`, the way Google Translate does.
+/// A message already in `target` comes back as itself, cleaned up.
+pub fn translate_prompt(text: &str, target: &str) -> String {
     format!(
-        "Translate the following message into {target}. If it is already \
-         written in {target}, translate it into {fallback} instead. Keep \
-         the tone, line breaks, emoji and formatting. Reply with only the \
-         translation, nothing else.\n\n{}",
+        "Detect the language of the following message automatically and \
+         translate it into {target}. Keep the tone, line breaks, emoji \
+         and formatting. Reply with only the translation, nothing else \
+         — no explanation, no language name.\n\n{}",
         capped(text)
     )
 }
@@ -202,12 +239,16 @@ mod tests {
     fn the_request_body_is_one_text_part() {
         let body = request_body("halo \"dunia\"\nbaris dua");
         assert_eq!(
-            body,
-            serde_json::json!({
-                "contents": [{
-                    "parts": [{ "text": "halo \"dunia\"\nbaris dua" }],
-                }],
-            })
+            body["contents"],
+            serde_json::json!([{
+                "parts": [{ "text": "halo \"dunia\"\nbaris dua" }],
+            }])
+        );
+        // Wynnie's persona rides along, so she knows her own name.
+        assert!(
+            body["systemInstruction"]["parts"][0]["text"]
+                .as_str()
+                .is_some_and(|persona| persona.contains("You are Wynnie"))
         );
         // And it serialises as the API expects to read it.
         let sent = serde_json::to_string(&body).unwrap();
@@ -282,9 +323,9 @@ mod tests {
 
     #[test]
     fn prompts_carry_the_message_and_the_question() {
-        let translate = translate_prompt("Bonjour !", "Indonesian", "English");
+        let translate = translate_prompt("Bonjour !", "Indonesian");
+        assert!(translate.contains("Detect the language"));
         assert!(translate.contains("into Indonesian"));
-        assert!(translate.contains("into English instead"));
         assert!(translate.ends_with("Bonjour !"));
 
         let ask = ask_prompt("Maksudnya apa?", Some("Bonjour !"));
@@ -299,7 +340,7 @@ mod tests {
     #[test]
     fn a_huge_message_is_cut_before_it_is_sent() {
         let huge = "a".repeat(MAX_PROMPT_CHARS + 500);
-        let prompt = translate_prompt(&huge, "Indonesian", "English");
+        let prompt = translate_prompt(&huge, "Indonesian");
         assert!(prompt.ends_with("\n[…]"));
         assert!(prompt.chars().count() < MAX_PROMPT_CHARS + 500);
     }

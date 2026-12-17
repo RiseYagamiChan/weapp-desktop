@@ -969,10 +969,10 @@ fn sections(app: &App) -> Vec<Section> {
     // says so plainly, because it is the one place message text can
     // leave the computer for a third party, and only on that click.
     system.row(
-        translated(locale, "Gemini API key"),
+        translated(locale, "Wynnie API key"),
         translated(
             locale,
-            "Your own key from Google AI Studio (aistudio.google.com), for Translate and Ask Gemini on a message. It is stored only on this computer. Text is sent to Google only when you click one of those — never automatically — and the answer is shown to you only, never sent to the chat.",
+            "Your own Gemini key from Google AI Studio (aistudio.google.com), for Translate and Ask Wynnie on a message. It is stored only on this computer. Text is sent to Google only when you click one of those — never automatically — and the answer is shown to you only, never sent to the chat.",
         ),
         move |ui, app| {
             let response = ui.add(
@@ -980,7 +980,7 @@ fn sections(app: &App) -> Vec<Section> {
                     .password(true)
                     .hint_text(crate::i18n::gettext(
                         app.locale,
-                        "Paste your Gemini API key",
+                        "Paste your Wynnie API key",
                     ))
                     .font(theme::regular(13.0))
                     .text_color(palette.text)
