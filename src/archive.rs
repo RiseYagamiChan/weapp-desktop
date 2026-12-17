@@ -306,7 +306,7 @@ const CHAT_COLUMNS: &str =
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
                     c.group_settings, c.parent_group_jid,
                     (c.is_parent_group != 0 OR EXISTS(SELECT 1 FROM communities cm WHERE cm.id = c.id)),
-                    c.is_default_sub_group, c.channel_invite";
+                    c.is_default_sub_group, c.channel_invite, c.channel_followers";
 
 /// The indexes `Archive::unread_mention` reads. They name columns that
 /// `MIGRATIONS` adds, so they are created after it.
@@ -411,6 +411,8 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("messages", "forwarded_channel", "TEXT"),
     // A channel's invite code, for its admins' shareable link.
     ("chats", "channel_invite", "TEXT"),
+    // A channel's follower count from the server's channel list.
+    ("chats", "channel_followers", "INTEGER"),
 ];
 
 /// One copy of a message that a merge meets twice, as stored.
@@ -521,6 +523,9 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
         is_parent_group: row.get(29)?,
         is_default_sub_group: row.get(30)?,
         channel_invite: row.get(31)?,
+        channel_followers: row
+            .get::<_, Option<i64>>(32)?
+            .and_then(|n| u64::try_from(n).ok()),
     })
 }
 
@@ -1106,6 +1111,15 @@ impl Archive {
         self.connection.execute(
             "UPDATE chats SET channel_invite = ?2 WHERE id = ?1",
             params![id, invite],
+        )?;
+        Ok(())
+    }
+
+    /// Records a channel's follower count as the server's list gave it.
+    pub fn set_channel_followers(&self, id: &str, followers: u64) -> Result<()> {
+        self.connection.execute(
+            "UPDATE chats SET channel_followers = ?2 WHERE id = ?1",
+            params![id, i64::try_from(followers).unwrap_or(i64::MAX)],
         )?;
         Ok(())
     }

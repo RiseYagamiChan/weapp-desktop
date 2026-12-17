@@ -1,3 +1,5 @@
-Yang baru di We-App v0.24.8:
+Yang baru di We-App v0.24.9:
 
-- Bubble foto dan video yang ada caption-nya sekarang rapih kayak di HP: lebar bubble-nya mengikuti lebar fotonya, jadi foto, caption, dan kutipannya sejajar di tepi yang sama. Kemarin bubble-nya melebar hampir selebar chat sementara fotonya menggantung di tengah, karena lebarnya cuma dikunci ke foto kalau ada kutipannya
+- PDF yang di-zoom sekarang bisa digeser-geser pakai mouse buat lihat bagian lainnya, kayak di aplikasi lain. Kemarin gesernya cuma jalan di layar sentuh, jadi di laptop halamannya diam aja
+- Saluran sekarang nampilin jumlah pengikutnya di bawah nama saluran dan di info saluran, kayak di HP
+- Foto profil Muse (dan bot AI lain) dicek lagi: fotonya tetap diambil walau profilnya nggak ngasih nama, kemarin bisa kelewat dan tampil inisial polos

@@ -1281,6 +1281,11 @@ msgid_plural "{} members"
 msgstr[0] "{} anggota"
 msgstr[1] "{} anggota"
 
+msgid "{} follower"
+msgid_plural "{} followers"
+msgstr[0] "{} pengikut"
+msgstr[1] "{} pengikut"
+
 #: src/ui/dialogs.rs:1184
 msgid "An admin must approve your request before you join."
 msgstr "Admin harus menyetujui permintaan Anda sebelum Anda bergabung."

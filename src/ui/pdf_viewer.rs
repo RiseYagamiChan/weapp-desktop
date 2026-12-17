@@ -235,6 +235,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .id_salt(("pdf-page", viewer.page))
                 .max_height(body_height)
                 .auto_shrink([false, false])
+                // egui drags only on touch screens by default; a zoomed
+                // page must pan under the mouse too.
+                .scroll_source(egui::scroll_area::ScrollSource {
+                    drag: egui::scroll_area::DragScroll::Always,
+                    ..Default::default()
+                })
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_drag_cursor(egui::CursorIcon::Grabbing)
                 .show(ui, |ui| {
                     Frame::new()
                         .inner_margin(Margin::symmetric(18, 14))

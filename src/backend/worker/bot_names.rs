@@ -113,15 +113,22 @@ impl Worker {
             return;
         }
         for (id, name, persona_id) in names {
-            let name = name.trim();
-            if name.is_empty() || !crate::model::is_bot(&id) {
+            if !crate::model::is_bot(&id) {
                 continue;
             }
-            let Ok(Some(chat)) = self.archive.chat(&id) else {
-                continue;
-            };
-            if chat.name != name && self.archive.rename_chat(&id, name).is_ok() {
-                self.emit_chat(&id);
+            // The picture rides on the persona id even when the profile
+            // gave no name, and a bot whose chat is not filed yet still
+            // gets its picture fetched: skipping either left Muse
+            // behind plain initials.
+            let name = name.trim();
+            if !name.is_empty() {
+                self.ensure_chat(&id, None);
+                if let Ok(Some(chat)) = self.archive.chat(&id)
+                    && chat.name != name
+                    && self.archive.rename_chat(&id, name).is_ok()
+                {
+                    self.emit_chat(&id);
+                }
             }
             let persona_id = persona_id.trim();
             if !persona_id.is_empty() {

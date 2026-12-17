@@ -1131,6 +1131,21 @@ fn subtitle(app: &App, chat: &Chat) -> (String, Color32) {
             palette.secondary,
         );
     }
+    if chat.is_channel() {
+        if let Some(followers) = chat.channel_followers {
+            return (
+                crate::i18n::ngettext(
+                    app.locale,
+                    "{} follower",
+                    "{} followers",
+                    followers.min(u32::MAX as u64) as u32,
+                )
+                .replace("{}", &followers.to_string()),
+                palette.secondary,
+            );
+        }
+        return (String::new(), palette.secondary);
+    }
     if let Some(presence) = app.presence.get(&chat.id) {
         if presence.online {
             return ("online".to_owned(), palette.accent);

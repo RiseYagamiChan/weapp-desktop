@@ -5046,6 +5046,12 @@ impl Worker {
                                         (channel.jid.to_string(), channel.invite_code.clone())
                                     })
                                     .collect();
+                                let followers = list
+                                    .iter()
+                                    .map(|channel| {
+                                        (channel.jid.to_string(), channel.subscriber_count)
+                                    })
+                                    .collect();
                                 let mutes = list
                                     .into_iter()
                                     .filter_map(|channel| {
@@ -5056,6 +5062,7 @@ impl Worker {
                                 let _ = channels.send(Command::ChannelMutes(mutes));
                                 let _ = channels.send(Command::ChannelAdmins(admins));
                                 let _ = channels.send(Command::ChannelInvites(invites));
+                                let _ = channels.send(Command::ChannelFollowers(followers));
                                 let _ = channels.send(Command::ChannelPictures(Some(pictures)));
                             }
                             Err(error) => {
@@ -10621,6 +10628,18 @@ impl Worker {
                             .archive
                             .set_channel_invite(&chat, invite.as_deref())
                             .is_ok()
+                    {
+                        self.emit_chat(&chat);
+                    }
+                }
+            }
+            Command::ChannelFollowers(followers) => {
+                for (chat, count) in followers {
+                    let Ok(Some(known)) = self.archive.chat(&chat) else {
+                        continue;
+                    };
+                    if known.channel_followers != Some(count)
+                        && self.archive.set_channel_followers(&chat, count).is_ok()
                     {
                         self.emit_chat(&chat);
                     }

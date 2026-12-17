@@ -258,6 +258,7 @@ struct Shown {
     channel: bool,
     phone: Option<String>,
     members: usize,
+    followers: Option<u64>,
     can_leave: bool,
     can_edit_info: bool,
     can_add: bool,
@@ -301,6 +302,7 @@ impl Shown {
             channel: chat.is_channel(),
             phone: chat.phone().map(str::to_owned),
             members: chat.participants.len(),
+            followers: chat.channel_followers,
             can_leave: chat.can_leave(&ours),
             can_edit_info: chat.can_edit_info(),
             can_add: chat.can_add_members(),
@@ -577,6 +579,22 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 theme::regular(12.5),
                 palette.dim,
             );
+        }
+        if shown.channel {
+            if let Some(followers) = shown.followers {
+                theme::text(
+                    ui,
+                    crate::i18n::ngettext(
+                        app.locale,
+                        "{} follower",
+                        "{} followers",
+                        followers.min(u32::MAX as u64) as u32,
+                    )
+                    .replace("{}", &followers.to_string()),
+                    theme::regular(13.5),
+                    palette.secondary,
+                );
+            }
         }
         if shown.group && shown.members > 0 {
             theme::text(

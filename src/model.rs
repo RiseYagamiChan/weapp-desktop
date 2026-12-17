@@ -377,6 +377,9 @@ pub struct Chat {
     /// `None` for other chats and until the list has said. The shareable
     /// address is `https://whatsapp.com/channel/<code>`.
     pub channel_invite: Option<String>,
+    /// A channel's follower count, as the server's channel list last
+    /// gave it; `None` for other chats and until the list has said.
+    pub channel_followers: Option<u64>,
 }
 
 /// A group's permissions and admins, as its metadata says. Kept in the
@@ -468,6 +471,7 @@ impl Chat {
             is_parent_group: false,
             is_default_sub_group: false,
             channel_invite: None,
+            channel_followers: None,
         }
     }
 
