@@ -1,6 +1,3 @@
-Yang baru di We-App v0.24.7:
+Yang baru di We-App v0.24.8:
 
-- PDF sekarang tampil apa adanya di We-App, bukan cuma teksnya: tabel, gambar, logo, dan tata letaknya ikut tampil kayak dibuka di aplikasi lain. Kemarin PDF leger kelasnya kosong di We-App karena yang dibaca cuma lapisan teksnya, padahal halamannya sendiri ada isinya. Sekarang halamannya digambar beneran, bisa zoom dan ganti halaman, dan kalau ada halaman yang memang tidak bisa digambar, baru teksnya yang ditampilkan
-- File Excel sekarang bisa dibuka langsung di We-App: klik file-nya, isinya tampil sebagai tabel dengan sheet-sheetnya, baris pertama jadi kepala tabelnya. Yang tampil isinya saja, warna dan gaya tetap di file aslinya, dan tombol Simpan / Buka di aplikasi lain tetap ada di atas. Format yang bisa: xlsx, xls, xlsm, xlsb, ods, dan csv
-- Terjemahkan sekarang ada di kotak ketik: highlight teks yang mau diterjemahkan, nanti muncul bareng tombol format teks (bold, italic, dan kawan-kawannya), pilih bahasa tujuannya, klik Terjemahkan, dan hasilnya langsung menggantikan teks yang di-highlight itu. Bahasanya dideteksi otomatis kayak Google Translate
-- Wynnie tidak gampang error lagi: kemarin dia gagal error 503 karena modelnya lagi sibuk banget dan cuma dicoba sekali. Sekarang kalau modelnya sibuk atau kena batas, dia coba lagi sendiri lalu pindah ke model cadangan yang lebih sepi, jadi biasanya tetap dijawab tanpa kamu klik apa-apa lagi
+- Bubble foto dan video yang ada caption-nya sekarang rapih kayak di HP: lebar bubble-nya mengikuti lebar fotonya, jadi foto, caption, dan kutipannya sejajar di tepi yang sama. Kemarin bubble-nya melebar hampir selebar chat sementara fotonya menggantung di tengah, karena lebarnya cuma dikunci ke foto kalau ada kutipannya

@@ -8766,23 +8766,15 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
     {
         return Some(reply_card_width(ui, view, quoted, media, cap));
     }
-    // A quoted picture or clip settles on the picture's own width, so
-    // quote, picture and caption share both edges. Settling on the
-    // caption's natural width instead stretched the bubble across the
-    // chat while the picture stayed capped at CARD_WIDTH in the
-    // middle of it, which read as a mess beside the phone's tidy post.
-    if message.quoted.is_some() {
-        let media = match &message.content {
-            Content::Image { media, .. } => Some(media),
-            Content::Video {
-                media, note: false, ..
-            } if message.thumbnail.is_some() => Some(media),
-            _ => None,
-        };
-        if let Some(media) = media {
-            let picture = frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x;
-            return Some(picture.max(200.0_f32.min(cap)));
-        }
+    // A picture or clip settles on the picture's own width, quoted or
+    // not, so quote, picture and caption share both edges as on the
+    // phone. Settling on the caption's natural width (or leaving the
+    // width unset, which handed the contents the whole cap) stretched
+    // the bubble across the chat while the picture stayed capped at
+    // CARD_WIDTH in the middle of it, which read as a mess beside the
+    // phone's tidy post.
+    if let Some(width) = media_bubble_width(message, cap) {
+        return Some(width);
     }
     if matches!(
         message.content,
@@ -8823,6 +8815,21 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
         let floor = CARD_WIDTH.min(cap).max(0.0);
         natural_text_width(ui, view, message, cap).map_or(floor, |width| width.clamp(floor, cap))
     })
+}
+
+/// The width a picture or clip bubble settles on: the media's own
+/// drawn width, floored so a tall narrow picture still leaves its
+/// caption a readable column, and never past the cap.
+fn media_bubble_width(message: &Message, cap: f32) -> Option<f32> {
+    let media = match &message.content {
+        Content::Image { media, .. } => Some(media),
+        Content::Video {
+            media, note: false, ..
+        } if message.thumbnail.is_some() => Some(media),
+        _ => None,
+    }?;
+    let picture = frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x;
+    Some(picture.max(200.0_f32.min(cap)))
 }
 
 /// Widest wrapped text row, including footer space on the last line.
@@ -11831,11 +11838,7 @@ fn content(
             let drawn = drawn.width();
             {
                 // Wrap the caption to the settled image or quote width.
-                let wrap = if message.quoted.is_some() {
-                    width.max(drawn)
-                } else {
-                    drawn
-                };
+                let wrap = width.max(drawn);
                 rich_body(
                     ui,
                     view,
@@ -11872,11 +11875,7 @@ fn content(
                 video(ui, view, message, media, *seconds, *gif, width, actions)
             };
             caption.as_ref().and_then(|caption| {
-                let wrap = if message.quoted.is_some() {
-                    width.max(drawn)
-                } else {
-                    drawn
-                };
+                let wrap = width.max(drawn);
                 rich_body(
                     ui,
                     view,
@@ -17108,6 +17107,40 @@ END:VCARD"
         assert!(loose_reply(&message));
         message.content = Content::text("Hi");
         assert!(!loose_reply(&message), "a text reply keeps its bubble");
+    }
+
+    #[test]
+    fn a_picture_caption_bubble_settles_on_the_picture_width() {
+        let mut message = crate::archive::tests::message("1@s.whatsapp.net", "post", 0, true);
+        let media = |width, height| Media {
+            mime: "image/jpeg".into(),
+            size: 1,
+            width: Some(width),
+            height: Some(height),
+            album: None,
+            path: None,
+            state: MediaState::Idle,
+        };
+        // No quote: a wide picture with a long caption still settles on
+        // the picture's capped width, not the chat-wide cap.
+        message.content = Content::Image {
+            caption: Some("UPDATE ".repeat(40)),
+            media: media(1600, 900),
+            motion: None,
+        };
+        assert_eq!(media_bubble_width(&message, 560.0), Some(PICTURE_WIDTH));
+        // A tall narrow picture floors at a readable caption column.
+        message.content = Content::Image {
+            caption: Some("hi".into()),
+            media: media(200, 1600),
+            motion: None,
+        };
+        assert_eq!(media_bubble_width(&message, 560.0), Some(200.0));
+        // A narrow window caps it.
+        assert_eq!(media_bubble_width(&message, 150.0), Some(150.0));
+        // Text keeps its natural width.
+        message.content = Content::text("hi");
+        assert_eq!(media_bubble_width(&message, 560.0), None);
     }
 
     #[test]
