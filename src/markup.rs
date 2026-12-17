@@ -332,6 +332,286 @@ pub fn plain(text: &str, mentions: &[Mention]) -> String {
         .collect()
 }
 
+/// One run of text with the WhatsApp styles it carries, for writing the
+/// markers back out: copying a bubble, or converting rich text pasted from
+/// elsewhere, both end here so the two agree on what `*bold*` looks like.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct StyledPiece {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub mono: bool,
+}
+
+/// Writes styled pieces as WhatsApp-marked text: `*bold*`, `_italic_`,
+/// `~struck~`, ` ```mono``` `. Markers hug their words — a space at a
+/// run's edge stays outside them, since WhatsApp reads `* bold *` as
+/// literal asterisks — and a style that runs across pieces (a link inside
+/// a bold sentence) opens and closes once, not per piece.
+pub(crate) fn emit_styled(pieces: &[StyledPiece]) -> String {
+    const MARKERS: [char; 3] = ['*', '_', '~'];
+    let mut out = String::new();
+    // Which of bold/italic/strike are open, in marker order.
+    let mut open = [false; 3];
+    let mut mono_open = false;
+    // Spaces met while a style was open, held until the next word says
+    // whether they belong inside the markers or after them.
+    let mut pending_spaces = String::new();
+    let close_all = |out: &mut String, open: &mut [bool; 3], mono_open: &mut bool| {
+        if *mono_open {
+            out.push_str("```");
+            *mono_open = false;
+        }
+        for index in (0..3).rev() {
+            if open[index] {
+                out.push(MARKERS[index]);
+                open[index] = false;
+            }
+        }
+    };
+    for piece in pieces {
+        // A line break closes every style: WhatsApp markers do not
+        // carry across lines, and a quote or list prefix on the next
+        // line must not land inside them.
+        let mut rest = piece.text.as_str();
+        loop {
+            let (line, newline) = match rest.find('\n') {
+                Some(at) => (&rest[..at], true),
+                None => (rest, false),
+            };
+            if !line.is_empty() {
+                let lead = line.len() - line.trim_start_matches(' ').len();
+                let trail = line.len() - line.trim_end_matches(' ').len();
+                let core = if lead + trail >= line.len() {
+                    ""
+                } else {
+                    &line[lead..line.len() - trail]
+                };
+                if core.is_empty() {
+                    pending_spaces.push_str(line);
+                } else {
+                    let want = [piece.bold, piece.italic, piece.strike];
+                    if piece.mono {
+                        if !mono_open {
+                            close_all(&mut out, &mut open, &mut mono_open);
+                            out.push_str(&pending_spaces);
+                            pending_spaces.clear();
+                            out.push_str("```");
+                            mono_open = true;
+                        } else {
+                            out.push_str(&pending_spaces);
+                            pending_spaces.clear();
+                        }
+                        out.push_str(&line[..lead]);
+                        out.push_str(core);
+                    } else {
+                        if mono_open {
+                            out.push_str("```");
+                            mono_open = false;
+                        }
+                        if want == open {
+                            out.push_str(&pending_spaces);
+                            pending_spaces.clear();
+                            out.push_str(&line[..lead]);
+                        } else {
+                            // Close what ends before the held spaces, so
+                            // no closer follows a space; open what begins
+                            // after them, so no opener precedes one.
+                            for index in (0..3).rev() {
+                                if open[index] && !want[index] {
+                                    out.push(MARKERS[index]);
+                                    open[index] = false;
+                                }
+                            }
+                            out.push_str(&pending_spaces);
+                            pending_spaces.clear();
+                            out.push_str(&line[..lead]);
+                            for index in 0..3 {
+                                if want[index] && !open[index] {
+                                    out.push(MARKERS[index]);
+                                    open[index] = true;
+                                }
+                            }
+                        }
+                        out.push_str(core);
+                    }
+                    if trail > 0 {
+                        pending_spaces.push_str(&line[line.len() - trail..]);
+                    }
+                }
+            }
+            if !newline {
+                break;
+            }
+            close_all(&mut out, &mut open, &mut mono_open);
+            out.push_str(&pending_spaces);
+            pending_spaces.clear();
+            out.push('\n');
+            rest = &rest[line.len() + 1..];
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    close_all(&mut out, &mut open, &mut mono_open);
+    out.push_str(&pending_spaces);
+    out
+}
+
+/// A message's text with its formatting kept, ready to copy: the whole
+/// thing, or the part a highlight covers, written with WhatsApp's markers
+/// so pasting it into a composer brings the formatting back. Mentions
+/// resolve to names, as [`plain`] resolves them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FormattedText {
+    spans: Vec<Span>,
+}
+
+impl FormattedText {
+    /// The whole message, markers and all.
+    pub fn whole(&self) -> String {
+        self.extract(0, usize::MAX)
+    }
+
+    /// The characters of the plain rendering in `start..end` (character
+    /// offsets into [`plain`]'s output), with the markers those
+    /// characters carry. A highlight that starts inside a bold run still
+    /// copies bold; one that covers part of a quoted or bulleted line
+    /// keeps its `> ` or `- `.
+    pub fn extract(&self, start: usize, end: usize) -> String {
+        // Walk the spans line by line: a line's quote and bullet prefixes
+        // are spans of their own in the plain rendering (`▎ `, `•  `),
+        // and they come back as `> ` and `- ` when any of the line's
+        // words are in the range.
+        let mut pieces: Vec<StyledPiece> = Vec::new();
+        let mut offset = 0usize;
+        let mut line_prefix: Option<String> = None;
+        let mut line_pieces: Vec<StyledPiece> = Vec::new();
+        let mut line_has_words = false;
+        // Where the current line starts in the plain rendering, and
+        // whether the range touches it at all: lines before a highlight
+        // that starts mid-message leave no leading blank lines behind,
+        // while a blank line inside the range stays blank.
+        let mut line_start = 0usize;
+        let mut emitted = false;
+        let flush_line = |pieces: &mut Vec<StyledPiece>,
+                          prefix: &mut Option<String>,
+                          line: &mut Vec<StyledPiece>,
+                          has_words: bool,
+                          emitted: &mut bool,
+                          touched: bool| {
+            if !touched {
+                prefix.take();
+                line.clear();
+                return;
+            }
+            if *emitted {
+                pieces.push(StyledPiece {
+                    text: "\n".to_owned(),
+                    ..Default::default()
+                });
+            }
+            *emitted = true;
+            if has_words {
+                if let Some(prefix) = prefix.take() {
+                    pieces.push(StyledPiece {
+                        text: prefix,
+                        ..Default::default()
+                    });
+                }
+            } else {
+                *prefix = None;
+            }
+            pieces.append(line);
+        };
+        for span in &self.spans {
+            let span_chars = span.text.chars().count();
+            let span_start = offset;
+            offset += span_chars;
+            if span.text == "\n" {
+                let touched = start <= span_start && span_start < end
+                    || (start < span_start && end > line_start);
+                flush_line(
+                    &mut pieces,
+                    &mut line_prefix,
+                    &mut line_pieces,
+                    line_has_words,
+                    &mut emitted,
+                    touched,
+                );
+                line_has_words = false;
+                line_start = offset;
+                continue;
+            }
+            // The quote bar and the bullet are not words; remember what
+            // they stand for and let the line's words decide.
+            if span.quote && span.text == "▎ " {
+                line_prefix = Some("> ".to_owned());
+                continue;
+            }
+            if let Some(indent) = span.text.strip_suffix("•  ")
+                && indent.chars().all(|c| c == ' ')
+                && !span.bold
+                && !span.italic
+                && !span.strike
+                && !span.mono
+            {
+                let bullet = format!("{indent}- ");
+                line_prefix = Some(match line_prefix.take() {
+                    Some(quote) => format!("{quote}{bullet}"),
+                    None => bullet,
+                });
+                continue;
+            }
+            let from = start.max(span_start);
+            let to = end.min(span_start + span_chars);
+            if from >= to {
+                continue;
+            }
+            let text: String = span
+                .text
+                .chars()
+                .skip(from - span_start)
+                .take(to - from)
+                .collect();
+            if !text.trim().is_empty() {
+                line_has_words = true;
+            }
+            line_pieces.push(StyledPiece {
+                text,
+                bold: span.bold,
+                italic: span.italic,
+                strike: span.strike,
+                mono: span.mono,
+            });
+        }
+        let touched = end > line_start && start < offset || start == end && start == offset;
+        flush_line(
+            &mut pieces,
+            &mut line_prefix,
+            &mut line_pieces,
+            line_has_words,
+            &mut emitted,
+            touched && start < offset,
+        );
+        emit_styled(&pieces)
+    }
+}
+
+/// Parses `text` keeping its formatting for a copy, mentions named.
+pub fn formatted_text(text: &str, mentions: &[Mention]) -> FormattedText {
+    FormattedText {
+        spans: parse(text, mentions),
+    }
+}
+
+/// The message as WhatsApp-marked text, mentions named: what copying the
+/// whole bubble puts on the clipboard, so a paste keeps the formatting.
+pub fn formatted(text: &str, mentions: &[Mention]) -> String {
+    formatted_text(text, mentions).whole()
+}
+
 /// Replaces mention ids with names without parsing other markup.
 pub fn name_mentions(text: &str, mentions: &[Mention]) -> String {
     if mentions.is_empty() {
@@ -657,6 +937,9 @@ fn link_and_mention(span: Span, mentions: &[Mention]) -> Vec<Span> {
                 out.push(Span {
                     text: format!("@{}", mention.name),
                     mention: true,
+                    bold: span.bold,
+                    italic: span.italic,
+                    strike: span.strike,
                     quote: span.quote,
                     ..Default::default()
                 });
@@ -2146,5 +2429,69 @@ mod monospace_tests {
         });
         output.textures_delta.clear();
         assert_eq!(cached(&ctx), 2, "only what the last frames drew stays");
+    }
+
+    /// Copying a formatted bubble writes WhatsApp's markers back, so a
+    /// paste into a composer is formatted again: bold, italic, strike,
+    /// mono, quote and list lines, mentions by name.
+    #[test]
+    fn a_copy_writes_the_markers_back() {
+        let mentions = [Mention {
+            user: "12345".into(),
+            name: "Ada".into(),
+        }];
+        assert_eq!(
+            formatted("*Bold* and _italic_ and ~gone~ and ```code```", &[]),
+            "*Bold* and _italic_ and ~gone~ and ```code```"
+        );
+        assert_eq!(
+            formatted("> quoted *words*\n- first\n- second", &[]),
+            "> quoted *words*\n- first\n- second"
+        );
+        assert_eq!(formatted("hi @12345, *look*", &mentions), "hi @Ada, *look*");
+        assert_eq!(
+            formatted("*hi @12345 there*", &mentions),
+            "*hi @Ada there*",
+            "a mention inside a style keeps it"
+        );
+        // A style running over a link opens once, not per piece.
+        assert_eq!(
+            formatted("*see example.com now*", &[]),
+            "*see example.com now*"
+        );
+        // Literal markers that never formatted stay literal.
+        assert_eq!(formatted("2 * 3 = 6", &[]), "2 * 3 = 6");
+        // Blank lines stay.
+        assert_eq!(formatted("*a*\n\n_b_", &[]), "*a*\n\n_b_");
+    }
+
+    /// A highlight inside a formatted run copies with its markers, and
+    /// only its own part: the plain offsets a selection reports map back
+    /// onto the spans.
+    #[test]
+    fn a_highlight_copies_its_own_formatting() {
+        let text = "say *bold words* then _soft_";
+        let plain_text = plain(text, &[]);
+        assert_eq!(plain_text, "say bold words then soft");
+        let formatted = formatted_text(text, &[]);
+        // "bold" alone, from inside the bold run.
+        assert_eq!(formatted.extract(4, 8), "*bold*");
+        // Across the boundary: each side keeps its own style, spaces out.
+        assert_eq!(formatted.extract(4, 24), "*bold words* then _soft_");
+        // A quoted line highlighted by its words keeps the quote.
+        let quoted = formatted_text("intro\n> *quoted* line\noutro", &[]);
+        let plain_quoted = plain("intro\n> *quoted* line\noutro", &[]);
+        let start = plain_quoted[..plain_quoted.find("quoted").unwrap()]
+            .chars()
+            .count();
+        assert_eq!(
+            quoted.extract(start, start + "quoted line".chars().count()),
+            "> *quoted* line"
+        );
+        // No leading blank lines from the lines before the highlight.
+        let start = plain_quoted[..plain_quoted.find("outro").unwrap()]
+            .chars()
+            .count();
+        assert_eq!(quoted.extract(start, usize::MAX), "outro");
     }
 }

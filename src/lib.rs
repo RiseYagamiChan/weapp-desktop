@@ -51,6 +51,7 @@ pub mod pdf;
 pub mod privacy;
 pub mod proxy;
 pub mod qr;
+pub mod rich_paste;
 pub mod safety;
 pub mod settings;
 pub mod single_instance;

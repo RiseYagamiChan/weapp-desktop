@@ -7145,6 +7145,21 @@ fn transcript_row(
     message_copy_row(message, body, placements, view.names_or, view.mention_names)
 }
 
+/// The transcript row for a drawn body, with its formatting kept so a
+/// copy of a highlight writes WhatsApp's markers back.
+fn transcript_row_formatted(
+    view: &View<'_>,
+    message: &Message,
+    body: String,
+    placements: Vec<String>,
+    text: &str,
+    mentions: &[markup::Mention],
+) -> crate::transcript::Row {
+    let mut row = transcript_row(view, message, body, placements);
+    row.formatted = Some(markup::formatted_text(text, mentions));
+    row
+}
+
 /// Copies whole selected messages, including rows outside the viewport, in
 /// conversation order rather than the order in which they were selected.
 pub(super) fn selected_text(app: &App) -> Option<String> {
@@ -7179,11 +7194,18 @@ pub(super) fn selected_text(app: &App) -> Option<String> {
                 .collect();
             let body = markup::plain(text, &mentions);
             let mut row = message_copy_row(message, body, Vec::new(), &names_or, &mention_names);
+            row.formatted = Some(markup::formatted_text(text, &mentions));
             // Content without a transcript marker still needs a useful label.
             if row.body.is_empty() && row.marker.is_none() {
                 row.body = message.content.full_summary();
+                row.line(&row.body)
+            } else if let Some(formatted) = &row.formatted {
+                // The export keeps the message's formatting, markers and
+                // all, so pasting it back is formatted again.
+                row.line(&formatted.whole())
+            } else {
+                row.line(&row.body)
             }
-            row.line(&row.body)
         })
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
@@ -7269,6 +7291,7 @@ fn message_copy_row(
         format!("(replying to {name}: \"{short}{cut}\")")
     });
     crate::transcript::Row {
+        formatted: None,
         header: format!("[{}] {}: ", crate::util::copy_stamp(message.timestamp), who),
         body,
         placements,
@@ -8285,22 +8308,17 @@ fn bubble_frame(
     // cleared whenever the selection disappears, so neither snapshot
     // can be a stale one. A menu that opens on the release keeps the
     // press's snapshot when the release finds nothing left.
-    // Only a press that lands on the chat itself: choosing a menu item
-    // is a press inside this row's strip too, under the popup, and it
-    // must not overwrite the snapshot the menu opened with.
-    let pressed_here = ui.input(|input| {
-        (input.pointer.button_pressed(egui::PointerButton::Primary)
-            || input.pointer.button_pressed(egui::PointerButton::Secondary))
-            && input
-                .pointer
-                .interact_pos()
-                .is_some_and(|pos| shown.contains(pos))
-    }) && ui
-        .input(|input| input.pointer.interact_pos())
-        .is_some_and(|pos| {
-            ui.ctx()
-                .layer_id_at(pos)
-                .is_none_or(|layer| layer == bubble.layer_id)
+    // Only a press while no menu is open: choosing a menu item is a
+    // press inside this row's strip too, and it must not overwrite the
+    // snapshot the menu opened with.
+    let pressed_here = !was_open
+        && ui.input(|input| {
+            (input.pointer.button_pressed(egui::PointerButton::Primary)
+                || input.pointer.button_pressed(egui::PointerButton::Secondary))
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| shown.contains(pos))
         });
     // The snapshot carries the frame it was taken in: a frame runs
     // several passes over the same press, and beside the text the
@@ -8524,7 +8542,12 @@ fn bubble_frame(
     if !open_now {
         ui.ctx().data_mut(|data| {
             data.remove::<String>(context_link_id(popup_id));
-            data.remove::<(String, u64)>(context_highlight_id(popup_id));
+            // The highlight snapshot is taken at the press that opens
+            // the menu, a frame before it is open, so it only goes when
+            // an open menu closes, not on every closed frame.
+            if was_open {
+                data.remove::<(String, u64)>(context_highlight_id(popup_id));
+            }
         });
     }
     if at_message || was_open {
@@ -10489,7 +10512,7 @@ fn context_menu(
         let mentions = mentions_of(view, message);
         actions.push(Action::CopyText(crate::transcript::menu_copy_text(
             highlight,
-            markup::plain(&text, &mentions),
+            markup::formatted(&text, &mentions),
         )));
     }
     // Gemini, on the user's own key and only on this click: the answer
@@ -11226,7 +11249,7 @@ pub(crate) fn copy_key_action(
 ) -> Option<Action> {
     if let Some(text) = copyable_text(&message.content) {
         let mentions = mentions_named(message, mention_names);
-        return Some(Action::CopyText(markup::plain(&text, &mentions)));
+        return Some(Action::CopyText(markup::formatted(&text, &mentions)));
     }
     match &message.content {
         Content::Image { media, .. } => media.path.clone().map(Action::CopyImage),
@@ -13080,11 +13103,13 @@ fn rich_body(
         copy_rows
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .push(transcript_row(
+            .push(transcript_row_formatted(
                 view,
                 message,
                 laid.galley.text().to_owned(),
                 laid.placements().to_vec(),
+                text,
+                &mentions,
             ));
     }
     // Click links and drag to select text.

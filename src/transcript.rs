@@ -29,9 +29,16 @@ impl egui::plugin::Plugin for CopyAnnotator {
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
         let rows = self.rows.lock().unwrap_or_else(|p| p.into_inner());
         let mut settled_now = None;
+        // Only a copy of highlighted label text is rewritten. A copy from
+        // a text field (the composer, a search box) or a menu item that
+        // already wrote its text as it should read keeps it exactly,
+        // even when the words happen to match a drawn message.
+        let highlighting = ctx
+            .plugin_opt::<egui::text_selection::LabelSelectionState>()
+            .is_some_and(|plugin| plugin.lock().has_selection());
         for command in &mut output.platform_output.commands {
             match command {
-                egui::OutputCommand::CopyText(text) => {
+                egui::OutputCommand::CopyText(text) if highlighting => {
                     if let Some(refined) = refine(text, &rows) {
                         *text = refined;
                     }
@@ -100,6 +107,10 @@ pub struct Row {
     /// Preformatted reply context:
     /// `(replying to Roberta: "…")`.
     pub quote: Option<String>,
+    /// The body's formatting, so a copy writes WhatsApp's markers back
+    /// and a paste is formatted again. `None` for a body with no source
+    /// text to take them from.
+    pub formatted: Option<crate::markup::FormattedText>,
 }
 
 impl Row {
@@ -144,21 +155,38 @@ impl Row {
         }
         out
     }
+
+    /// The copied part of this body as it should land on the clipboard:
+    /// emoji restored and WhatsApp's markers written back around the
+    /// formatting the part carries, so pasting it keeps the format.
+    /// `start` is where `segment` begins in the body.
+    fn copied(&self, start: usize, segment: &str) -> String {
+        let restored = self.restored(start, segment);
+        let Some(formatted) = &self.formatted else {
+            return restored;
+        };
+        // The selection's offsets are in the drawn body, emoji as
+        // placeholders; the formatted text counts the plain rendering,
+        // emoji whole. The restored prefix says where the part begins
+        // there.
+        let plain_start = self.restored(0, &self.body[..start]).chars().count();
+        let plain_len = restored.chars().count();
+        formatted.extract(plain_start, plain_start + plain_len)
+    }
 }
 
-/// Restores emoji and adds headers for multi-message selections. Returns
-/// `None` for unrelated or unchanged copied text.
+/// Restores emoji, writes formatting markers back, and adds headers for
+/// multi-message selections. Returns `None` for unrelated or unchanged
+/// copied text.
 pub fn refine(copied: &str, rows: &[Row]) -> Option<String> {
     if let Some(annotated) = annotate(copied, rows) {
         return Some(annotated);
     }
-    // Single-message selections only need emoji restored.
-    if !copied.contains(crate::emoji::PLACEHOLDER) {
-        return None;
-    }
+    // A single message's highlight: its emoji and its formatting.
     for row in rows {
         if let Some(start) = row.body.find(copied) {
-            return Some(row.restored(start, copied));
+            let refined = row.copied(start, copied);
+            return (refined != copied).then_some(refined);
         }
     }
     None
@@ -190,7 +218,7 @@ fn walk(copied: &str, rows: &[Row]) -> Option<Vec<String>> {
         let Some(rest) = copied.strip_prefix(part) else {
             continue;
         };
-        let line = row.line(&row.restored(cut, part));
+        let line = row.line(&row.copied(cut, part));
         if rest.is_empty() {
             return Some(vec![line]);
         }
@@ -221,14 +249,14 @@ fn follow(copied: &str, rows: &[Row]) -> Option<Vec<String>> {
         }
         // The remaining text is the final body's prefix.
         if row.body.starts_with(remaining) {
-            passed.push(row.line(&row.restored(0, remaining)));
+            passed.push(row.line(&row.copied(0, remaining)));
             return Some(passed);
         }
         // This complete body is followed by more copied text.
         if let Some(rest) = remaining.strip_prefix(row.body.as_str())
             && let Some(tail) = follow(rest, &rows[skipped + 1..])
         {
-            passed.push(row.line(&row.restored(0, &row.body)));
+            passed.push(row.line(&row.copied(0, &row.body.clone())));
             passed.extend(tail);
             return Some(passed);
         }
@@ -425,6 +453,39 @@ mod tests {
         assert_eq!(
             next_settled(Some("done".into()), Some(""), &rows, true).as_deref(),
             Some("done")
+        );
+    }
+
+    /// A highlight over formatted words copies with WhatsApp's markers,
+    /// so pasting it into a composer is formatted again; a plain
+    /// highlight stays plain.
+    #[test]
+    fn a_highlight_copies_its_formatting() {
+        let mut formatted_row = row("[9:00, 1/2/2026] Ada: ", "say bold words then soft");
+        formatted_row.formatted = Some(crate::markup::formatted_text(
+            "say *bold words* then _soft_",
+            &[],
+        ));
+        let rows = vec![formatted_row];
+        assert_eq!(refine("bold words", &rows).as_deref(), Some("*bold words*"));
+        assert_eq!(
+            refine("bold words then soft", &rows).as_deref(),
+            Some("*bold words* then _soft_")
+        );
+        assert_eq!(refine("say", &rows), None, "plain stays plain");
+        // Across messages, each body keeps its markers under its header.
+        let mut second = row("[9:01, 1/2/2026] Ada: ", "quoted line");
+        second.formatted = Some(crate::markup::formatted_text("> quoted line", &[]));
+        // The drawn body of a quote wears its bar.
+        second.body = "▎ quoted line".to_owned();
+        let mut both = rows.clone();
+        both.push(second);
+        assert_eq!(
+            refine("bold words then soft\n▎ quoted line", &both).as_deref(),
+            Some(
+                "[9:00, 1/2/2026] Ada: *bold words* then _soft_\n\
+                 [9:01, 1/2/2026] Ada: > quoted line"
+            )
         );
     }
 }

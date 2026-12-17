@@ -11370,7 +11370,7 @@ mod tests {
         assert_eq!(copied.len(), 1, "one clipboard write per copy command");
         let text = &copied[0];
         assert!(text.starts_with('['), "uses transcript sharing headers");
-        assert!(text.contains("First 👨‍👩‍👧‍👦\nsecond line\n["), "{text}");
+        assert!(text.contains("*First* 👨‍👩‍👧‍👦\nsecond line\n["), "{text}");
         assert!(text.ends_with("Last café 🇹🇷"), "{text}");
         assert!(
             !text.contains("message number"),
@@ -11460,7 +11460,7 @@ mod tests {
         let copied = copied_text(&mut app, &ctx, egui::Event::Copy);
         assert_eq!(copied.len(), 1);
         assert!(
-            copied[0].contains("[document: Notes on the Engine.pdf] Notes for @Ada Lovelace 🎉"),
+            copied[0].contains("[document: Notes on the Engine.pdf] *Notes* for @Ada Lovelace 🎉"),
             "{}",
             copied[0]
         );
@@ -23703,15 +23703,6 @@ mod tests {
         /// Right-clicks at `at` and chooses "Copy text", returning what
         /// landed on the clipboard.
         fn menu_copy(app: &mut App, ctx: &egui::Context, at: egui::Pos2) -> String {
-            let snapshot = |ctx: &egui::Context| {
-                ctx.data(|data| {
-                    data.get_temp::<(String, u64)>(
-                        crate::ui::conversation::bubble_id(sample_ids()[0], "highlight-target")
-                            .with("popup")
-                            .with("context-highlight"),
-                    )
-                })
-            };
             frame(
                 app,
                 ctx,
@@ -23720,7 +23711,6 @@ mod tests {
                     button(at, egui::PointerButton::Secondary, true),
                 ],
             );
-            eprintln!("DEBUG snapshot after press: {:?}", snapshot(ctx));
             frame(
                 app,
                 ctx,
@@ -23789,22 +23779,38 @@ mod tests {
         let at = egui::pos2(body.left() + 20.0, body.center().y);
         assert_eq!(menu_copy(&mut app, &ctx, at), WHOLE);
 
-        // A highlight dismissed with Escape leaves nothing stale behind:
-        // the menu copies the whole message again.
+        // A highlight dismissed by clicking elsewhere leaves nothing
+        // stale behind: the menu copies the whole message again.
         let (mut app, ctx, body) = shown();
         highlight(&mut app, &ctx, body);
+        let beside = egui::pos2(body.right() + 60.0, body.center().y);
         frame(
             &mut app,
             &ctx,
-            vec![egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
+            vec![
+                egui::Event::PointerMoved(beside),
+                button(beside, egui::PointerButton::Primary, true),
+            ],
         );
-        frame(&mut app, &ctx, Vec::new());
+        frame(
+            &mut app,
+            &ctx,
+            vec![button(beside, egui::PointerButton::Primary, false)],
+        );
+        // A pause, so the right-click is not read as part of the click
+        // that dismissed the highlight.
+        for _ in 0..6 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        // The view may have settled the bubble elsewhere by now.
+        let body = ctx
+            .data(|data| {
+                data.get_temp::<egui::Rect>(
+                    crate::ui::conversation::bubble_id(sample_ids()[0], "highlight-target")
+                        .with("body"),
+                )
+            })
+            .expect("the message body is still on screen");
         let at = egui::pos2(body.left() + 20.0, body.center().y);
         assert_eq!(menu_copy(&mut app, &ctx, at), WHOLE);
     }

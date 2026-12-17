@@ -2682,6 +2682,7 @@ fn linked_text_inner(
             .push(crate::transcript::Row {
                 body: laid.galley.text().to_owned(),
                 placements: laid.placements().to_vec(),
+                formatted: Some(crate::markup::formatted_text(text, &[])),
                 ..Default::default()
             });
     }

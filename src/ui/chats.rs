@@ -1106,6 +1106,7 @@ fn all_unread_row(app: &App, ui: &mut egui::Ui, row: &crate::app::UnreadRow) -> 
                 selected: row.open,
                 hovered: response.hovered(),
                 title: &row.title,
+                phone: row.phone.as_deref(),
                 id: &row.chat,
                 picture: row.picture.as_deref(),
                 disappearing: false,
@@ -1994,6 +1995,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     let palette = app.palette;
     let locale = app.locale;
     let title = app.chat_title(chat);
+    let phone = app.unsaved_phone(chat);
     // While searching, the result reached with the arrows is the selection;
     // before any arrow press it stays the open chat, as a click leaves it.
     let selected = app
@@ -2016,7 +2018,10 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             egui::Role::Button,
             ui.is_enabled(),
             selected,
-            unread_announcement(locale, &title, chat),
+            match &phone {
+                Some(phone) => unread_announcement(locale, &format!("{title}, {phone}"), chat),
+                None => unread_announcement(locale, &title, chat),
+            },
         )
     });
     if ui.is_rect_visible(rect) {
@@ -2036,6 +2041,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                 selected,
                 hovered: response.hovered(),
                 title: &title,
+                phone: phone.as_deref(),
                 id: &chat.id,
                 picture: picture.as_deref(),
                 disappearing: chat.disappearing_timer().is_some(),
@@ -3046,6 +3052,8 @@ struct RowHead<'a> {
     selected: bool,
     hovered: bool,
     title: &'a str,
+    /// An unsaved contact's number, small and dim after the name.
+    phone: Option<&'a str>,
     id: &'a str,
     picture: Option<&'a std::path::Path>,
     disappearing: bool,
@@ -3146,8 +3154,33 @@ fn paint_row_head(
         }
     }
     let name_width = (name_right - left).max(0.0);
-    let name = widgets::line(ui, head.title, name_font, palette.text, name_width, 1);
+    // An unsaved contact's number rides after the profile name, small
+    // and dim, so who it is stays visible in the list. The name keeps
+    // at least half the room; the number elides first when narrow, and
+    // neither pushes the time or the badges.
+    let phone = head.phone.filter(|phone| !phone.is_empty()).map(|phone| {
+        let room = (name_width * 0.5 - 8.0).max(0.0);
+        widgets::line(ui, phone, theme::regular(12.0), palette.dim, room, 1)
+    });
+    let phone_room = phone.as_ref().map_or(0.0, |phone| phone.size().x + 8.0);
+    let name = widgets::line(
+        ui,
+        head.title,
+        name_font,
+        palette.text,
+        (name_width - phone_room).max(0.0),
+        1,
+    );
+    let name_size = name.size();
     name.paint(ui, pos2(left, name_top), palette.text);
+    if let Some(phone) = phone {
+        // Sit on the name's baseline, a touch lower for the smaller size.
+        phone.paint(
+            ui,
+            pos2(left + name_size.x + 8.0, name_top + 2.0),
+            palette.dim,
+        );
+    }
 
     // Leave room for badges beside the latest-message preview.
     let mut badge_right = right;

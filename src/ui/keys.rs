@@ -2715,6 +2715,7 @@ mod tests {
             account_picture: None,
             chat: chat.into(),
             title: String::new(),
+            phone: None,
             picture: None,
             preview: String::new(),
             last_activity: 0,

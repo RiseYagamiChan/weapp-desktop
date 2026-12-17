@@ -198,6 +198,12 @@ fn popout_window(app: &mut App, ctx: &egui::Context) {
                 std::mem::swap(&mut conv.key_scroll, &mut main_key);
                 std::mem::swap(&mut conv.reader_moved, &mut main_moved);
             }
+            // This window has its own keyboard and drops: Ctrl+V (text,
+            // picture, rich text) and dropped files land here, not in
+            // the main window's input, so they are taken here too.
+            if !app.app_lock.is_locked() && app.camera.is_none() {
+                app.take_drops_and_pastes(ctx);
+            }
             egui::CentralPanel::default()
                 .frame(Frame::new().fill(app.palette.window))
                 .show(ctx, |ui| {
