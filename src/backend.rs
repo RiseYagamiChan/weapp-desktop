@@ -457,6 +457,16 @@ pub enum Command {
         serial: u64,
         error: String,
     },
+    /// Internal: a channel's posts fetched from the server (the phone
+    /// history path never serves newsletters). `older` when the reader
+    /// pulled for older posts, so the answer also ends that wait;
+    /// `background` for a prefetch, whose answer stays silent.
+    ChannelPosts {
+        chat: ChatId,
+        older: bool,
+        background: bool,
+        result: Result<Vec<whatsapp_rust::NewsletterMessage>, String>,
+    },
     /// Internal group-metadata failure.
     GroupInfoFailed {
         chat: ChatId,

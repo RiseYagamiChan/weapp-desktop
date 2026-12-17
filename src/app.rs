@@ -492,6 +492,9 @@ pub struct UnreadRow {
     pub account_picture: Option<PathBuf>,
     pub chat: ChatId,
     pub title: String,
+    /// The number beside an unsaved contact's profile name, as the chat
+    /// list shows it.
+    pub phone: Option<String>,
     pub picture: Option<PathBuf>,
     /// The latest message as the chat list previews it, with its sender
     /// first in a group.
@@ -664,8 +667,10 @@ pub struct App {
     pub(crate) sweep: Option<Sweep>,
     /// Whether files are being dragged over the window.
     pub dropping: bool,
-    /// Where the Ctrl/Cmd+V shortcut stands across frames.
-    paste_keys: PasteKeys,
+    /// Where the Ctrl/Cmd+V shortcut stands across frames, per window:
+    /// the popout chat window has its own keyboard, and the main window
+    /// losing focus to it must not reset the shortcut mid-press.
+    paste_keys: HashMap<egui::ViewportId, PasteKeys>,
     /// The paste the composer menu queued, and the draft that asked for it.
     pending_paste: Option<PendingPaste>,
     /// Open emoji, GIF, or sticker picker tab.
@@ -1809,7 +1814,7 @@ impl App {
             selection_anchor: None,
             sweep: None,
             dropping: false,
-            paste_keys: PasteKeys::default(),
+            paste_keys: HashMap::new(),
             pending_paste: None,
             picker: None,
             picker_anchor: None,
@@ -3176,7 +3181,7 @@ impl App {
         self.theme_transition = fastframe_theme::Transition::default();
         self.zoom_applied = false;
         self.window_hidden = false;
-        self.paste_keys = PasteKeys::default();
+        self.paste_keys.clear();
         self.hide_intent = false;
         self.wants_show = false;
         self.reopen = false;
@@ -3794,6 +3799,35 @@ impl App {
         })
     }
 
+    /// The phone number to show beside a direct chat's name in the chat
+    /// list: only when the person is not a saved contact and the title
+    /// is their profile name (`~elsa`), so the number is still visible
+    /// without opening the chat. Saved contacts, groups, channels,
+    /// communities, bots and our own chat show nothing extra, and a
+    /// chat whose title already is the number does not repeat it. A
+    /// privacy-id chat (`@lid`) whose number is not known yet shows
+    /// nothing rather than a made-up number.
+    pub fn unsaved_phone(&self, chat: &Chat) -> Option<String> {
+        if chat.kind != crate::model::ChatKind::Direct
+            || chat.is_group()
+            || chat.is_channel()
+            || crate::model::is_bot(&chat.id)
+            || self.me.as_deref() == Some(chat.id.as_str())
+            || self.is_saved_contact(&chat.id)
+        {
+            return None;
+        }
+        let digits = chat.phone()?;
+        if digits.len() < 7 {
+            return None;
+        }
+        let title = self.chat_title(chat);
+        if title.trim().is_empty() || crate::model::is_number_only(&title) {
+            return None;
+        }
+        Some(crate::util::phone(digits))
+    }
+
     /// Group members sorted by name, then phone number, with our id last.
     pub fn participant_list(&self, chat: &Chat) -> Vec<(String, String)> {
         let me = self.me.as_deref();
@@ -4193,6 +4227,7 @@ impl App {
                     account_name: account_name.clone(),
                     account_picture: account_picture.clone(),
                     title: self.chat_title(&chat),
+                    phone: self.unsaved_phone(&chat),
                     picture: self.avatar(&chat.id),
                     preview: preview.unwrap_or_default(),
                     last_activity: chat.last_activity,
@@ -13600,6 +13635,8 @@ impl App {
     fn paste_composer(&mut self, ctx: &egui::Context) {
         // The menu has no key release to read the clipboard on, so take its
         // text here and queue the event the shortcut would have delivered.
+        // A clipboard holding only a picture queues the picture, as the
+        // shortcut's own image paste does, instead of empty text.
         let text = if cfg!(test) {
             ctx.data_mut(|data| {
                 data.remove_temp::<String>(egui::Id::unique("fixture-clipboard-text"))
@@ -13608,11 +13645,32 @@ impl App {
         } else {
             clipboard_text().unwrap_or_default()
         };
+        let event = if text.is_empty() {
+            let image = if cfg!(test) {
+                ctx.data_mut(|data| {
+                    data.remove_temp::<(usize, usize, Vec<u8>)>(egui::Id::unique(
+                        "fixture-clipboard-image",
+                    ))
+                })
+            } else {
+                self.clipboard_reader.image().ok()
+            };
+            match image {
+                Some((width, height, rgba)) if width > 0 && height > 0 => {
+                    egui::Event::PasteImage(std::sync::Arc::new(
+                        egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba),
+                    ))
+                }
+                _ => egui::Event::Paste(text),
+            }
+        } else {
+            egui::Event::Paste(text)
+        };
         self.pending_paste = Some(PendingPaste {
             account: self.account().id.clone(),
             chat: self.open_chat.clone(),
             editing: self.editing.clone(),
-            event: egui::Event::Paste(text),
+            event,
         });
         self.emoji_start = None;
         self.mention_start = None;
@@ -13733,7 +13791,7 @@ impl App {
     }
 
     /// Handles dropped files and pasted images for the open chat.
-    fn take_drops_and_pastes(&mut self, ctx: &egui::Context) {
+    pub(crate) fn take_drops_and_pastes(&mut self, ctx: &egui::Context) {
         let (dropped, hovering) = ctx.input(|input| {
             let dropped: Vec<PathBuf> = input
                 .raw
@@ -13746,7 +13804,7 @@ impl App {
         });
         self.dropping = hovering && self.open_chat.is_some();
         let frame = ctx.cumulative_frame_nr();
-        let drop_id = egui::Id::unique("dropped-files-input-frame");
+        let drop_id = egui::Id::unique(("dropped-files-input-frame", ctx.viewport_id()));
         let already_staged = ctx.data(|data| data.get_temp::<u64>(drop_id) == Some(frame));
         if !dropped.is_empty() && !already_staged {
             ctx.data_mut(|data| data.insert_temp(drop_id, frame));
@@ -13758,7 +13816,7 @@ impl App {
             input
                 .events
                 .iter()
-                .any(|event| matches!(event, egui::Event::Paste(_)))
+                .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_)))
         });
         // Tests inject fixtures and must never read the system clipboard.
         let clipboard = self.clipboard_reader.clone();
@@ -13822,29 +13880,35 @@ impl App {
         }
     }
 
-    /// Stages pasted files or a pasted picture for the open chat.
+    /// Stages pasted files or a pasted picture for the open chat, and
+    /// turns a rich-text paste into WhatsApp-marked text. A picture
+    /// stages into the attachment strip, never straight out: sending
+    /// still takes the reader's own press, caption and all.
     fn take_clipboard_paste(
         &mut self,
         ctx: &egui::Context,
         read_clipboard: impl FnOnce() -> Option<ClipboardPaste>,
     ) {
         let frame = ctx.cumulative_frame_nr();
-        let frame_id = egui::Id::unique("clipboard-input-frame");
+        // Per window: the popout chat window pastes in the same frame the
+        // main window already looked at its own (empty) input.
+        let frame_id = egui::Id::unique(("clipboard-input-frame", ctx.viewport_id()));
         if let Some((last, staged)) = ctx.data(|data| data.get_temp::<(u64, bool)>(frame_id))
             && last == frame
         {
             if staged {
                 ctx.input_mut(|input| {
-                    input
-                        .events
-                        .retain(|event| !matches!(event, egui::Event::Paste(_)))
+                    input.events.retain(|event| {
+                        !matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+                    })
                 });
             }
             return;
         }
         ctx.data_mut(|data| data.insert_temp(frame_id, (frame, false)));
-        let requested = ctx.input(|input| self.paste_keys.read(input));
-        if !requested && self.paste_keys.repeating_staged() {
+        let keys = self.paste_keys.entry(ctx.viewport_id()).or_default();
+        let request = ctx.input(|input| keys.read(input));
+        if !request.attachment && request.image.is_none() && keys.repeating_staged() {
             ctx.input_mut(|input| {
                 input
                     .events
@@ -13860,8 +13924,7 @@ impl App {
                     && !memory.has_focus(egui::Id::unique("search"))
                     && !memory.has_focus(egui::Id::unique("chat-search")))
         });
-        if requested
-            && composing
+        let can_stage = composing
             && self.chat_view()
             && self.dialog.is_none()
             && self.image_preview.is_none()
@@ -13874,21 +13937,103 @@ impl App {
                 .open_chat
                 .as_deref()
                 .and_then(|id| self.chat(id))
-                .is_some_and(Chat::can_send)
-            && let Some(contents) = read_clipboard()
-        {
-            ctx.data_mut(|data| data.insert_temp(frame_id, (frame, true)));
-            self.paste_keys.staged();
-            // A browser can offer both pixels and its source URL, and a file
-            // manager both paths and their text. Consume the text before the
-            // composer sees it, keeping any existing caption.
-            ctx.input_mut(|input| {
-                input
-                    .events
-                    .retain(|event| !matches!(event, egui::Event::Paste(_)))
-            });
-            self.stage_clipboard(ctx, contents);
+                .is_some_and(Chat::can_send);
+        if !can_stage {
+            return;
         }
+        // The shortcut itself brought the picture (egui reads it off the
+        // clipboard when there is no text): stage it at the press, not
+        // on a key release whose timing can miss. Copied files still
+        // win over their icon, as they do on the release path.
+        if let Some(image) = request.image {
+            let contents = match read_clipboard() {
+                Some(files @ ClipboardPaste::Files(_)) => Some(files),
+                _ => clipboard_paste_image(&image),
+            };
+            if let Some(contents) = contents {
+                ctx.data_mut(|data| data.insert_temp(frame_id, (frame, true)));
+                self.paste_keys
+                    .entry(ctx.viewport_id())
+                    .or_default()
+                    .staged();
+                ctx.input_mut(|input| {
+                    input.events.retain(|event| {
+                        !matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+                    })
+                });
+                self.stage_clipboard(ctx, contents);
+            }
+            return;
+        }
+        if !request.attachment {
+            return;
+        }
+        match read_clipboard() {
+            Some(contents) => {
+                ctx.data_mut(|data| data.insert_temp(frame_id, (frame, true)));
+                self.paste_keys
+                    .entry(ctx.viewport_id())
+                    .or_default()
+                    .staged();
+                // A browser can offer both pixels and its source URL, and a file
+                // manager both paths and their text. Consume the text before the
+                // composer sees it, keeping any existing caption.
+                ctx.input_mut(|input| {
+                    input
+                        .events
+                        .retain(|event| !matches!(event, egui::Event::Paste(_)))
+                });
+                self.stage_clipboard(ctx, contents);
+            }
+            None => self.convert_rich_paste(ctx),
+        }
+    }
+
+    /// A text paste with no file or picture behind it: when the
+    /// clipboard also offers HTML, its formatting becomes WhatsApp's
+    /// markers in the pasted text, so bold, italic, quotes and lists
+    /// arrive formatted. Ctrl/Cmd+Shift+V never reaches here — that is
+    /// the plain paste, and it stays plain.
+    fn convert_rich_paste(&mut self, ctx: &egui::Context) {
+        let pasted = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        let Some(pasted) = pasted else {
+            return;
+        };
+        // A spreadsheet's plain text is tab-separated columns; its HTML
+        // table would flatten them. The tabs are worth more.
+        if pasted.contains('\t') {
+            return;
+        }
+        // Tests inject fixtures and must never read the system clipboard.
+        let html = if cfg!(test) {
+            ctx.data_mut(|data| {
+                data.remove_temp::<String>(egui::Id::unique("fixture-clipboard-html"))
+            })
+        } else {
+            self.clipboard_reader.html().ok()
+        };
+        let Some(converted) = html
+            .as_deref()
+            .and_then(crate::rich_paste::html_to_whatsapp)
+        else {
+            return;
+        };
+        if converted == pasted {
+            return;
+        }
+        ctx.input_mut(|input| {
+            for event in &mut input.events {
+                if let egui::Event::Paste(text) = event {
+                    *text = converted;
+                    break;
+                }
+            }
+        });
     }
 
     /// Keeps this frame's scrolling with the pane its gesture began over,
@@ -14091,16 +14236,26 @@ struct PasteKeys {
     staged: bool,
 }
 
+/// What one frame's events ask the composer to paste.
+#[derive(Default)]
+struct PasteRequest {
+    /// Read the clipboard for files or a picture: an unshifted `Paste`
+    /// event, or the release of a swallowed Ctrl/Cmd+V.
+    attachment: bool,
+    /// The picture the shortcut itself carried, when the clipboard held
+    /// no text for egui to paste instead.
+    image: Option<std::sync::Arc<egui::ColorImage>>,
+}
+
 impl PasteKeys {
-    /// Reads one frame's events, in order, and says whether they ask for an
-    /// attachment paste: an unshifted `Paste` event, or the release of a
-    /// swallowed Ctrl/Cmd+V. Ctrl/Cmd+Shift+V leaves text for its field,
-    /// including the native macOS Option+Shift+Cmd+V combination.
-    fn read(&mut self, input: &egui::InputState) -> bool {
+    /// Reads one frame's events, in order, and says what they ask to
+    /// paste. Ctrl/Cmd+Shift+V leaves text for its field, including the
+    /// native macOS Option+Shift+Cmd+V combination.
+    fn read(&mut self, input: &egui::InputState) -> PasteRequest {
         let now = input.time;
         if !input.focused {
             *self = Self::default();
-            return false;
+            return PasteRequest::default();
         }
         if self.command {
             // Still held when this frame's events arrived.
@@ -14111,10 +14266,26 @@ impl PasteKeys {
         }
         let recent = |at: Option<f64>| at.is_some_and(|at| now - at <= PASTE_RELEASE_GRACE);
         let mut requested = false;
+        let mut image = None;
         for event in &input.events {
             match event {
                 egui::Event::WindowFocused(_) => *self = Self::default(),
                 egui::Event::ModifiersChanged(modifiers) => self.set_modifiers(*modifiers, now),
+                egui::Event::PasteImage(picture) => {
+                    // egui-winit read the clipboard at the press and found
+                    // a picture with no text beside it (a screenshot, a
+                    // copied photo): the picture is already here, so it
+                    // stages now instead of waiting on the V release,
+                    // whose timing a quick Ctrl-first release can miss.
+                    // Repeats of a held shortcut stage it once.
+                    if self.held {
+                        continue;
+                    }
+                    self.held = self.command;
+                    self.handled = true;
+                    self.held_paste_at = self.command.then_some(now);
+                    image = Some(picture.clone());
+                }
                 egui::Event::Paste(_) => {
                     // egui-winit turns every repeat of a held Ctrl/Cmd+V
                     // into another `Paste`; only the first one asks.
@@ -14160,7 +14331,10 @@ impl PasteKeys {
                 _ => {}
             }
         }
-        requested
+        PasteRequest {
+            attachment: requested,
+            image,
+        }
     }
 
     fn set_modifiers(&mut self, modifiers: egui::Modifiers, now: f64) {
@@ -14230,6 +14404,20 @@ struct ClipboardReader {
 }
 
 impl ClipboardReader {
+    /// The clipboard's HTML, when the copy offered rich text beside the
+    /// plain text.
+    fn html(&self) -> Result<String, String> {
+        #[cfg(target_os = "linux")]
+        if let Some(clipboard) = &self.wayland {
+            let bytes = clipboard
+                .load_bytes("text/html")
+                .map_err(|error| error.to_string())?;
+            return String::from_utf8(bytes)
+                .map_err(|_| "the clipboard's HTML is not UTF-8".to_owned());
+        }
+        clipboard_html()
+    }
+
     fn files(&self) -> Result<Vec<PathBuf>, String> {
         #[cfg(target_os = "linux")]
         if let Some(clipboard) = &self.wayland {
@@ -14369,6 +14557,31 @@ fn clipboard_contents(
 /// The clipboard's text, if it holds any.
 fn clipboard_text() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
+}
+
+/// The clipboard's HTML, when it holds rich text.
+fn clipboard_html() -> Result<String, String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+    clipboard.get().html().map_err(|error| error.to_string())
+}
+
+/// A picture the paste shortcut carried, as the attachment strip stages
+/// it: straight-alpha RGBA, as the clipboard gave it.
+fn clipboard_paste_image(image: &egui::ColorImage) -> Option<ClipboardPaste> {
+    let (width, height) = (image.width(), image.height());
+    if width == 0 || height == 0 || image.pixels().len() != width * height {
+        return None;
+    }
+    let rgba: Vec<u8> = image
+        .pixels()
+        .iter()
+        .flat_map(|pixel| pixel.to_srgba_unmultiplied())
+        .collect();
+    Some(ClipboardPaste::Image {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// Files copied to the clipboard by a file manager.
@@ -19261,6 +19474,126 @@ mod tests {
         assert_eq!(app.composer, "caption");
         clipboard_frame(&mut app, &ctx, vec![paste_release()], true);
         assert_eq!(app.pending.len(), 2);
+    }
+
+    /// A clipboard holding only a picture reaches the app as
+    /// `PasteImage` at the press (a screenshot, a copied photo). It
+    /// stages into the attachment strip at once — caption kept, nothing
+    /// sent — and the V release after it does not stage it again.
+    #[test]
+    fn an_image_only_paste_stages_at_the_press_once() {
+        let (mut app, ctx) = clipboard_app();
+        let picture = egui::Event::PasteImage(std::sync::Arc::new(
+            egui::ColorImage::from_rgba_unmultiplied([2, 1], &[255, 0, 0, 255, 0, 0, 255, 128]),
+        ));
+        clipboard_frame(&mut app, &ctx, vec![picture.clone()], false);
+        assert_eq!(app.pending.len(), 1, "the picture staged");
+        assert_eq!(app.composer, "caption", "the caption is kept");
+        assert!(
+            matches!(
+                &app.pending[0].item,
+                Pending::Picture { width: 2, height: 1, rgba, .. }
+                    if rgba.as_slice() == [255, 0, 0, 255, 0, 0, 255, 128]
+            ),
+            "pixels arrive as the clipboard gave them"
+        );
+        // The release of that same shortcut stages nothing more.
+        clipboard_frame(&mut app, &ctx, vec![paste_release()], true);
+        assert_eq!(app.pending.len(), 1);
+        // A held shortcut repeating stages once; a fresh press stages again.
+        clipboard_frame(&mut app, &ctx, vec![picture.clone(), picture], false);
+        assert_eq!(app.pending.len(), 2, "one picture per press");
+    }
+
+    /// Rich text pasted into the composer keeps its formatting as
+    /// WhatsApp markers; Ctrl+Shift+V stays the plain paste.
+    #[test]
+    fn a_rich_text_paste_keeps_its_formatting() {
+        let (mut app, ctx) = clipboard_app();
+        app.composer.clear();
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("fixture-clipboard-html"),
+                "<p>hi <b>there</b></p>".to_owned(),
+            )
+        });
+        clipboard_frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Paste("hi there".into())],
+            false,
+        );
+        assert_eq!(app.composer, "hi *there*");
+        // Shift held: the plain text lands as it was copied.
+        app.composer.clear();
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("fixture-clipboard-html"),
+                "<p>hi <b>there</b></p>".to_owned(),
+            )
+        });
+        clipboard_frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::ModifiersChanged(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
+                egui::Event::Paste("hi there".into()),
+            ],
+            false,
+        );
+        assert_eq!(app.composer, "hi there");
+    }
+
+    /// An unsaved contact's chat shows its number beside the profile
+    /// name in the list; saved contacts, groups, bots, our own chat and
+    /// a number-only title show nothing extra, and a privacy-id chat
+    /// with no known number invents none.
+    #[test]
+    fn an_unsaved_contacts_number_shows_beside_their_name() {
+        let mut app = app();
+        app.me = Some("6281100000000@s.whatsapp.net".into());
+        let stranger = Chat::new("6281234567890@s.whatsapp.net".into(), "~elsa ss".into());
+        app.contacts.insert(
+            stranger.id.clone(),
+            Contact {
+                id: stranger.id.clone(),
+                push_name: Some("elsa ss".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.chat_title(&stranger), "~elsa ss");
+        assert_eq!(
+            app.unsaved_phone(&stranger).as_deref(),
+            Some(crate::util::phone("6281234567890").as_str())
+        );
+        // Saved: the address-book name stands alone.
+        app.contacts.get_mut(&stranger.id).unwrap().full_name = Some("Elsa".into());
+        assert_eq!(app.unsaved_phone(&stranger), None);
+        app.contacts.get_mut(&stranger.id).unwrap().full_name = None;
+        // A group, a bot, ourselves, a channel: nothing extra.
+        for id in [
+            "120363000000000000@g.us",
+            "12345@bot",
+            "6281100000000@s.whatsapp.net",
+            "120363000000000001@newsletter",
+        ] {
+            let chat = Chat::new(id.into(), "~someone".into());
+            assert_eq!(app.unsaved_phone(&chat), None, "{id}");
+        }
+        // No profile name: the title already is the number.
+        let unnamed = Chat::new("6281234567891@s.whatsapp.net".into(), String::new());
+        assert_eq!(app.unsaved_phone(&unnamed), None);
+        // A privacy id with no known number: nothing invented.
+        let hidden = Chat::new("123456789012345@lid".into(), "~elsa ss".into());
+        app.contacts.insert(
+            hidden.id.clone(),
+            Contact {
+                id: hidden.id.clone(),
+                push_name: Some("elsa ss".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(app.unsaved_phone(&hidden), None);
     }
 
     #[test]

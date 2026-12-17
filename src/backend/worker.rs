@@ -1429,6 +1429,8 @@ pub async fn run(
         presence_refresh_pending: false,
         presence_generation: 0,
         channel_list_generation: 0,
+        channel_fetching: HashSet::new(),
+        channel_refreshed: HashMap::new(),
         pending_older: HashMap::new(),
         older_warned: HashSet::new(),
         pending_avatars: HashMap::new(),
@@ -2065,6 +2067,12 @@ struct Worker {
     /// Bumped by each connection's followed-channel query, so the answer of
     /// an earlier one cannot rename or drop channels after a newer one.
     channel_list_generation: u64,
+    /// Channels with a server post fetch in flight, so opening or
+    /// pulling one twice asks once.
+    channel_fetching: HashSet<ChatId>,
+    /// When each channel's newest posts were last fetched, so reopening
+    /// it in quick succession does not ask the server again.
+    channel_refreshed: HashMap<ChatId, Instant>,
     /// Pending phone-history requests by chat.
     pending_older: HashMap<ChatId, OlderRequest>,
     /// Chats already told that the phone did not answer; cleared when the
@@ -6278,7 +6286,11 @@ impl Worker {
             read_at: None,
             quoted,
             reactions: Vec::new(),
-            history_order: None,
+            // A channel post's server id is its pagination cursor when
+            // older posts are pulled from the server.
+            history_order: info
+                .newsletter_server_id
+                .and_then(|id| i64::try_from(id).ok()),
             edited: false,
             mentions,
             forwarded: forwarded_of(base),
@@ -7969,6 +7981,20 @@ impl Worker {
     /// `background` marks a prefetch request: it never moves the view and its
     /// failures stay quiet. Returns whether a request was sent.
     fn fetch_older(&mut self, chat: ChatId, explicit: bool, background: bool) -> bool {
+        // A channel's posts live on the server, not the phone: asking
+        // the phone for older history never answers for a newsletter,
+        // which is why pulling a channel up used to sync nothing.
+        if chat.ends_with("@newsletter") {
+            let before = self
+                .archive
+                .oldest(&chat)
+                .ok()
+                .flatten()
+                .and_then(|oldest| oldest.history_order)
+                .and_then(|order| u64::try_from(order).ok())
+                .filter(|order| *order > 0);
+            return self.request_channel_posts(chat, true, background, before);
+        }
         if let Some(request) = self.pending_older.get_mut(&chat) {
             // The reader scrolled up while an automatic request was waiting.
             request.explicit |= explicit;
@@ -8000,7 +8026,211 @@ impl Worker {
         self.request_history(chat, id, from_me, timestamp, explicit, background)
     }
 
+    /// Fetches a channel's newest posts from the server when it opens,
+    /// at most once in a short while: posts made from the phone or
+    /// another device while this one was away otherwise never arrive,
+    /// because no live stanza replays them.
+    fn refresh_channel(&mut self, chat: &ChatId) {
+        if self
+            .channel_refreshed
+            .get(chat)
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(20))
+        {
+            return;
+        }
+        if self.request_channel_posts(chat.clone(), false, true, None) {
+            self.channel_refreshed.insert(chat.clone(), Instant::now());
+        }
+    }
+
+    /// Asks the server for one page of a channel's posts: the newest
+    /// page, or the page before `before` (a post's server id) when the
+    /// reader pulled for older ones.
+    fn request_channel_posts(
+        &mut self,
+        chat: ChatId,
+        older: bool,
+        background: bool,
+        before: Option<u64>,
+    ) -> bool {
+        let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
+            if older && !background {
+                self.emit(Event::OlderFetched {
+                    chat,
+                    more: true,
+                    silent: false,
+                });
+            }
+            return false;
+        };
+        if !self.channel_fetching.insert(chat.clone()) {
+            // Already asking; that answer ends this wait too. A reader
+            // pulling while a quiet refresh runs still gets the older
+            // page asked for once the refresh lands, by pulling again.
+            return false;
+        }
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let fetched = tokio::time::timeout(
+                Duration::from_secs(30),
+                client.newsletter().get_messages(jid, 50, before),
+            )
+            .await;
+            let result = match fetched {
+                Ok(Ok(posts)) => Ok(posts),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("timed out".to_owned()),
+            };
+            let _ = commands.send(Command::ChannelPosts {
+                chat,
+                older,
+                background,
+                result,
+            });
+        });
+        true
+    }
+
+    /// Files a fetched page of channel posts like history: no unread
+    /// bump, no notification, duplicates keep what they already had.
+    fn channel_posts(
+        &mut self,
+        chat: ChatId,
+        older: bool,
+        background: bool,
+        result: Result<Vec<whatsapp_rust::NewsletterMessage>, String>,
+    ) {
+        self.channel_fetching.remove(&chat);
+        let posts = match result {
+            Ok(posts) => posts,
+            Err(error) => {
+                log::warn!("channel posts not fetched: {error}");
+                if older {
+                    self.emit(Event::OlderFetched {
+                        chat,
+                        more: true,
+                        silent: background,
+                    });
+                }
+                return;
+            }
+        };
+        let fetched = posts.len();
+        let mut posts = posts;
+        posts.sort_by_key(|post| (post.timestamp, post.server_id));
+        let mut filed: Vec<Message> = Vec::new();
+        self.in_one_commit(|worker| {
+            for post in posts {
+                let id = post
+                    .message_id
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| format!("channel-{}", post.server_id));
+                if matches!(
+                    post.edit,
+                    whatsapp_rust::types::message::EditAttribute::AdminRevoke
+                        | whatsapp_rust::types::message::EditAttribute::SenderRevoke
+                ) {
+                    if worker.revoke_here(&chat, &id) {
+                        worker.emit_message(&chat, &id);
+                    }
+                    continue;
+                }
+                let Some(proto) = post.message.as_ref() else {
+                    continue;
+                };
+                let Some(mut content) = classify(proto) else {
+                    continue;
+                };
+                let existing = worker.archive.message(&chat, &id).ok().flatten();
+                if let Some(existing) = &existing {
+                    content.keep_local_paths(&existing.content);
+                }
+                let base = proto.base_message();
+                let mut row = Message {
+                    id: id.clone(),
+                    chat: chat.clone(),
+                    sender: if post.is_sender {
+                        worker.me()
+                    } else {
+                        chat.clone()
+                    },
+                    sender_name: post
+                        .admin_profile
+                        .as_ref()
+                        .map(|profile| profile.name.clone())
+                        .filter(|name| !name.is_empty()),
+                    from_me: post.is_sender,
+                    timestamp: i64::try_from(post.timestamp).unwrap_or_default(),
+                    content,
+                    status: if post.is_sender {
+                        Delivery::Sent
+                    } else {
+                        Delivery::None
+                    },
+                    delivered_at: None,
+                    read_at: None,
+                    quoted: worker.quoted_of(base),
+                    reactions: existing
+                        .as_ref()
+                        .map(|existing| existing.reactions.clone())
+                        .unwrap_or_default(),
+                    history_order: i64::try_from(post.server_id).ok(),
+                    edited: matches!(
+                        post.edit,
+                        whatsapp_rust::types::message::EditAttribute::AdminEdit
+                    ),
+                    mentions: worker.mentions_of(&recorded_mention_ids(base)),
+                    forwarded: forwarded_of(base),
+                    forwarded_channel: forwarded_channel_of(base),
+                    thumbnail: thumbnail_of(base),
+                };
+                if worker
+                    .archive
+                    .insert_message(&row, Some(&proto.encode_to_vec()))
+                    .is_err()
+                {
+                    log::warn!("could not store a channel post");
+                    continue;
+                }
+                worker.polish(&mut row);
+                filed.push(row);
+            }
+        });
+        if !filed.is_empty() {
+            self.emit(Event::Messages {
+                chat: chat.clone(),
+                messages: filed,
+                older,
+                complete: false,
+            });
+            self.emit_chat(&chat);
+        }
+        if older {
+            self.emit(Event::OlderFetched {
+                chat,
+                // A full page may have more behind it; a short one is
+                // the channel's start.
+                more: fetched >= 50,
+                silent: background,
+            });
+        }
+    }
+
     fn reload_history(&mut self, chat: ChatId, message: String) {
+        if chat.ends_with("@newsletter") {
+            // Repairing a gap in a channel is a fresh page from the
+            // server, not a phone-history request.
+            self.channel_refreshed.remove(&chat);
+            if !self.request_channel_posts(chat.clone(), true, false, None) {
+                self.emit(Event::OlderFetched {
+                    chat,
+                    more: true,
+                    silent: false,
+                });
+            }
+            return;
+        }
         if let Some(request) = self.pending_older.get(&chat) {
             if !request.background {
                 return;
@@ -10408,6 +10638,12 @@ impl Worker {
                 serial,
                 error,
             } => self.older_failed(chat, serial, error),
+            Command::ChannelPosts {
+                chat,
+                older,
+                background,
+                result,
+            } => self.channel_posts(chat, older, background, result),
             Command::GroupInfoFailed {
                 chat,
                 permanent,
@@ -12009,6 +12245,9 @@ impl Worker {
         if before.is_none() && ChatKind::from_id(&chat) == ChatKind::Group {
             // Force group metadata when opening a group.
             self.request_group_info(&chat, false);
+        }
+        if before.is_none() && chat.ends_with("@newsletter") {
+            self.refresh_channel(&chat);
         }
         if before.is_none()
             && ChatKind::from_id(&chat) == ChatKind::Direct
@@ -22463,6 +22702,49 @@ mod receipt_tests {
     pub(super) const PEER: &str = "4917663430455@s.whatsapp.net";
     const PEER_LID: &str = "167650256810092@lid";
 
+    #[test]
+    fn fetched_channel_posts_file_without_unread_and_keep_their_cursor() {
+        let (mut worker, events, _inbox, _wa) = worker();
+        let chat = "120363000000000000@newsletter";
+        worker.archive.ensure_chat(chat, "Channel").unwrap();
+        let post = |id: &str, server_id: u64, text: &str| {
+            let mut proto = wa::Message::default();
+            proto.conversation = Some(text.into());
+            whatsapp_rust::NewsletterMessage::builder()
+                .message_id(whatsapp_rust::MessageId::new(id).unwrap())
+                .server_id(server_id)
+                .timestamp(1_700_000_000 + server_id)
+                .message_type(whatsapp_rust::NewsletterMessageType::Text)
+                .edit(whatsapp_rust::types::message::EditAttribute::Empty)
+                .is_sender(false)
+                .message(proto)
+                .is_wamo_sub(false)
+                .build()
+        };
+        worker.channel_posts(
+            chat.into(),
+            true,
+            false,
+            Ok(vec![
+                post("3EB0P2", 42, "newer"),
+                post("3EB0P1", 41, "older"),
+            ]),
+        );
+        let rows = worker.archive.messages(chat, None, 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "3EB0P1");
+        assert_eq!(rows[0].history_order, Some(41), "the pagination cursor");
+        assert_eq!(
+            worker.archive.chat(chat).unwrap().unwrap().unread,
+            0,
+            "pulled posts are history, not news"
+        );
+        let fetched = events
+            .try_iter()
+            .any(|event| matches!(event, Event::OlderFetched { more: false, .. }));
+        assert!(fetched, "a short page ends the pull at the channel start");
+    }
+
     #[tokio::test]
     async fn empty_group_metadata_preserves_titles_and_retries_with_backoff() {
         let (mut worker, _events, _inbox, _wa) = worker();
@@ -23951,6 +24233,8 @@ mod receipt_tests {
             presence_refresh_pending: false,
             presence_generation: 0,
             channel_list_generation: 0,
+            channel_fetching: HashSet::new(),
+            channel_refreshed: HashMap::new(),
             pending_older: HashMap::new(),
             older_warned: HashSet::new(),
             pending_avatars: HashMap::new(),
