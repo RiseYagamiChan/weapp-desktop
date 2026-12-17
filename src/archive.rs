@@ -63,6 +63,20 @@ pub struct ArchivedSticker {
     pub raw: Option<Vec<u8>>,
 }
 
+/// One archived channel post, lightly: what reconciling a fetched page
+/// of a channel's newest posts against the archive needs, without
+/// reading any post's body.
+#[derive(Clone, Debug)]
+pub struct ChannelRow {
+    pub id: String,
+    /// The post's server id, its pagination cursor; `None` for a post
+    /// filed before the cursor was kept, or sent from here.
+    pub history_order: Option<i64>,
+    pub status: Delivery,
+    /// The content's `kind` tag (`text`, `revoked`, …), when it has one.
+    pub kind: Option<String>,
+}
+
 pub struct Archive {
     connection: Connection,
 }
@@ -3196,6 +3210,38 @@ impl Archive {
             Some(id) => self.message(chat, &id),
             None => Ok(None),
         }
+    }
+
+    /// The channel posts whose server id lies in `lo..=hi`, lightly, for
+    /// reconciling a fetched page against the archive. A post with no
+    /// server id is included only when `unordered_through` names a time
+    /// it is no newer than: it cannot be placed in the page's range by
+    /// id, so only a page that is the channel's whole listing (a short
+    /// newest page) may judge it, by time.
+    pub fn channel_rows(
+        &self,
+        chat: &str,
+        lo: i64,
+        hi: i64,
+        unordered_through: Option<i64>,
+    ) -> Result<Vec<ChannelRow>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, history_order, status, json_extract(content, '$.kind')
+             FROM messages
+             WHERE chat = ?1
+               AND ((history_order IS NOT NULL AND history_order >= ?2 AND history_order <= ?3)
+                    OR (history_order IS NULL AND ?4 IS NOT NULL AND timestamp <= ?4))
+             ORDER BY timestamp ASC, COALESCE(history_order, 9223372036854775807) ASC, rowid ASC",
+        )?;
+        let rows = statement.query_map(params![chat, lo, hi, unordered_through], |row| {
+            Ok(ChannelRow {
+                id: row.get(0)?,
+                history_order: row.get(1)?,
+                status: status_from_rank(row.get(2)?),
+                kind: row.get(3)?,
+            })
+        })?;
+        rows.collect()
     }
 
     /// Returns a message's raw protobuf for attachment downloads.

@@ -94,6 +94,63 @@ const PHONE_PATIENCE: Duration = Duration::from_secs(30);
 const PHONE_BATCH: i32 = 50;
 /// `HistorySync.sync_type` for on-demand history responses.
 const ON_DEMAND: i32 = 6;
+/// Posts asked for in one channel page from the server.
+const CHANNEL_PAGE: usize = 50;
+/// The most posts one fetched page may revoke by absence. A page that
+/// would revoke more is read as a partial or glitched listing, not as
+/// a mass deletion, and reconciles nothing.
+const CHANNEL_REVOKE_LIMIT: usize = 100;
+
+/// Which archived channel posts a fetched newest page proves deleted:
+/// posts inside the page's range that the server no longer lists.
+///
+/// `listed` is every post the page carried, by filed id and server id;
+/// `local` is the archive's posts in the page's range (the caller
+/// bounds the query: a full page's range is its oldest to newest
+/// server id, a short page is the channel's whole listing). A post is
+/// deleted only when neither its id nor its server id is listed, so a
+/// post filed under a different id than the listing's still counts as
+/// present. Already-revoked posts, our own unsent ones, and local
+/// notices are never judged. An empty page proves nothing, and a page
+/// that would revoke implausibly many posts is distrusted whole: a
+/// partial listing must not delete what it merely failed to carry.
+fn channel_deleted_posts(
+    local: &[crate::archive::ChannelRow],
+    listed: &[(String, u64)],
+) -> Vec<String> {
+    if listed.is_empty() {
+        return Vec::new();
+    }
+    let listed_ids: HashSet<&str> = listed.iter().map(|(id, _)| id.as_str()).collect();
+    let listed_orders: HashSet<i64> = listed
+        .iter()
+        .filter_map(|(_, server_id)| i64::try_from(*server_id).ok())
+        .collect();
+    let deleted: Vec<String> = local
+        .iter()
+        .filter(|row| {
+            !listed_ids.contains(row.id.as_str())
+                && !row
+                    .history_order
+                    .is_some_and(|order| listed_orders.contains(&order))
+                && !matches!(
+                    row.kind.as_deref(),
+                    Some("revoked" | "revokedkept" | "call" | "disappearingtimer")
+                )
+                && !matches!(row.status, Delivery::Pending | Delivery::Failed)
+                && !row.id.starts_with("zapfast-")
+        })
+        .map(|row| row.id.clone())
+        .collect();
+    if deleted.len() > CHANNEL_REVOKE_LIMIT {
+        log::warn!(
+            "channel page would revoke {} posts by absence; reading it as a partial listing and revoking none",
+            deleted.len()
+        );
+        return Vec::new();
+    }
+    deleted
+}
 
 /// Whether a history chunk of `sync_type` is the chat history a fresh link
 /// waits for, and so earns the "Loading chat history" banner.
@@ -6028,6 +6085,26 @@ impl Worker {
             self.ingest_group_status(message, info, &chat);
             return;
         }
+        // A channel post deleted by its admin arrives, when it arrives
+        // live at all, as a stanza whose edit attribute says revoked;
+        // its body is empty, so there is nothing to classify. The
+        // library drops that stanza before dispatch today, so the
+        // fetched-page reconciliation in `channel_posts` is what
+        // normally catches the deletion; this keeps a dispatched one
+        // from being filed as a new post.
+        if chat.ends_with("@newsletter")
+            && matches!(
+                info.edit,
+                whatsapp_rust::types::message::EditAttribute::AdminRevoke
+                    | whatsapp_rust::types::message::EditAttribute::SenderRevoke
+            )
+        {
+            if self.revoke_here(&chat, &info.id) {
+                self.emit_message(&chat, &info.id);
+                self.emit_chat(&chat);
+            }
+            return;
+        }
         // A list's disappearing timer is not that of the chat its messages
         // are filed in.
         let list = received_through_list(&info.source);
@@ -8073,7 +8150,9 @@ impl Worker {
         tokio::spawn(async move {
             let fetched = tokio::time::timeout(
                 Duration::from_secs(30),
-                client.newsletter().get_messages(jid, 50, before),
+                client
+                    .newsletter()
+                    .get_messages(jid, CHANNEL_PAGE as u32, before),
             )
             .await;
             let result = match fetched {
@@ -8093,6 +8172,14 @@ impl Worker {
 
     /// Files a fetched page of channel posts like history: no unread
     /// bump, no notification, duplicates keep what they already had.
+    /// Every fetched page also reconciles deletions inside its own
+    /// range: a post the archive holds there which the
+    /// server no longer lists was deleted there, so it is revoked
+    /// here too ([`channel_deleted_posts`]). That page is the only
+    /// word we get: a live channel revocation is an empty
+    /// `<plaintext/>` stanza, which the library drops before dispatch,
+    /// and a deleted post may simply be absent from the listing
+    /// instead of returning as a revoked envelope.
     fn channel_posts(
         &mut self,
         chat: ChatId,
@@ -8116,9 +8203,27 @@ impl Worker {
             }
         };
         let fetched = posts.len();
+        // Every post the server listed, by the id it is filed under and
+        // its server id, revoked envelopes and unclassifiable bodies
+        // included: reconciliation may only judge a post absent from
+        // this list, never one merely not filed from it.
+        let listed: Vec<(String, u64)> = posts
+            .iter()
+            .map(|post| {
+                (
+                    post.message_id
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| format!("channel-{}", post.server_id)),
+                    post.server_id,
+                )
+            })
+            .collect();
+        let newest_at = posts.iter().map(|post| post.timestamp).max();
         let mut posts = posts;
         posts.sort_by_key(|post| (post.timestamp, post.server_id));
         let mut filed: Vec<Message> = Vec::new();
+        let mut revoked_any = false;
         self.in_one_commit(|worker| {
             for post in posts {
                 let id = post
@@ -8196,7 +8301,50 @@ impl Worker {
                 worker.polish(&mut row);
                 filed.push(row);
             }
+            // Reconcile deletions inside this page's range only: an
+            // older page judges nothing newer than itself (the query
+            // stops at its newest server id), a failed fetch never
+            // reaches here, and an empty page is not read as
+            // "everything deleted" either; it is as likely a server
+            // hiccup as an emptied channel.
+            if let (Some(lo), Some(hi)) = (
+                listed.iter().map(|(_, server_id)| *server_id).min(),
+                listed.iter().map(|(_, server_id)| *server_id).max(),
+            ) {
+                let full = fetched >= CHANNEL_PAGE;
+                let rows = worker.archive.channel_rows(
+                    &chat,
+                    if full {
+                        i64::try_from(lo).unwrap_or(i64::MAX)
+                    } else {
+                        i64::MIN
+                    },
+                    i64::try_from(hi).unwrap_or(i64::MAX),
+                    // A short page is the channel's whole listing, so
+                    // a post with no server id may be judged by time;
+                    // a full page's range cannot place it.
+                    (!full)
+                        .then(|| newest_at.and_then(|at| i64::try_from(at).ok()))
+                        .flatten(),
+                );
+                match rows {
+                    Ok(rows) => {
+                        for id in channel_deleted_posts(&rows, &listed) {
+                            if worker.revoke_here(&chat, &id) {
+                                revoked_any = true;
+                                worker.emit_message(&chat, &id);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("channel deletions not reconciled: {error}");
+                    }
+                }
+            }
         });
+        if revoked_any {
+            self.emit_chat(&chat);
+        }
         if !filed.is_empty() {
             self.emit(Event::Messages {
                 chat: chat.clone(),
@@ -8211,7 +8359,7 @@ impl Worker {
                 chat,
                 // A full page may have more behind it; a short one is
                 // the channel's start.
-                more: fetched >= 50,
+                more: fetched >= CHANNEL_PAGE,
                 silent: background,
             });
         }
@@ -22743,6 +22891,149 @@ mod receipt_tests {
             .try_iter()
             .any(|event| matches!(event, Event::OlderFetched { more: false, .. }));
         assert!(fetched, "a short page ends the pull at the channel start");
+    }
+
+    fn channel_post(id: &str, server_id: u64) -> whatsapp_rust::NewsletterMessage {
+        let mut proto = wa::Message::default();
+        proto.conversation = Some(format!("post {server_id}"));
+        whatsapp_rust::NewsletterMessage::builder()
+            .message_id(whatsapp_rust::MessageId::new(id).unwrap())
+            .server_id(server_id)
+            .timestamp(1_700_000_000 + server_id)
+            .message_type(whatsapp_rust::NewsletterMessageType::Text)
+            .edit(whatsapp_rust::types::message::EditAttribute::Empty)
+            .is_sender(false)
+            .message(proto)
+            .is_wamo_sub(false)
+            .build()
+    }
+
+    /// A post deleted on the phone simply stops being listed by the
+    /// server; the newest page reconciles it here. A failed fetch, an
+    /// empty page, and an older page prove nothing and revoke nothing.
+    #[test]
+    fn a_channel_post_missing_from_the_newest_page_is_revoked() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let chat = "120363000000000001@newsletter";
+        worker.archive.ensure_chat(chat, "Channel").unwrap();
+        let page = |ids: &[u64]| {
+            ids.iter()
+                .map(|server_id| channel_post(&format!("3EB0P{server_id}"), *server_id))
+                .collect::<Vec<_>>()
+        };
+        let content = |worker: &Worker, server_id: u64| {
+            worker
+                .archive
+                .message(chat, &format!("3EB0P{server_id}"))
+                .unwrap()
+                .unwrap()
+                .content
+        };
+        worker.channel_posts(chat.into(), false, true, Ok(page(&[39, 40, 41, 42, 43])));
+        // A failed fetch and an empty page leave everything standing.
+        worker.channel_posts(chat.into(), false, true, Err("timed out".into()));
+        worker.channel_posts(chat.into(), false, true, Ok(Vec::new()));
+        assert!(matches!(content(&worker, 42), Content::Text { .. }));
+        // An older page judges only its own range: 39 is gone from
+        // below 41, and 42 above the page is not its to judge.
+        worker.channel_posts(chat.into(), true, false, Ok(page(&[40])));
+        assert!(matches!(content(&worker, 39), Content::RevokedKept { .. }));
+        assert!(matches!(content(&worker, 42), Content::Text { .. }));
+        // The newest page no longer lists 42: it was deleted there.
+        worker.channel_posts(chat.into(), false, true, Ok(page(&[40, 41, 43])));
+        assert!(
+            matches!(content(&worker, 42), Content::RevokedKept { .. }),
+            "the deleted post is marked retracted, anti-delete style"
+        );
+        assert!(matches!(content(&worker, 41), Content::Text { .. }));
+        assert!(matches!(content(&worker, 43), Content::Text { .. }));
+    }
+
+    /// A full newest page judges only its own range: posts older than
+    /// the page's oldest server id are not absent, they are merely
+    /// below the page, and a post newer than the page (posted while
+    /// it was fetched) is not judged either.
+    #[test]
+    fn a_full_channel_page_reconciles_only_its_range() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let chat = "120363000000000002@newsletter";
+        worker.archive.ensure_chat(chat, "Channel").unwrap();
+        let page = |ids: std::ops::RangeInclusive<u64>| {
+            ids.map(|server_id| channel_post(&format!("3EB0P{server_id}"), server_id))
+                .collect::<Vec<_>>()
+        };
+        // Seed 1..=60 as one full page and the rest, newest first
+        // as the server sends them, so seeding itself revokes
+        // nothing: each page lists everything in its range.
+        worker.channel_posts(chat.into(), false, true, Ok(page(11..=60)));
+        worker.channel_posts(chat.into(), true, false, Ok(page(1..=10)));
+        // The newest full page is 12..=62 with 30 deleted: 50 listed.
+        let listed: Vec<_> = (12..=62)
+            .filter(|server_id| *server_id != 30)
+            .map(|server_id| channel_post(&format!("3EB0P{server_id}"), server_id))
+            .collect();
+        assert_eq!(listed.len(), CHANNEL_PAGE);
+        worker.channel_posts(chat.into(), false, true, Ok(listed));
+        let content = |server_id: u64| {
+            worker
+                .archive
+                .message(chat, &format!("3EB0P{server_id}"))
+                .unwrap()
+                .unwrap()
+                .content
+        };
+        assert!(
+            matches!(content(30), Content::RevokedKept { .. }),
+            "absent inside the page's range"
+        );
+        assert!(
+            matches!(content(11), Content::Text { .. }),
+            "below the page's range, not judged"
+        );
+        assert!(matches!(content(60), Content::Text { .. }));
+    }
+
+    #[test]
+    fn channel_reconciliation_never_judges_the_unjudgeable() {
+        let row = |id: &str, order: Option<i64>, kind: &str, status: Delivery| {
+            crate::archive::ChannelRow {
+                id: id.into(),
+                history_order: order,
+                status,
+                kind: Some(kind.into()),
+            }
+        };
+        let listed = vec![("3EB0A".to_owned(), 10), ("3EB0B".to_owned(), 11)];
+        let local = vec![
+            row("3EB0A", Some(10), "text", Delivery::None),
+            // Filed under another id, but its server id is listed.
+            row("local-copy", Some(11), "text", Delivery::None),
+            row("gone", Some(12), "text", Delivery::None),
+            row("already", Some(13), "revokedkept", Delivery::None),
+            row("unsent", Some(14), "text", Delivery::Pending),
+            row(
+                "zapfast-timer-1",
+                Some(15),
+                "disappearingtimer",
+                Delivery::None,
+            ),
+        ];
+        assert_eq!(channel_deleted_posts(&local, &listed), ["gone"]);
+        // An empty listing proves nothing.
+        assert!(channel_deleted_posts(&local, &[]).is_empty());
+        // A listing that would revoke implausibly many is a partial
+        // page, distrusted whole.
+        let many: Vec<_> = (0..=CHANNEL_REVOKE_LIMIT)
+            .map(|n| {
+                row(
+                    &format!("post-{n}"),
+                    Some(1000 + n as i64),
+                    "text",
+                    Delivery::None,
+                )
+            })
+            .collect();
+        assert!(channel_deleted_posts(&many, &listed).is_empty());
     }
 
     #[tokio::test]

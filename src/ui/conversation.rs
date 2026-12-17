@@ -8593,6 +8593,24 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
     {
         return Some(reply_card_width(ui, view, quoted, media, cap));
     }
+    // A quoted picture or clip settles on the picture's own width, so
+    // quote, picture and caption share both edges. Settling on the
+    // caption's natural width instead stretched the bubble across the
+    // chat while the picture stayed capped at CARD_WIDTH in the
+    // middle of it, which read as a mess beside the phone's tidy post.
+    if message.quoted.is_some() {
+        let media = match &message.content {
+            Content::Image { media, .. } => Some(media),
+            Content::Video {
+                media, note: false, ..
+            } if message.thumbnail.is_some() => Some(media),
+            _ => None,
+        };
+        if let Some(media) = media {
+            let picture = frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x;
+            return Some(picture.max(200.0_f32.min(cap)));
+        }
+    }
     if matches!(
         message.content,
         Content::Location { .. } | Content::LiveLocation { .. }
@@ -10212,6 +10230,25 @@ fn message_menu_frame(view: &View<'_>) -> Frame {
 }
 
 fn context_menu(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    origin: MenuOrigin,
+    actions: &mut Vec<Action>,
+) {
+    // A media message's menu is taller than a short window: without a
+    // scroll area its last rows ran off the bottom of the screen and
+    // could not be reached at all. Cap it to the window and scroll.
+    let max_height = (ui.ctx().content_rect().height() - 32.0).max(160.0);
+    egui::ScrollArea::vertical()
+        .max_height(max_height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            context_menu_items(ui, view, message, origin, actions);
+        });
+}
+
+fn context_menu_items(
     ui: &mut egui::Ui,
     view: &View<'_>,
     message: &Message,

@@ -493,10 +493,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The header and the body meet with no gap: the body keeps its own room.
     ui.spacing_mut().item_spacing.y = 0.0;
     if app.status_composing {
+        forget_status_zoom_unless(ui.ctx(), None);
         composer(app, ui);
     } else if let Some(sender) = app.status_viewer.clone() {
         viewer(app, ui, &sender);
     } else {
+        forget_status_zoom_unless(ui.ctx(), None);
         let palette = app.palette;
         widgets::empty_state(
             ui,
@@ -722,6 +724,331 @@ fn set_open_panel(ctx: &egui::Context, status_id: &str, panel: ViewerPanel) {
     set_viewer_state(ctx, "status-panel", status_id, value);
 }
 
+/// How far a status picture or video zooms: fitted, to four times.
+const STATUS_ZOOM_MAX: f32 = 4.0;
+/// One zoom button press, and one wheel notch, as in the image preview.
+const STATUS_ZOOM_STEP: f32 = 1.25;
+/// Where a double click lands a fitted post.
+const STATUS_ZOOM_DOUBLE: f32 = 2.0;
+
+/// The viewer's zoom on the post on screen. One state for the viewer,
+/// not one per post: stepping to another post resets it, as leaving
+/// the post does. Kept in egui's memory, so nothing outlives the
+/// window and no app state changes from inside the view.
+#[derive(Clone)]
+struct StatusZoom {
+    status: String,
+    scale: f32,
+    pan: Vec2,
+    /// Where the pointer went down on the media, while it is down.
+    press: Option<egui::Pos2>,
+    last: Option<egui::Pos2>,
+    moved: bool,
+    /// The last plain click on the media, for telling a double click.
+    last_click: Option<(f64, egui::Pos2)>,
+}
+
+impl StatusZoom {
+    fn fitted(status: &str) -> Self {
+        Self {
+            status: status.to_owned(),
+            scale: 1.0,
+            pan: Vec2::ZERO,
+            press: None,
+            last: None,
+            moved: false,
+            last_click: None,
+        }
+    }
+}
+
+fn status_zoom(ctx: &egui::Context, status_id: &str) -> StatusZoom {
+    match viewer_state::<StatusZoom>(ctx, "status-zoom", "") {
+        Some(zoom) if zoom.status == status_id => zoom,
+        _ => StatusZoom::fitted(status_id),
+    }
+}
+
+fn set_status_zoom(ctx: &egui::Context, zoom: &StatusZoom) {
+    set_viewer_state(ctx, "status-zoom", "", Some(zoom.clone()));
+}
+
+/// Puts a zoomed post back to fitted, for Escape: true when there was
+/// a zoom to reset, so the key does not also close the viewer.
+pub(crate) fn reset_status_zoom(ctx: &egui::Context) -> bool {
+    match viewer_state::<StatusZoom>(ctx, "status-zoom", "") {
+        Some(zoom) if zoom.scale > 1.0 => {
+            set_viewer_state::<StatusZoom>(ctx, "status-zoom", "", None);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Forgets the zoom when the post on screen is not the one it belongs
+/// to, or none is: stepping to another post, and closing the viewer,
+/// both start the next post fitted.
+fn forget_status_zoom_unless(ctx: &egui::Context, status_id: Option<&str>) {
+    if let Some(zoom) = viewer_state::<StatusZoom>(ctx, "status-zoom", "")
+        && Some(zoom.status.as_str()) != status_id
+    {
+        set_viewer_state::<StatusZoom>(ctx, "status-zoom", "", None);
+    }
+}
+
+/// The pan that keeps a zoomed post sensible in its viewport: a post
+/// larger than the viewport always covers it, a smaller one stays
+/// inside it, and a fitted post does not pan at all.
+fn clamp_status_pan(base: Rect, viewport: Rect, scale: f32, pan: Vec2) -> Vec2 {
+    if scale <= 1.0 {
+        return Vec2::ZERO;
+    }
+    let zoomed = base.size() * scale;
+    let axis = |center: f32, size: f32, low: f32, high: f32, pan: f32| {
+        let (first, second) = (low + size / 2.0 - center, high - size / 2.0 - center);
+        pan.clamp(first.min(second), first.max(second))
+    };
+    vec2(
+        axis(
+            base.center().x,
+            zoomed.x,
+            viewport.left(),
+            viewport.right(),
+            pan.x,
+        ),
+        axis(
+            base.center().y,
+            zoomed.y,
+            viewport.top(),
+            viewport.bottom(),
+            pan.y,
+        ),
+    )
+}
+
+/// Zooms by `factor` keeping the media point under `anchor` there.
+fn zoom_status_at(zoom: &mut StatusZoom, base: Rect, anchor: egui::Pos2, factor: f32) {
+    let scale = (zoom.scale * factor).clamp(1.0, STATUS_ZOOM_MAX);
+    if scale <= 1.0 {
+        zoom.scale = 1.0;
+        zoom.pan = Vec2::ZERO;
+        return;
+    }
+    let point = (anchor - base.center() - zoom.pan) / zoom.scale;
+    zoom.pan = anchor - base.center() - point * scale;
+    zoom.scale = scale;
+}
+
+/// Where the zoom controls sit: a pill at the card's top right, clear
+/// of the badges at its top left and the arrows on its sides.
+fn zoom_controls_rect(card: Rect) -> Rect {
+    let size = vec2(148.0, 36.0);
+    Rect::from_min_size(pos2(card.right() - 10.0 - size.x, card.top() + 10.0), size)
+}
+
+/// The zoom controls over a picture or video post: out, the scale
+/// (which resets), and in, with real icons as everywhere else.
+fn zoom_controls(ui: &mut egui::Ui, card: Rect, status: &StatusUpdate, locale: Locale) {
+    let rect = zoom_controls_rect(card);
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, Color32::from_black_alpha(140));
+    let mut zoom = status_zoom(ui.ctx(), &status.id);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(6.0, 2.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 2.0;
+    let out = child.add_enabled_ui(zoom.scale > 1.0, |ui| {
+        theme::icon_button(
+            ui,
+            Icon::Minus,
+            16.0,
+            Color32::WHITE,
+            Color32::WHITE,
+            gettext(locale, "Zoom out").as_ref(),
+        )
+    });
+    if out.inner.clicked() {
+        let scale = (zoom.scale / STATUS_ZOOM_STEP).max(1.0);
+        zoom.pan *= scale / zoom.scale;
+        zoom.scale = scale;
+        if zoom.scale <= 1.0 {
+            zoom.pan = Vec2::ZERO;
+        }
+        set_status_zoom(ui.ctx(), &zoom);
+    }
+    // The scale itself is the reset button, white on the pill as the
+    // icons beside it are.
+    let label = format!("{:.0}%", zoom.scale * 100.0);
+    let (reset_rect, reset) = child.allocate_exact_size(vec2(56.0, 28.0), Sense::click());
+    let reset = reset
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(gettext(locale, "Reset zoom").as_ref());
+    reset.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            child.is_enabled(),
+            format!("{label}, {}", gettext(locale, "Reset zoom")),
+        )
+    });
+    theme::reveal_focus(&reset);
+    let galley = child
+        .painter()
+        .layout_no_wrap(label, theme::medium(13.0), Color32::WHITE);
+    child.painter().galley(
+        reset_rect.center() - galley.size() / 2.0,
+        galley,
+        Color32::WHITE,
+    );
+    if reset.clicked() {
+        set_status_zoom(ui.ctx(), &StatusZoom::fitted(&status.id));
+        zoom = StatusZoom::fitted(&status.id);
+    }
+    let into = child.add_enabled_ui(zoom.scale < STATUS_ZOOM_MAX, |ui| {
+        theme::icon_button(
+            ui,
+            Icon::Plus,
+            16.0,
+            Color32::WHITE,
+            Color32::WHITE,
+            gettext(locale, "Zoom in").as_ref(),
+        )
+    });
+    if into.inner.clicked() {
+        let scale = (zoom.scale * STATUS_ZOOM_STEP).min(STATUS_ZOOM_MAX);
+        zoom.pan *= scale / zoom.scale;
+        zoom.scale = scale;
+        set_status_zoom(ui.ctx(), &zoom);
+    }
+}
+
+/// Applies the viewer's zoom to a post's media: the wheel (a plain
+/// mouse wheel, as in the image preview; a trackpad's two fingers
+/// keep scrolling, its pinch and Ctrl+wheel zoom), a double click
+/// between fitted and [`STATUS_ZOOM_DOUBLE`], and dragging to pan
+/// while zoomed. Returns where to draw the media, and whether the
+/// click that just ended was a pan or a double click, so a video
+/// does not also play or pause for it. `excluded` is where the
+/// controls sit: presses there are theirs, never a pan or a zoom.
+#[allow(clippy::too_many_arguments)]
+fn zoom_media(
+    ui: &mut egui::Ui,
+    status: &StatusUpdate,
+    base: Rect,
+    viewport: Rect,
+    excluded: &[Rect],
+    trackpad: bool,
+    active: bool,
+) -> (Rect, bool) {
+    let mut zoom = status_zoom(ui.ctx(), &status.id);
+    let mut suppress = false;
+    if active {
+        let inside = |pos: egui::Pos2| {
+            viewport.contains(pos) && !excluded.iter().any(|rect| rect.contains(pos))
+        };
+        let hover = ui.input(|input| input.pointer.hover_pos());
+        if let Some(hover) = hover.filter(|pos| inside(*pos)) {
+            let (zoom_speed, line_speed) = ui.ctx().options(|options| {
+                let input = &options.input_options;
+                (input.scroll_zoom_speed, input.line_scroll_speed)
+            });
+            let factor = ui.input_mut(|input| {
+                let pinch = input.multi_touch().is_some()
+                    || input
+                        .events
+                        .iter()
+                        .any(|event| matches!(event, egui::Event::Zoom(_)));
+                let mut factor = input.zoom_delta();
+                if !pinch {
+                    // Ctrl/Cmd+wheel, reshaped to the preview's step.
+                    factor = factor.powf(STATUS_ZOOM_STEP.ln() / (zoom_speed * line_speed));
+                }
+                if !trackpad
+                    && !input.modifiers.shift
+                    && !input.modifiers.alt
+                    && input.smooth_scroll_delta.y != 0.0
+                {
+                    factor *= STATUS_ZOOM_STEP.powf(input.smooth_scroll_delta.y / line_speed);
+                    input.smooth_scroll_delta.y = 0.0;
+                }
+                factor
+            });
+            if factor != 1.0 {
+                zoom_status_at(&mut zoom, base, hover, factor);
+            }
+            if zoom.scale > 1.0 {
+                ui.ctx().set_cursor_icon(if zoom.press.is_some() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                });
+            }
+        }
+        let (pressed, released, down, pos, time) = ui.input(|input| {
+            (
+                input.pointer.primary_pressed(),
+                input.pointer.primary_released(),
+                input.pointer.primary_down(),
+                input.pointer.interact_pos(),
+                input.time,
+            )
+        });
+        if pressed && let Some(pos) = pos.filter(|pos| inside(*pos)) {
+            zoom.press = Some(pos);
+            zoom.last = Some(pos);
+            zoom.moved = false;
+        }
+        if down
+            && zoom.press.is_some()
+            && let (Some(pos), Some(last)) = (pos, zoom.last)
+        {
+            if zoom.scale > 1.0
+                && (zoom.moved || zoom.press.is_some_and(|press| pos.distance(press) > 4.0))
+            {
+                zoom.pan += pos - last;
+                zoom.moved = true;
+            }
+            zoom.last = Some(pos);
+        }
+        if released && zoom.press.is_some() {
+            if zoom.moved {
+                suppress = true;
+                zoom.last_click = None;
+            } else if let Some(pos) = pos.filter(|pos| inside(*pos)) {
+                let double = zoom
+                    .last_click
+                    .is_some_and(|(at, last)| time - at < 0.45 && pos.distance(last) < 24.0);
+                if double {
+                    let factor = if zoom.scale > 1.0 {
+                        1.0 / zoom.scale
+                    } else {
+                        STATUS_ZOOM_DOUBLE
+                    };
+                    zoom_status_at(&mut zoom, base, pos, factor);
+                    suppress = true;
+                    zoom.last_click = None;
+                } else {
+                    zoom.last_click = Some((time, pos));
+                }
+            }
+            zoom.press = None;
+            zoom.last = None;
+            zoom.moved = false;
+        }
+    }
+    zoom.pan = clamp_status_pan(base, viewport, zoom.scale, zoom.pan);
+    if zoom.scale <= 1.0 {
+        zoom.scale = 1.0;
+        zoom.pan = Vec2::ZERO;
+    }
+    set_status_zoom(ui.ctx(), &zoom);
+    (
+        Rect::from_center_size(base.center() + zoom.pan, base.size() * zoom.scale),
+        suppress,
+    )
+}
+
 /// Steps to the next post, carrying on into the next poster's run (in the
 /// list's order) at the end of this one, as on the phone. Opening a poster
 /// lands on their first post, which is where carrying on starts.
@@ -785,6 +1112,7 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     // normalized where actions are applied.
     let index = app.status_index.min(group.statuses.len() - 1);
     let status = group.statuses[index].clone();
+    forget_status_zoom_unless(ui.ctx(), Some(&status.id));
     // What is drawn is seen: the app marks it, when the window shows it.
     if !status.viewed {
         app.actions.push(Action::MarkStatusViewed {
@@ -847,7 +1175,15 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
             ui.allocate_exact_size(vec2(ui.available_width(), card_height), Sense::hover());
         ui.ctx()
             .data_mut(|data| data.insert_temp(card_rect_id(), card));
-        post(app, ui, card, &status, &palette, &mut actions);
+        post(
+            app,
+            ui,
+            card,
+            &status,
+            &palette,
+            panel == ViewerPanel::None,
+            &mut actions,
+        );
         // Previous and Next ride on the card's edges, as on the phone.
         let arrow = |ui: &mut egui::Ui, center: egui::Pos2, icon: Icon, label: &str| {
             let rect = Rect::from_center_size(center, Vec2::splat(ARROW));
@@ -890,6 +1226,18 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
             )
         {
             step_next(&mut actions, index, group.statuses.len(), next.as_ref());
+        }
+        // Zoom controls over a picture or video post, drawn after the
+        // arrows so they take their own clicks; the viewers sheet
+        // below still covers the card's foot when it is up.
+        let zoomable_media = match status.content.effective() {
+            Content::Image { media, .. } | Content::Video { media, .. } => {
+                media.path.as_deref().is_some_and(|path| path.is_file())
+            }
+            _ => false,
+        };
+        if zoomable_media {
+            zoom_controls(ui, card, &status, locale);
         }
         if panel == ViewerPanel::Viewers {
             // A bottom sheet over the post, as on the phone: the post above
@@ -1319,6 +1667,7 @@ fn post(
     card: Rect,
     status: &StatusUpdate,
     palette: &Palette,
+    zoom_active: bool,
     actions: &mut Vec<Action>,
 ) {
     let palette = *palette;
@@ -1384,10 +1733,28 @@ fn post(
                 Rect::from_center_size(pos2(inner.center().x, top + picture.y / 2.0), picture);
             match path {
                 Some(path) => {
-                    ui.put(
-                        picture_area,
-                        widgets::file_image(ui, path).fit_to_exact_size(picture_area.size()),
+                    // The media may grow into the room above its
+                    // caption, never over the caption or the arrows.
+                    let viewport = Rect::from_center_size(
+                        pos2(inner.center().x, picture_area.center().y),
+                        vec2(inner.width(), room.y),
                     );
+                    let (draw, _) = zoom_media(
+                        ui,
+                        status,
+                        picture_area,
+                        viewport,
+                        &[zoom_controls_rect(card)],
+                        app.scrolling.from_trackpad(),
+                        zoom_active,
+                    );
+                    let clip = ui.clip_rect();
+                    ui.set_clip_rect(viewport.intersect(card));
+                    ui.put(
+                        draw,
+                        widgets::file_image(ui, path).fit_to_exact_size(draw.size()),
+                    );
+                    ui.set_clip_rect(clip);
                 }
                 None => missing(
                     ui,
@@ -1435,19 +1802,45 @@ fn post(
             let picture_area =
                 Rect::from_center_size(pos2(inner.center().x, top + picture.y / 2.0), picture);
             match path {
-                Some(path) => clip(
-                    app,
-                    ui,
-                    ClipArea {
-                        picture: picture_area,
-                        controls: controls_area(picture_area, inner),
-                    },
-                    status,
-                    path,
-                    playing,
-                    &palette,
-                    actions,
-                ),
+                Some(path) => {
+                    let viewport = Rect::from_center_size(
+                        pos2(inner.center().x, picture_area.center().y),
+                        vec2(inner.width(), room.y),
+                    );
+                    let controls = controls_area(picture_area, inner);
+                    // The controls bar stays where it was, fitted, so
+                    // play, seek, speed and sound keep working zoomed;
+                    // presses on it are never a pan.
+                    let bar = Rect::from_min_max(
+                        pos2(controls.left(), controls.bottom() - 32.0),
+                        controls.max,
+                    );
+                    let (draw, suppress) = zoom_media(
+                        ui,
+                        status,
+                        picture_area,
+                        viewport,
+                        &[zoom_controls_rect(card), bar],
+                        app.scrolling.from_trackpad(),
+                        zoom_active,
+                    );
+                    clip(
+                        app,
+                        ui,
+                        ClipArea {
+                            picture: draw,
+                            hit: viewport,
+                            center: picture_area.center(),
+                            controls,
+                            suppress_click: suppress,
+                        },
+                        status,
+                        path,
+                        playing,
+                        &palette,
+                        actions,
+                    )
+                }
                 None => {
                     let failed = media.path.is_some() || status.download_failed;
                     // A clip downloads once its post is on screen.
@@ -1622,10 +2015,17 @@ fn controls_area(picture: Rect, room: Rect) -> Rect {
     )
 }
 
-/// Where a status clip draws: the picture, and the bar under its controls.
+/// Where a status clip draws: the picture (zoomed, possibly past its
+/// viewport), the viewport clicks land in, the fitted centre its play
+/// disc sits on, and the bar under its controls.
 struct ClipArea {
     picture: Rect,
+    hit: Rect,
+    center: egui::Pos2,
     controls: Rect,
+    /// The click that just ended panned or double-click zoomed, so it
+    /// must not also play or pause.
+    suppress_click: bool,
 }
 
 /// A downloaded video status, played by the chats' video player: it starts
@@ -1636,7 +2036,10 @@ fn clip(
     ui: &mut egui::Ui,
     ClipArea {
         picture: area,
+        hit,
+        center,
         controls,
+        suppress_click,
     }: ClipArea,
     status: &StatusUpdate,
     path: &std::path::Path,
@@ -1657,9 +2060,12 @@ fn clip(
     // The player pauses a clip it is not told is on screen.
     app.video.saw(&status.id);
     let frame = playing.as_ref().and_then(|playing| playing.frame.clone());
+    // Zoomed, the clip grows past its viewport and is clipped to it;
+    // the controls below draw unclipped, where they always were.
+    let painter = ui.painter().with_clip_rect(hit);
     match &frame {
         Some(frame) => {
-            ui.painter().image(
+            painter.image(
                 frame.id(),
                 area,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
@@ -1667,12 +2073,12 @@ fn clip(
             );
         }
         None => {
-            ui.painter().rect_filled(area, 8.0, palette.shadow);
+            painter.rect_filled(area, 8.0, palette.shadow);
         }
     }
     let response = ui
         .interact(
-            area,
+            hit,
             ui.scope_id().with(("status-video", &status.id)),
             Sense::click(),
         )
@@ -1682,10 +2088,10 @@ fn clip(
         egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.as_ref())
     });
     theme::reveal_focus(&response);
-    if response.clicked() {
+    if response.clicked() && !suppress_click {
         actions.push(play());
     }
-    let disc = Rect::from_center_size(area.center(), Vec2::splat(64.0));
+    let disc = Rect::from_center_size(center, Vec2::splat(64.0));
     match playing {
         Some(playing) => {
             if frame.is_none() {
@@ -2104,6 +2510,63 @@ mod tests {
         assert_eq!(poster_hint("+62 812-3456-7890"), None);
         assert_eq!(poster_hint(""), None);
         assert_eq!(poster_hint("~"), None);
+    }
+
+    /// Zooming keeps the point under the pointer, clamps at both
+    /// ends, and zooming back out to fitted drops the pan.
+    #[test]
+    fn status_zoom_anchors_and_clamps() {
+        let base = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 400.0));
+        let mut zoom = StatusZoom::fitted("a");
+        zoom_status_at(&mut zoom, base, pos2(150.0, 200.0), 2.0);
+        assert_eq!(zoom.scale, 2.0);
+        // The media point under (150, 200) was 50 left and 100 above
+        // the centre; at 2x it sits 100 left and 200 above the
+        // zoomed centre, so the centre moves to (250, 400).
+        assert_eq!(base.center() + zoom.pan, pos2(250.0, 400.0));
+        zoom_status_at(&mut zoom, base, base.center(), 100.0);
+        assert_eq!(zoom.scale, STATUS_ZOOM_MAX);
+        zoom_status_at(&mut zoom, base, base.center(), 0.01);
+        assert_eq!(zoom.scale, 1.0);
+        assert_eq!(zoom.pan, Vec2::ZERO, "fitted does not pan");
+    }
+
+    /// A zoomed post larger than its viewport always covers it, and
+    /// panning stops at its edges.
+    #[test]
+    fn status_pan_stops_at_the_viewport_edges() {
+        let viewport = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 600.0));
+        let base = Rect::from_center_size(viewport.center(), vec2(200.0, 300.0));
+        // At 2x the post is exactly the viewport: no pan room.
+        assert_eq!(
+            clamp_status_pan(base, viewport, 2.0, vec2(50.0, -50.0)),
+            Vec2::ZERO
+        );
+        // At 4x (800x1200) it may pan 200 across and 300 up or down.
+        assert_eq!(
+            clamp_status_pan(base, viewport, 4.0, vec2(999.0, -999.0)),
+            vec2(200.0, -300.0)
+        );
+        assert_eq!(
+            clamp_status_pan(base, viewport, 1.0, vec2(10.0, 10.0)),
+            Vec2::ZERO,
+            "a fitted post does not pan"
+        );
+    }
+
+    /// The zoom belongs to the post on screen: another post starts
+    /// fitted, and Escape's reset reports whether it took the key.
+    #[test]
+    fn status_zoom_resets_with_the_post_and_for_escape() {
+        let ctx = egui::Context::default();
+        let mut zoom = StatusZoom::fitted("a");
+        zoom.scale = 2.0;
+        set_status_zoom(&ctx, &zoom);
+        assert_eq!(status_zoom(&ctx, "a").scale, 2.0);
+        assert_eq!(status_zoom(&ctx, "b").scale, 1.0, "a new post is fitted");
+        assert!(reset_status_zoom(&ctx), "Escape resets a zoom");
+        assert!(!reset_status_zoom(&ctx), "then Escape is the viewer's");
+        assert_eq!(status_zoom(&ctx, "a").scale, 1.0);
     }
 
     #[test]

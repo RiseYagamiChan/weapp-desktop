@@ -364,6 +364,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::ShowNewCall(false));
         } else if app.page == Page::Updates && app.status_composing {
             actions.push(Action::ComposeStatus);
+        } else if app.page == Page::Updates
+            && app.status_viewer.is_some()
+            && super::updates::reset_status_zoom(ctx)
+        {
+            // A zoomed status fits again first; the next Escape
+            // closes the viewer, as it always has.
         } else if app.page == Page::Updates && app.status_viewer.is_some() {
             actions.push(Action::CloseStatusViewer);
         } else if app.page == Page::Calls && super::narrow(ctx) && app.call_picked() {
