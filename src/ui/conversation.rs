@@ -8275,6 +8275,61 @@ fn bubble_frame(
         .ctx()
         .data(|data| data.get_temp::<f64>(long_fired_id))
         .is_some_and(|fired| pointer_time - fired < 1.5);
+    // A menu opening over highlighted text remembers the highlight for
+    // its "Copy text": the press that opens the menu collapses egui's
+    // selection to the pointer (or clears it outright, beside the text),
+    // and choosing the item clears what is left, so by the click only
+    // this snapshot still names the part the reader highlighted. It is
+    // taken at that press, while the highlight still stands, and again
+    // for a menu the keys open; the remembered highlight itself is
+    // cleared whenever the selection disappears, so neither snapshot
+    // can be a stale one. A menu that opens on the release keeps the
+    // press's snapshot when the release finds nothing left.
+    // Only a press that lands on the chat itself: choosing a menu item
+    // is a press inside this row's strip too, under the popup, and it
+    // must not overwrite the snapshot the menu opened with.
+    let pressed_here = ui.input(|input| {
+        (input.pointer.button_pressed(egui::PointerButton::Primary)
+            || input.pointer.button_pressed(egui::PointerButton::Secondary))
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|pos| shown.contains(pos))
+    }) && ui
+        .input(|input| input.pointer.interact_pos())
+        .is_some_and(|pos| {
+            ui.ctx()
+                .layer_id_at(pos)
+                .is_none_or(|layer| layer == bubble.layer_id)
+        });
+    // The snapshot carries the frame it was taken in: a frame runs
+    // several passes over the same press, and beside the text the
+    // first pass already clears the selection, so a later pass of the
+    // same press must not take that as "nothing highlighted" and drop
+    // the snapshot the first pass just made.
+    let frame_nr = ui.ctx().cumulative_frame_nr();
+    if pressed_here || force_menu || keyboard_clicked {
+        let highlight = settled_highlight(ui.ctx());
+        ui.ctx().data_mut(|data| match highlight {
+            Some(text) => {
+                data.insert_temp(context_highlight_id(popup_id), (text, frame_nr));
+            }
+            None => {
+                let taken_this_frame = data
+                    .get_temp::<(String, u64)>(context_highlight_id(popup_id))
+                    .is_some_and(|(_, taken)| taken == frame_nr);
+                if !taken_this_frame {
+                    data.remove::<(String, u64)>(context_highlight_id(popup_id));
+                }
+            }
+        });
+    } else if (right_clicked || long_pressed)
+        && let Some(text) = settled_highlight(ui.ctx())
+    {
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(context_highlight_id(popup_id), (text, frame_nr));
+        });
+    }
     let open = if right_clicked || long_pressed || force_menu || reacting || keyboard_clicked {
         Some(egui::SetOpenCommand::Bool(true))
     } else if bubble.clicked() && !long_fired_recently {
@@ -8467,8 +8522,10 @@ fn bubble_frame(
         }
     }
     if !open_now {
-        ui.ctx()
-            .data_mut(|data| data.remove::<String>(context_link_id(popup_id)));
+        ui.ctx().data_mut(|data| {
+            data.remove::<String>(context_link_id(popup_id));
+            data.remove::<(String, u64)>(context_highlight_id(popup_id));
+        });
     }
     if at_message || was_open {
         ui.ctx().data_mut(|data| {
@@ -10422,8 +10479,18 @@ fn context_menu(
             &crate::i18n::gettext(view.locale, "Copy text"),
         )
     {
+        // Over a highlight, "Copy text" copies the highlighted part
+        // alone, as Ctrl+C does; with nothing highlighted it copies the
+        // whole message, as before.
+        let highlight = ui.ctx().data(|data| {
+            data.get_temp::<(String, u64)>(context_highlight_id(ui.layer_id().id))
+                .map(|(text, _)| text)
+        });
         let mentions = mentions_of(view, message);
-        actions.push(Action::CopyText(markup::plain(&text, &mentions)));
+        actions.push(Action::CopyText(crate::transcript::menu_copy_text(
+            highlight,
+            markup::plain(&text, &mentions),
+        )));
     }
     // Gemini, on the user's own key and only on this click: the answer
     // opens in a floating panel over the chat, never in the chat. From
@@ -10773,6 +10840,28 @@ fn keys_menu_id(popup: egui::Id) -> egui::Id {
 /// Where a message menu's popup records the link that was right-clicked.
 fn context_link_id(popup: egui::Id) -> egui::Id {
     popup.with("context-link")
+}
+
+/// Where a message menu's popup records the highlight it opened over.
+fn context_highlight_id(popup: egui::Id) -> egui::Id {
+    popup.with("context-highlight")
+}
+
+/// The highlighted text as it last settled, while a selection still
+/// stands. The copy annotator keeps it refined the way a copy of the
+/// highlight would read, and clears it when the selection disappears.
+fn settled_highlight(ctx: &egui::Context) -> Option<String> {
+    let has_selection = ctx
+        .plugin_opt::<egui::text_selection::LabelSelectionState>()
+        .is_some_and(|plugin| plugin.lock().has_selection());
+    if !has_selection {
+        return None;
+    }
+    let settled = ctx.data(|data| {
+        data.get_temp::<crate::transcript::SettledSelection>(egui::Id::unique("settled-selection"))
+    })?;
+    let text = settled.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
+    (!text.is_empty()).then_some(text)
 }
 
 /// Where the bubble currently being drawn records a right-clicked link.
@@ -11468,7 +11557,20 @@ fn content(
             media,
             motion,
         } => {
-            let drawn = picture(ui, view, message, media, width, None, actions);
+            // Centre the picture when the bubble is wider than it (a long
+            // caption or a quote above), instead of sticking to the left.
+            let est = frame_size(media, None, width.min(PICTURE_WIDTH), PICTURE_HEIGHT);
+            let drawn = if width > est.x + 1.0 {
+                let mut drawn = None;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space((width - est.x) / 2.0);
+                    drawn = Some(picture(ui, view, message, media, width, None, actions));
+                });
+                drawn.expect("picture drawn")
+            } else {
+                picture(ui, view, message, media, width, None, actions)
+            };
             if let Some(motion) = motion {
                 motion_clip(ui, view, message, motion, drawn, actions);
             }

@@ -11377,6 +11377,7 @@ impl Worker {
                             false,
                             false,
                             None,
+                            false,
                         )
                         .await?;
                         if !caption.is_empty()
@@ -13619,6 +13620,7 @@ impl Worker {
                             &mime,
                             file_name.as_deref(),
                             Some(&uploading),
+                            chat.ends_with("@newsletter"),
                         )
                         .await?
                     } else {
@@ -13630,6 +13632,7 @@ impl Worker {
                             false,
                             original_quality,
                             Some(&uploading),
+                            chat.ends_with("@newsletter"),
                         )
                         .await?
                     };
@@ -13762,6 +13765,7 @@ impl Worker {
                     false,
                     original_quality,
                     Some(&uploading),
+                    chat.ends_with("@newsletter"),
                 )
                 .await?;
                 if view_once {
@@ -14022,7 +14026,8 @@ impl Worker {
                 .await
                 .map_err(|error| error.to_string())??;
                 let mut prepared =
-                    prepare_media(&client, bytes, "video/mp4", None, true, false, None).await?;
+                    prepare_media(&client, bytes, "video/mp4", None, true, false, None, false)
+                        .await?;
                 if let Content::Video { media, .. } = &mut prepared.content {
                     media.width = Some(gif.width);
                     media.height = Some(gif.height);
@@ -15933,7 +15938,39 @@ async fn upload_media(
     bytes: Vec<u8>,
     media_type: MediaType,
     uploading: Option<&Uploading>,
+    newsletter: bool,
 ) -> Result<whatsapp_rust::upload::UploadResponse, String> {
+    if newsletter {
+        // Channel media is plaintext on WhatsApp: phones download the blob
+        // as-is by its SHA-256, with no media key. Uploading the usual
+        // encrypted blob made phone WhatsApp fail the download
+        // ("Tidak bisa mengunduh") while We-App showed its local copy.
+        use sha2::Digest as _;
+        let file_length = bytes.len() as u64;
+        let sha: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+        let info = whatsapp_rust::wacore::upload::EncryptedMediaInfo {
+            media_key: [0; 32],
+            file_sha256: sha,
+            file_enc_sha256: sha,
+            file_length,
+            streaming_sidecar: None,
+        };
+        return match uploading {
+            Some(uploading) => {
+                let source = Counted {
+                    data: Arc::new(bytes),
+                    progress: Arc::clone(&uploading.progress),
+                    gate: uploading.gate.clone(),
+                };
+                client.upload_stream(source, info, media_type).await
+            }
+            None => {
+                let source: Arc<[u8]> = bytes.into();
+                client.upload_stream(source, info, media_type).await
+            }
+        }
+        .map_err(|error| error.to_string());
+    }
     let Some(uploading) = uploading else {
         return client
             .upload(bytes, media_type, UploadOptions::default())
@@ -16041,6 +16078,7 @@ async fn prepare_media(
     gif: bool,
     original_quality: bool,
     uploading: Option<&Uploading>,
+    newsletter: bool,
 ) -> Result<Prepared, String> {
     let is_picture = matches!(
         mime,
@@ -16066,7 +16104,14 @@ async fn prepare_media(
             (encode_jpeg(&decoded, 88)?, "image/jpeg".to_owned())
         };
         let thumbnail = thumbnail_jpeg(&decoded);
-        let upload = upload_media(client, sent.clone(), MediaType::Image, uploading).await?;
+        let upload = upload_media(
+            client,
+            sent.clone(),
+            MediaType::Image,
+            uploading,
+            newsletter,
+        )
+        .await?;
         let mut message = image_message(upload, {
             let mut options = ImageOptions::default().with_mimetype(sent_mime.clone());
             options.jpeg_thumbnail = thumbnail.clone();
@@ -16112,7 +16157,14 @@ async fn prepare_media(
             .and_then(|picture| thumbnail_jpeg(&image::DynamicImage::ImageRgb8(picture)));
         let size_in_pixels = poster.as_ref().map(|poster| (poster.width, poster.height));
         let seconds = poster.as_ref().map(|poster| poster.seconds);
-        let upload = upload_media(client, bytes.clone(), MediaType::Video, uploading).await?;
+        let upload = upload_media(
+            client,
+            bytes.clone(),
+            MediaType::Video,
+            uploading,
+            newsletter,
+        )
+        .await?;
         let mut message = video_message(upload, {
             let mut options = VideoOptions::default()
                 .with_mimetype(mime_owned.clone())
@@ -16149,7 +16201,14 @@ async fn prepare_media(
     }
     if let Some(audio_mime) = whatsapp_audio_mime(mime) {
         let mime_owned = audio_mime.to_owned();
-        let upload = upload_media(client, bytes.clone(), MediaType::Audio, uploading).await?;
+        let upload = upload_media(
+            client,
+            bytes.clone(),
+            MediaType::Audio,
+            uploading,
+            newsletter,
+        )
+        .await?;
         let message = audio_message(
             upload,
             AudioOptions::default()
@@ -16170,7 +16229,7 @@ async fn prepare_media(
             file_name: file_name.map(str::to_owned),
         });
     }
-    prepare_document(client, bytes, mime, file_name, uploading).await
+    prepare_document(client, bytes, mime, file_name, uploading, newsletter).await
 }
 
 /// Uploads a file as a document: its own bytes, name and type, whatever it
@@ -16181,10 +16240,18 @@ async fn prepare_document(
     mime: &str,
     file_name: Option<&str>,
     uploading: Option<&Uploading>,
+    newsletter: bool,
 ) -> Result<Prepared, String> {
     let size = bytes.len() as u64;
     let mime_owned = mime.to_owned();
-    let upload = upload_media(client, bytes.clone(), MediaType::Document, uploading).await?;
+    let upload = upload_media(
+        client,
+        bytes.clone(),
+        MediaType::Document,
+        uploading,
+        newsletter,
+    )
+    .await?;
     let name = file_name.unwrap_or("file").to_owned();
     let message = document_message(
         upload,
@@ -16712,6 +16779,22 @@ pub(super) async fn file_outbound(
         }
     }
     add_mentions(&mut prepared.message, &mentions);
+    if chat.ends_with("@newsletter") {
+        // Plaintext channel media carries no key (see upload_media).
+        macro_rules! strip {
+            ($field:ident) => {
+                if let Some(media) = prepared.message.$field.as_option_mut() {
+                    media.media_key = None;
+                    media.file_enc_sha256 = None;
+                    media.media_key_timestamp = None;
+                }
+            };
+        }
+        strip!(image_message);
+        strip!(video_message);
+        strip!(audio_message);
+        strip!(document_message);
+    }
     let id = client.generate_message_id().into_string();
     let mut content = prepared.content;
     let thumbnail = if prepared.message.is_view_once() {

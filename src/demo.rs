@@ -23594,6 +23594,221 @@ mod tests {
         assert!("A forgiving selection target".contains(copied.trim()));
     }
 
+    /// Highlighting part of a bubble and choosing the menu's "Copy text"
+    /// copies the highlighted part alone, not the whole message. With
+    /// nothing highlighted, and after a highlight is dismissed, the same
+    /// item copies the whole message as before.
+    #[test]
+    fn copy_text_over_a_highlight_copies_only_the_highlighted_part() {
+        const WHOLE: &str = "alpha bravo charlie delta echo";
+
+        fn frame(
+            app: &mut App,
+            ctx: &egui::Context,
+            events: Vec<egui::Event>,
+        ) -> Vec<egui::OutputCommand> {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    // Time stands still in a bare RawInput, which makes
+                    // every press part of one multi-click.
+                    time: Some(ctx.input(|input| input.time) + 0.1),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.commands
+        }
+
+        fn button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }
+        }
+
+        /// An app showing one message, and that message's body rect.
+        fn shown() -> (App, egui::Context, egui::Rect) {
+            let mut app = app();
+            let chat = sample_ids()[0].to_owned();
+            // Fillers below lift the target clear of the composer, where
+            // a right-click reaches the bubble itself.
+            let mut messages = vec![message(
+                &chat,
+                "highlight-target",
+                false,
+                1_700_000_000,
+                Content::text(WHOLE),
+            )];
+            for index in 0..7 {
+                messages.push(message(
+                    &chat,
+                    &format!("highlight-filler-{index}"),
+                    index % 2 == 0,
+                    1_700_000_060 + index * 60,
+                    Content::text(format!("filler {index}")),
+                ));
+            }
+            app.conversations.get_mut(&chat).unwrap().messages = messages;
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            render(&mut app, &ctx);
+            render(&mut app, &ctx);
+            let body = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(
+                        crate::ui::conversation::bubble_id(&chat, "highlight-target").with("body"),
+                    )
+                })
+                .expect("the message body is on screen");
+            (app, ctx, body)
+        }
+
+        /// Drags over the first part of the bubble, highlighting it, and
+        /// lets the view settle around the highlight.
+        fn highlight(app: &mut App, ctx: &egui::Context, body: egui::Rect) {
+            let from = egui::pos2(body.left() + 1.0, body.center().y);
+            let to = egui::pos2(body.center().x, body.center().y);
+            frame(
+                app,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(from),
+                    button(from, egui::PointerButton::Primary, true),
+                ],
+            );
+            frame(app, ctx, vec![egui::Event::PointerMoved(to)]);
+            frame(
+                app,
+                ctx,
+                vec![button(to, egui::PointerButton::Primary, false)],
+            );
+            for _ in 0..3 {
+                frame(app, ctx, Vec::new());
+            }
+        }
+
+        /// Right-clicks at `at` and chooses "Copy text", returning what
+        /// landed on the clipboard.
+        fn menu_copy(app: &mut App, ctx: &egui::Context, at: egui::Pos2) -> String {
+            let snapshot = |ctx: &egui::Context| {
+                ctx.data(|data| {
+                    data.get_temp::<(String, u64)>(
+                        crate::ui::conversation::bubble_id(sample_ids()[0], "highlight-target")
+                            .with("popup")
+                            .with("context-highlight"),
+                    )
+                })
+            };
+            frame(
+                app,
+                ctx,
+                vec![
+                    egui::Event::PointerMoved(at),
+                    button(at, egui::PointerButton::Secondary, true),
+                ],
+            );
+            eprintln!("DEBUG snapshot after press: {:?}", snapshot(ctx));
+            frame(
+                app,
+                ctx,
+                vec![button(at, egui::PointerButton::Secondary, false)],
+            );
+            frame(app, ctx, Vec::new());
+            assert!(
+                egui::Popup::is_id_open(
+                    ctx,
+                    crate::ui::conversation::bubble_id(sample_ids()[0], "highlight-target")
+                        .with("popup")
+                ),
+                "the right-click opens the message menu at {at:?}"
+            );
+            let nodes = accessible_nodes(app, ctx, Vec::new());
+            let item = nodes
+                .iter()
+                .find(|(label, _, _)| label == "Copy text" || label == "Salin teks")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Copy text menu item among {:?}",
+                        nodes.iter().map(|(label, _, _)| label).collect::<Vec<_>>()
+                    )
+                })
+                .2;
+            let mut copied = None;
+            for events in [
+                vec![
+                    egui::Event::PointerMoved(item),
+                    button(item, egui::PointerButton::Primary, true),
+                ],
+                vec![button(item, egui::PointerButton::Primary, false)],
+                Vec::new(),
+                Vec::new(),
+            ] {
+                for command in frame(app, ctx, events) {
+                    if let egui::OutputCommand::CopyText(text) = command {
+                        copied = Some(text);
+                    }
+                }
+            }
+            copied.expect("Copy text put text on the clipboard")
+        }
+
+        // Highlight the first part of the bubble, then copy from the
+        // menu, right-clicking on the highlighted text itself and in
+        // the strip beside the bubble: only the highlighted part copies.
+        for beside in [false, true] {
+            let (mut app, ctx, body) = shown();
+            highlight(&mut app, &ctx, body);
+            let at = if beside {
+                egui::pos2(body.right() + 60.0, body.center().y)
+            } else {
+                egui::pos2(body.left() + 20.0, body.center().y)
+            };
+            let copied = menu_copy(&mut app, &ctx, at);
+            assert!(
+                WHOLE.starts_with(copied.trim()) && copied.trim().len() < WHOLE.len(),
+                "beside={beside}: only the highlighted part copies, got {copied:?}"
+            );
+            assert!(!copied.trim().is_empty(), "{copied:?}");
+        }
+
+        // Nothing highlighted: the whole message, as before.
+        let (mut app, ctx, body) = shown();
+        let at = egui::pos2(body.left() + 20.0, body.center().y);
+        assert_eq!(menu_copy(&mut app, &ctx, at), WHOLE);
+
+        // A highlight dismissed with Escape leaves nothing stale behind:
+        // the menu copies the whole message again.
+        let (mut app, ctx, body) = shown();
+        highlight(&mut app, &ctx, body);
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame(&mut app, &ctx, Vec::new());
+        let at = egui::pos2(body.left() + 20.0, body.center().y);
+        assert_eq!(menu_copy(&mut app, &ctx, at), WHOLE);
+    }
+
     /// Link navigation uses the painted text bounds, while padding remains
     /// available for selection and reply without opening a browser.
     #[test]

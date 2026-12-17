@@ -1,6 +1,5 @@
-Yang baru di We-App v0.24.3:
+Yang baru di We-App v0.24.4:
 
-- Kenalin Wynnie, asisten AI We-App sendiri: Terjemahkan dan Tanya sekarang namanya Wynnie, punya kepribadian sendiri dan sadar namanya Wynnie. Kemarin gagal karena model lamanya sudah dimatikan Google, sekarang sudah diganti yang baru
-- Terjemahan kayak Google Translate: bahasa pesan dideteksi otomatis, kamu tinggal pilih mau diterjemahkan ke bahasa apa (Indonesia, Inggris, Jepang, Korea, Arab, dan banyak lagi)
-- Baris Status saya sekarang selalu ada di paling atas halaman Pembaruan kayak di HP, lengkap dengan foto profil dan tanda tambah, nggak hilang lagi pas statusmu habis
-- Nama dan foto profil Muse dicek lagi, tampil beneran bukan inisial polos
+- Sekarang bisa copy teks yang di-highlight aja: blok sebagian teks di bubble pesan, klik kanan, pilih Salin teks, yang kesalin cuma bagian yang kamu blok, nggak semuanya lagi. Kalau nggak ada yang di-highlight, Salin teks tetap nyalin seluruh pesan kayak biasa
+- Gambar di saluran sekarang pas di tengah bubble dan menyesuaikan lebarnya, nggak nempel di pinggir lagi
+- Gambar yang dikirim ke saluran sekarang bisa dibuka dan diunduh di WhatsApp HP. Kemarin gagal karena media saluran terkirim terenkripsi kayak chat biasa, padahal saluran itu plaintext; sekarang dikirim dengan cara yang benar

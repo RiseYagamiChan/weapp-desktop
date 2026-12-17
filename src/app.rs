@@ -794,6 +794,9 @@ pub struct App {
     pub viewer_media_state: HashMap<String, MediaState>,
     /// Message bodies registered for transcript copy formatting.
     pub copy_rows: std::sync::Arc<std::sync::Mutex<Vec<crate::transcript::Row>>>,
+    /// The highlighted text as it last settled, so a message menu opened
+    /// over a highlight copies the highlighted part alone.
+    pub settled_selection: crate::transcript::SettledSelection,
     /// Previous message-list rect used by the selection hook.
     pub selection_view: std::sync::Arc<std::sync::Mutex<Option<egui::Rect>>>,
     pub gif_query: String,
@@ -1864,6 +1867,7 @@ impl App {
             viewer_media_chat: None,
             viewer_media_state: HashMap::new(),
             copy_rows: Default::default(),
+            settled_selection: Default::default(),
             selection_view: Default::default(),
             gif_query: String::new(),
             gif_results: Vec::new(),
@@ -3129,11 +3133,16 @@ impl App {
         // Register transcript copy formatting once per egui context.
         ctx.add_plugin(crate::transcript::CopyAnnotator {
             rows: std::sync::Arc::clone(&self.copy_rows),
+            settled: std::sync::Arc::clone(&self.settled_selection),
         });
         ctx.data_mut(|data| {
             data.insert_temp(
                 egui::Id::unique("copy-rows"),
                 std::sync::Arc::clone(&self.copy_rows),
+            );
+            data.insert_temp(
+                egui::Id::unique("settled-selection"),
+                std::sync::Arc::clone(&self.settled_selection),
             );
         });
         // Stops the input method's empty preedits echoing every frame while

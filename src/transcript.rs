@@ -4,10 +4,21 @@
 //! Each frame registers its message bodies and headers. The output hook adds
 //! those headers when a selection spans multiple messages.
 
+/// The highlighted label text as it last settled, already refined the way
+/// a copy of it would be. egui reports it with `TextSelectionSettled` when
+/// a drag or keyboard selection comes to rest, and keeps no public getter
+/// for it, so the copy annotator remembers it here: a message menu opened
+/// over a highlight can then copy the highlighted part alone, even though
+/// the right-click that opens the menu collapses egui's own selection to
+/// the pointer before the menu item is chosen.
+pub type SettledSelection = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+
 /// Rewrites copied message text in `output_hook`, after egui's selection hook.
 pub struct CopyAnnotator {
     /// Message bodies drawn during the frame, in order.
     pub rows: std::sync::Arc<std::sync::Mutex<Vec<Row>>>,
+    /// The last settled highlight, for a menu's "Copy text".
+    pub settled: SettledSelection,
 }
 
 impl egui::plugin::Plugin for CopyAnnotator {
@@ -15,18 +26,63 @@ impl egui::plugin::Plugin for CopyAnnotator {
         "zapfast-transcript"
     }
 
-    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
         let rows = self.rows.lock().unwrap_or_else(|p| p.into_inner());
-        if rows.is_empty() {
-            return;
-        }
+        let mut settled_now = None;
         for command in &mut output.platform_output.commands {
-            if let egui::OutputCommand::CopyText(text) = command
-                && let Some(refined) = refine(text, &rows)
-            {
-                *text = refined;
+            match command {
+                egui::OutputCommand::CopyText(text) => {
+                    if let Some(refined) = refine(text, &rows) {
+                        *text = refined;
+                    }
+                }
+                // The highlight came to rest: remember exactly what a
+                // copy of it would put on the clipboard.
+                egui::OutputCommand::TextSelectionSettled(text) => {
+                    settled_now = Some(text.clone());
+                }
+                _ => {}
             }
         }
+        // Runs after egui's selection hook for this pass, so a selection
+        // that just disappeared (Escape, a click elsewhere, its labels
+        // leaving the screen) takes the remembered highlight with it
+        // instead of leaving a stale one for the next menu to copy.
+        let has_selection = ctx
+            .plugin_opt::<egui::text_selection::LabelSelectionState>()
+            .is_some_and(|plugin| plugin.lock().has_selection());
+        let mut settled = self.settled.lock().unwrap_or_else(|p| p.into_inner());
+        *settled = next_settled(settled.take(), settled_now.as_deref(), &rows, has_selection);
+    }
+}
+
+/// The remembered highlight after one pass: a highlight that just settled
+/// replaces it (refined as a copy would be), a vanished selection clears
+/// it, and anything else leaves it standing.
+pub fn next_settled(
+    current: Option<String>,
+    settled_now: Option<&str>,
+    rows: &[Row],
+    has_selection: bool,
+) -> Option<String> {
+    if !has_selection {
+        return None;
+    }
+    match settled_now {
+        Some(text) if !text.is_empty() => {
+            Some(refine(text, rows).unwrap_or_else(|| text.to_owned()))
+        }
+        _ => current,
+    }
+}
+
+/// What a message menu's "Copy text" puts on the clipboard: the part the
+/// reader highlighted, when the menu opened over a highlight, and the
+/// whole message otherwise, as before.
+pub fn menu_copy_text(highlight: Option<String>, whole: String) -> String {
+    match highlight {
+        Some(text) if !text.is_empty() => text,
+        _ => whole,
     }
 }
 
@@ -313,6 +369,62 @@ mod tests {
             Some(
                 "[9:00, 1/2/2026] Ada: [photo] at this (❤️ You)\n[9:05, 1/2/2026] You: (replying to Ada: \"look at this\") lovely"
             )
+        );
+    }
+
+    #[test]
+    fn a_menu_over_a_highlight_copies_only_the_highlight() {
+        // The highlight wins over the whole message, and nothing else
+        // changes what the menu copies.
+        assert_eq!(
+            menu_copy_text(Some("crazy".into()), "the analyzer is crazy good".into()),
+            "crazy"
+        );
+        assert_eq!(
+            menu_copy_text(None, "the analyzer is crazy good".into()),
+            "the analyzer is crazy good"
+        );
+        assert_eq!(
+            menu_copy_text(Some(String::new()), "the analyzer is crazy good".into()),
+            "the analyzer is crazy good",
+            "an empty highlight is no highlight"
+        );
+    }
+
+    #[test]
+    fn the_remembered_highlight_settles_stands_and_clears_with_the_selection() {
+        let placeholder = crate::emoji::PLACEHOLDER;
+        let rows = vec![Row {
+            header: "[9:00, 1/2/2026] Ada: ".to_owned(),
+            body: format!("well {placeholder} done"),
+            placements: vec!["🎂".to_owned()],
+            ..Default::default()
+        }];
+        // A highlight that just settled is remembered as a copy of it
+        // would read, emoji restored.
+        let settled = next_settled(None, Some(&format!("{placeholder} done")), &rows, true);
+        assert_eq!(settled.as_deref(), Some("🎂 done"));
+        // It stands while the selection does, across passes that settle
+        // nothing new (the right-click opening the menu among them).
+        assert_eq!(
+            next_settled(settled.clone(), None, &rows, true),
+            settled,
+            "no new settle keeps the highlight"
+        );
+        // A newer highlight replaces it.
+        assert_eq!(
+            next_settled(settled.clone(), Some("well"), &rows, true).as_deref(),
+            Some("well")
+        );
+        // The selection disappearing clears it, so a later menu cannot
+        // copy a highlight that is no longer on screen, even one that
+        // settled in the very pass the selection vanished.
+        assert_eq!(next_settled(settled.clone(), None, &rows, false), None);
+        assert_eq!(next_settled(settled, Some("well"), &rows, false), None);
+        // An empty settle changes nothing.
+        assert_eq!(
+            next_settled(Some("done".into()), Some(""), &rows, true).as_deref(),
+            Some("done")
         );
     }
 }

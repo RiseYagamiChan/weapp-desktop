@@ -1225,6 +1225,7 @@ async fn group_status_inner_message(
                 false,
                 false,
                 None,
+                false,
             )
             .await?;
             if !caption.is_empty() && !caption_group_status_media(&mut prepared.message, caption) {
