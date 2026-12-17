@@ -201,6 +201,17 @@ impl App {
             .is_some_and(|call| self.call_answering == Some(call.generation))
     }
 
+    /// Chooses the voice effect on the outgoing microphone. It applies to
+    /// the running call at once and stays chosen for the next one, until
+    /// it is changed back; nothing is saved, so a fresh start is normal.
+    /// The microphone thread reads the shared value in
+    /// `call_audio::voice_effect` directly, so no command crosses to the
+    /// worker for a change only this computer's audio makes.
+    pub fn set_call_voice_effect(&mut self, effect: crate::call_audio::VoiceEffect) {
+        self.call_voice_effect = effect;
+        crate::call_audio::voice_effect::set_current(effect);
+    }
+
     /// Sends a command to the call's own account, whichever is on screen.
     pub(super) fn send_call_command(&self, command: Command) {
         if let Some(backend) = self.call_backend() {
@@ -208,12 +219,15 @@ impl App {
         }
     }
 
-    /// Takes the window in or out of full screen for the call surface. Only
-    /// the window moves; the call is not touched.
+    /// Takes the call window in or out of full screen. Only that window
+    /// moves; the main window and the call are not touched.
     fn set_call_fullscreen(&mut self, ctx: &egui::Context, fullscreen: bool) {
         if self.call_fullscreen != fullscreen {
             self.call_fullscreen = fullscreen;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
+            ctx.send_viewport_cmd_to(
+                crate::ui::call::viewport_id(),
+                egui::ViewportCommand::Fullscreen(fullscreen),
+            );
         }
     }
 

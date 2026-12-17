@@ -27,8 +27,10 @@ use rodio::buffer::SamplesBuffer;
 pub mod chain;
 pub mod dump;
 pub mod echo;
+pub mod voice_effect;
 
 pub use echo::FarEnd;
+pub use voice_effect::VoiceEffect;
 
 /// The engine's audio clock: 16 kHz mono.
 pub const RATE: u32 = 16_000;
@@ -143,6 +145,10 @@ struct Converter {
     pending: Vec<f32>,
     /// Takes the speaker's echo out, a chunk at a time, before samples are packed.
     canceller: Option<echo::Canceller>,
+    /// Shifts the voice's pitch when an effect is chosen, after the
+    /// canceller: the canceller hears the voice as the room made it, and
+    /// only the peer hears the shifted one.
+    shifter: voice_effect::Shifter,
     /// Samples at [`RATE`] not yet a whole chunk for the canceller.
     raw: Vec<f32>,
 }
@@ -153,6 +159,7 @@ impl Converter {
             layout: Layout { rate, channels },
             pending: Vec::new(),
             canceller: None,
+            shifter: voice_effect::Shifter::new(),
             raw: Vec::with_capacity(2 * echo::CHUNK),
         }
     }
@@ -172,7 +179,10 @@ impl Converter {
     /// Converts interleaved device samples and appends every whole engine frame to `out`.
     fn push(&mut self, interleaved: &[f32], out: &mut Vec<Vec<i16>>) {
         let mono = mono(interleaved, self.layout.channels);
-        let at_rate = resample(&mono, self.layout.rate, RATE);
+        let mut at_rate = resample(&mono, self.layout.rate, RATE);
+        // Read once per block: a change from the call screen is heard from
+        // the next block, and never halfway through one.
+        let effect = voice_effect::current();
         match &mut self.canceller {
             Some(canceller) => {
                 self.raw.extend_from_slice(&at_rate);
@@ -180,12 +190,16 @@ impl Converter {
                 let left = left.len();
                 for chunk in whole {
                     canceller.process(chunk);
+                    self.shifter.process(chunk, effect);
                     self.pending.extend_from_slice(chunk);
                 }
                 let done = self.raw.len() - left;
                 self.raw.drain(..done);
             }
-            None => self.pending.extend_from_slice(&at_rate),
+            None => {
+                self.shifter.process(&mut at_rate, effect);
+                self.pending.extend_from_slice(&at_rate);
+            }
         }
         while self.pending.len() >= FRAME_SAMPLES {
             out.push(

@@ -1,6 +1,7 @@
-//! The call surface: the screen of a live call, the prompt of one that
-//! rings, and the strip a call the reader stepped away from keeps at the
-//! bottom of the window.
+//! The call surface: a small window of its own for a live call and for
+//! the prompt of one that rings, and the strip a call the reader stepped
+//! away from keeps at the bottom of the main window, which stays usable
+//! for chats throughout.
 //!
 //! Nothing here decides what a call is doing. The phase, the point the
 //! duration counts from, the mute state and the devices all come from
@@ -12,6 +13,7 @@ use std::time::Instant;
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, TextureOptions, Vec2, vec2};
 
 use crate::app::{App, CallPerson};
+use crate::call_audio::VoiceEffect;
 use crate::calls::{CallOutcome, CallPhase, CallUpdate, DeviceKind, PeerAudio, SilenceReason};
 use crate::i18n::{Locale, gettext};
 use crate::model::Action;
@@ -32,24 +34,68 @@ const PREVIEW_SHARE: f32 = 0.24;
 /// because the picture is not themed.
 const VIDEO_SCRIM: Color32 = Color32::from_black_alpha(150);
 
-/// Draws the call surface over the window, when a call wants the screen.
-/// A call the reader stepped away from is drawn by [`strip`] instead.
-pub fn show(app: &mut App, ctx: &egui::Context) {
+/// The call window's viewport: one call at a time, so one window.
+pub(crate) fn viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("weapp-call")
+}
+
+/// Draws the call in its own small window, when a call wants the screen.
+/// The main window is never covered: chats stay readable and writable
+/// while the call runs beside them. A call the reader stepped away from
+/// is drawn by [`strip`] instead.
+///
+/// Closing this window does not hang up: the call keeps running behind
+/// the strip in the main window, which offers the way back and the
+/// hang-up button. An accidental close, or the system's own window
+/// controls, must not end a call the reader is still on; only the
+/// hang-up (or decline) button in here, or in the strip, ends it.
+/// Minimising is the window system's business and changes nothing.
+pub fn window(app: &mut App, ctx: &egui::Context) {
     let Some(call) = app.call.clone() else {
         return;
     };
     if app.call_surface_hidden {
         return;
     }
+    let title = format!("{} \u{2014} We-App", app.call_name());
+    let mut close = false;
+    ctx.show_viewport_immediate(
+        viewport_id(),
+        egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_inner_size([420.0, 600.0])
+            // The five round controls and the padding around them.
+            .with_min_inner_size([400.0, 480.0])
+            .with_resizable(true)
+            .with_icon(egui::IconData {
+                rgba: crate::util::app_icon_rgba(64),
+                width: 64,
+                height: 64,
+            }),
+        |ctx, _class| {
+            if ctx.input(|input| input.viewport().close_requested()) {
+                close = true;
+            }
+            // The duration, and a video picture between events.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            surface(app, ctx, &call);
+        },
+    );
+    if close {
+        app.actions.push(Action::LeaveCallSurface);
+    }
+}
+
+/// The call surface itself, filling the call window: who it is with, how
+/// it is going, and the controls along the bottom.
+fn surface(app: &mut App, ctx: &egui::Context, call: &CallUpdate) {
     let palette = app.palette;
     let peer = app.call_name();
     let picture = app.call_avatar();
     let people = app.call_people();
     let me = app.call_self();
     let caller = app.call_caller_name();
-    // The whole window, minus the strip macOS keeps for the traffic lights.
     let screen = ctx.content_rect();
-    let screen = screen.with_min_y(screen.top() + theme::titlebar_inset(ctx));
     egui::Area::new(egui::Id::unique(SURFACE))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
@@ -62,19 +108,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 palette.window
             };
             ui.painter().rect_filled(screen, 0.0, backdrop);
-            // Clicks and scrolling stop here rather than reaching the chat
-            // drawn underneath.
-            ui.interact(
-                screen,
-                egui::Id::unique(SURFACE).with("backdrop"),
-                egui::Sense::click_and_drag(),
-            );
-            // Where ZapFast draws the title bar, the screen's top drags the
-            // window, beneath the corner's buttons.
-            super::caption_drag(
-                ui,
-                Rect::from_min_size(screen.min, vec2(screen.width(), theme::TOP_BAR_HEIGHT)),
-            );
             let inner = screen.shrink(PADDING);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 let picture = picture.as_deref();
@@ -86,11 +119,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     me: me.as_ref(),
                 };
                 if call.phase == CallPhase::Incoming {
-                    ringing(ui, app, &call, &who, &palette, inner);
+                    ringing(ui, app, call, &who, &palette, inner);
                 } else if call.group.is_some() && !people.is_empty() {
-                    group_live(ui, app, &call, &who, &palette, inner);
+                    group_live(ui, app, call, &who, &palette, inner);
                 } else {
-                    live(ui, app, &call, &peer, picture, &palette, inner);
+                    live(ui, app, call, &peer, picture, &palette, inner);
                 }
             });
         });
@@ -121,6 +154,16 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
                 theme::icon(ui, icon, 15.0, palette.on_accent);
                 theme::text(ui, peer, theme::semibold(13.0), palette.on_accent);
                 theme::text(ui, status, theme::medium(13.0), palette.on_accent);
+                if app.call_voice_effect != VoiceEffect::Normal {
+                    // The peer hears a shifted voice: say so where the
+                    // reader stepped away to, not only in the call window.
+                    theme::text(
+                        ui,
+                        voice_effect_text(app.locale, app.call_voice_effect),
+                        theme::medium(13.0),
+                        palette.on_accent,
+                    );
+                }
                 if !call.phase.is_live() {
                     return;
                 }
@@ -496,7 +539,8 @@ fn control(
     .inner
 }
 
-/// Mute, the camera and the speaker, each with its device menu, and hang up.
+/// Mute, the camera and the speaker, each with its device menu, the
+/// voice effect, and hang up.
 fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
     let locale = app.locale;
     app.call_device_menu_open = false;
@@ -505,7 +549,7 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
     // library refuses to turn a group's voice call into one, so no button
     // offers it.
     let camera = call.group.is_none() || call.video;
-    let buttons = if camera { 4.0 } else { 3.0 };
+    let buttons = if camera { 5.0 } else { 4.0 };
     {
         ui.spacing_mut().item_spacing.x = CONTROL_GAP;
         let width = buttons * CONTROL + (buttons - 1.0) * CONTROL_GAP;
@@ -590,6 +634,8 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         }
         device_menu(ui, app, &speaker, DeviceKind::Speaker, call, palette);
 
+        voice_effect_menu(ui, app, call, palette);
+
         let tip = gettext(locale, "Hang up");
         if control(
             ui,
@@ -603,6 +649,65 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         {
             app.actions.push(Action::HangupCall);
         }
+    }
+}
+
+/// What an effect is called on the call screen.
+fn voice_effect_label(locale: Locale, effect: VoiceEffect) -> std::borrow::Cow<'static, str> {
+    match effect {
+        VoiceEffect::Normal => gettext(locale, "Normal voice"),
+        VoiceEffect::Male => gettext(locale, "Male voice"),
+        VoiceEffect::Female => gettext(locale, "Female voice"),
+        VoiceEffect::Child => gettext(locale, "Child voice"),
+    }
+}
+
+/// "Voice effect: Male voice", for the button's tooltip and the strip.
+fn voice_effect_text(locale: Locale, effect: VoiceEffect) -> String {
+    gettext(locale, "Voice effect: {name}").replace("{name}", &voice_effect_label(locale, effect))
+}
+
+/// The voice-effect control and the menu it opens: normal, male, female
+/// or child, applied to the outgoing microphone at once (see
+/// `call_audio::voice_effect`). It is lit while an effect is on, so a
+/// shifted voice is never a surprise, and it can be chosen while the
+/// call is still dialling, so the peer hears it from the first word.
+fn voice_effect_menu(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
+    let locale = app.locale;
+    let current = app.call_voice_effect;
+    let (fill, tint) = if current == VoiceEffect::Normal {
+        (palette.surface_active, palette.text)
+    } else {
+        (palette.accent, palette.on_accent)
+    };
+    let tip = if current == VoiceEffect::Normal {
+        gettext(locale, "Voice effect").into_owned()
+    } else {
+        voice_effect_text(locale, current)
+    };
+    let button = control(ui, Icon::NavSliders, fill, tint, &tip, call.phase.is_live());
+    let menu = button.id.with("popup");
+    let mut picked = None;
+    egui::Popup::menu(&button)
+        .width(220.0)
+        .frame(widgets::menu_frame(palette))
+        .show(|ui| {
+            theme::text(
+                ui,
+                gettext(locale, "Voice effect").as_ref(),
+                theme::medium(12.0),
+                palette.secondary,
+            );
+            for effect in VoiceEffect::ALL {
+                let check = (effect == current).then_some(Icon::Check);
+                if widgets::menu_item(ui, palette, check, &voice_effect_label(locale, effect)) {
+                    picked = Some(effect);
+                }
+            }
+        });
+    app.call_device_menu_open |= egui::Popup::is_id_open(ui.ctx(), menu);
+    if let Some(effect) = picked {
+        app.set_call_voice_effect(effect);
     }
 }
 

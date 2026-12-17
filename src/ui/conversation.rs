@@ -105,6 +105,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             messages(app, ui, &chat, bar.height());
         });
         // A vibrant window is flat, as Messages is: no shadows over the chat.
+        gemini_panel(app, ui);
         return;
     }
     let header = header(app, ui, &chat);
@@ -138,6 +139,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.max_rect().bottom(),
         );
     }
+    gemini_panel(app, ui);
 }
 
 /// Height of the pinned-message line under the header. It is one line
@@ -3368,11 +3370,450 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::CreatePoll(chat.id.clone())));
                 }
+                // Ask Gemini anything, in the floating panel: the answer
+                // stays there unless the reader puts it in the composer.
+                let ask_gemini = crate::i18n::gettext(app.locale, "Ask Gemini");
+                if widgets::menu_item(ui, &app.palette, Some(Icon::MessageCircle), &ask_gemini) {
+                    open_gemini_panel(ui.ctx(), GeminiPanel::asking(chat.id.clone(), None));
+                }
             });
     }
     if draw_open != app.composer_tools_open {
         app.actions.push(Action::SetComposerTools(draw_open));
     }
+}
+
+/// The Gemini panel's state, kept in egui memory as the view's own
+/// field (the pinned line's cursor lives the same way). It holds the
+/// message being asked about and the answer, so neither is ever stored
+/// or logged; closing the panel drops both.
+#[derive(Clone)]
+struct GeminiPanel {
+    /// The chat the panel belongs to: it closes with that chat, so an
+    /// answer can never land in another chat's composer.
+    chat: ChatId,
+    /// The message Translate/Ask was clicked on, when there is one.
+    message: Option<String>,
+    question: String,
+    /// A prompt waiting to go out. It waits while no key is filled in,
+    /// and goes by itself once one is.
+    pending_prompt: Option<String>,
+    /// The thread's answer on its way back, shared so the state can be
+    /// cloned out of egui memory each frame.
+    waiting: Option<
+        std::sync::Arc<
+            std::sync::Mutex<
+                Option<std::sync::mpsc::Receiver<Result<String, crate::gemini::Error>>>,
+            >,
+        >,
+    >,
+    answer: Option<Result<String, crate::gemini::Error>>,
+    focus_question: bool,
+}
+
+impl GeminiPanel {
+    fn translating(chat: ChatId, message: String, prompt: String) -> Self {
+        Self {
+            chat,
+            message: Some(message),
+            question: String::new(),
+            pending_prompt: Some(prompt),
+            waiting: None,
+            answer: None,
+            focus_question: false,
+        }
+    }
+
+    fn asking(chat: ChatId, message: Option<String>) -> Self {
+        Self {
+            chat,
+            message,
+            question: String::new(),
+            pending_prompt: None,
+            waiting: None,
+            answer: None,
+            focus_question: true,
+        }
+    }
+
+    fn loading(&self) -> bool {
+        self.waiting.is_some() || self.pending_prompt.is_some()
+    }
+}
+
+fn gemini_panel_id() -> egui::Id {
+    egui::Id::unique("gemini-panel")
+}
+
+fn open_gemini_panel(ctx: &egui::Context, panel: GeminiPanel) {
+    ctx.data_mut(|data| data.insert_temp(gemini_panel_id(), panel));
+    ctx.request_repaint();
+}
+
+/// The languages Translate works between: the interface language, and
+/// the other of Indonesian/English when the message is already in it.
+fn gemini_languages(locale: crate::i18n::Locale) -> (&'static str, &'static str) {
+    use crate::i18n::Locale;
+    match locale {
+        Locale::Indonesian | Locale::Javanese | Locale::Sundanese => ("Indonesian", "English"),
+        _ => ("English", "Indonesian"),
+    }
+}
+
+/// What Translate/Ask may send: the message's own words or caption.
+/// A location's coordinates and a contact's card are copyable, but they
+/// are not the reader's to hand to Google, so they are left out.
+fn translatable_text(content: &Content) -> Option<String> {
+    match content.effective() {
+        Content::Text { text, .. } | Content::Interactive { text, .. } => Some(text.clone()),
+        Content::Image { caption, .. }
+        | Content::Video { caption, .. }
+        | Content::Document { caption, .. } => caption.clone(),
+        _ => None,
+    }
+}
+
+/// Why Gemini gave no answer, in the reader's language, with Google's
+/// own words under it when it sent any.
+fn gemini_error_said(
+    locale: crate::i18n::Locale,
+    error: &crate::gemini::Error,
+) -> (String, Option<String>) {
+    use crate::gemini::Error;
+    use crate::i18n::gettext;
+    match error {
+        Error::Network => (
+            gettext(
+                locale,
+                "Could not reach Gemini. Check your connection and try again.",
+            )
+            .into_owned(),
+            None,
+        ),
+        Error::Http { status, message } => {
+            let said = match status {
+                400 | 401 | 403 => gettext(
+                    locale,
+                    "Gemini rejected the request (error {code}). Check that your API key is correct.",
+                ),
+                429 => gettext(
+                    locale,
+                    "Gemini is rate-limiting this key (error {code}). Wait a bit and try again.",
+                ),
+                _ => gettext(locale, "Gemini request failed (error {code})."),
+            }
+            .replace("{code}", &status.to_string());
+            (said, message.clone())
+        }
+        Error::Blocked => (
+            gettext(
+                locale,
+                "Gemini blocked this request, so there is no answer.",
+            )
+            .into_owned(),
+            None,
+        ),
+        Error::Empty => (
+            gettext(locale, "Gemini returned an empty answer. Try again.").into_owned(),
+            None,
+        ),
+        Error::BadResponse => (
+            gettext(locale, "Gemini sent a response We-App could not read.").into_owned(),
+            None,
+        ),
+    }
+}
+
+/// The floating Gemini panel over the chat: translate a message or ask
+/// a question, on the user's own key, with the answer staying in the
+/// panel until the reader copies it or puts it in the composer.
+fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let Some(mut panel) = ctx.data(|data| data.get_temp::<GeminiPanel>(gemini_panel_id())) else {
+        return;
+    };
+    if app.open_chat.as_deref() != Some(panel.chat.as_str()) {
+        ctx.data_mut(|data| data.remove::<GeminiPanel>(gemini_panel_id()));
+        return;
+    }
+    // Collect a finished answer.
+    if let Some(waiting) = &panel.waiting {
+        let received = waiting
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match received {
+            Some(Ok(answer)) => {
+                panel.answer = Some(answer);
+                panel.waiting = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                panel.answer = Some(Err(crate::gemini::Error::Network));
+                panel.waiting = None;
+            }
+            _ => ctx.request_repaint_after(Duration::from_millis(250)),
+        }
+    }
+    // Send a waiting prompt once a key exists. The key is read here, at
+    // the click's frame, and handed to the thread; it is never stored
+    // in the panel or written anywhere.
+    let key = app.settings.effective_gemini_key();
+    if panel.waiting.is_none()
+        && let Some(prompt) = panel.pending_prompt.take()
+    {
+        match &key {
+            Some(key) => {
+                let receiver = crate::gemini::ask(key.clone(), prompt, ctx.clone());
+                panel.waiting = Some(std::sync::Arc::new(std::sync::Mutex::new(Some(receiver))));
+            }
+            None => panel.pending_prompt = Some(prompt),
+        }
+    }
+
+    let palette = app.palette;
+    let locale = app.locale;
+    let screen = ctx.content_rect();
+    let width = 380.0_f32.min((screen.width() - 32.0).max(260.0));
+    let frame = Frame::new()
+        .fill(palette.overlay)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+        .inner_margin(Margin::same(14))
+        .shadow(palette.float_shadow());
+    let mut close = false;
+    egui::Window::new(crate::i18n::gettext(locale, "Ask Gemini"))
+        .id(egui::Id::unique("gemini-window"))
+        .title_bar(false)
+        .resizable(false)
+        .collapsible(false)
+        .order(egui::Order::Foreground)
+        .frame(frame)
+        .default_pos(pos2(
+            (screen.right() - width - 44.0).max(screen.left() + 8.0),
+            (screen.bottom() - 430.0).max(screen.top() + 8.0),
+        ))
+        .show(&ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                theme::icon(ui, Icon::MessageCircle, 17.0, palette.accent);
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "Ask Gemini"),
+                    theme::semibold(15.0),
+                    palette.text,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close |= theme::icon_button(
+                        ui,
+                        Icon::X,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(locale, "Close"),
+                    )
+                    .clicked();
+                });
+            });
+            ui.add_space(6.0);
+            if key.is_none() {
+                theme::paragraph(
+                    ui,
+                    crate::i18n::gettext(locale, "Fill in your Gemini API key first"),
+                    theme::semibold(13.5),
+                    palette.text,
+                );
+                ui.add_space(4.0);
+                theme::paragraph(
+                    ui,
+                    crate::i18n::gettext(
+                        locale,
+                        "Gemini here uses your own API key from Google AI Studio (aistudio.google.com). The key is stored only on this computer, and text is sent to Google only when you click Translate or Ask — nothing is sent automatically, and answers never go to the chat.",
+                    ),
+                    theme::regular(13.0),
+                    palette.secondary,
+                );
+                ui.add_space(10.0);
+                if theme::soft_button(
+                    ui,
+                    &palette,
+                    Some(Icon::Settings),
+                    &crate::i18n::gettext(locale, "Open Settings"),
+                    true,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::ToggleSettings);
+                    app.actions.push(Action::SearchSettings("Gemini".into()));
+                }
+                return;
+            }
+            if let Some(message) = &panel.message {
+                let shown: String = message.chars().take(220).collect();
+                let shown = if message.chars().count() > 220 {
+                    format!("{shown}…")
+                } else {
+                    shown
+                };
+                theme::paragraph(ui, shown, theme::regular(12.5), palette.secondary);
+                ui.add_space(8.0);
+            }
+            // Enter asks; Shift+Enter keeps writing.
+            let ask_by_enter = ui.memory(|memory| memory.has_focus(gemini_question_id()))
+                && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+            let field = ui.add(
+                egui::TextEdit::multiline(&mut panel.question)
+                    .id(gemini_question_id())
+                    .hint_text(crate::i18n::gettext(
+                        locale,
+                        "Type your question for Gemini…",
+                    ))
+                    .font(theme::regular(13.5))
+                    .text_color(palette.text)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2),
+            );
+            if panel.focus_question {
+                field.request_focus();
+                panel.focus_question = false;
+            }
+            ui.add_space(8.0);
+            let loading = panel.loading();
+            ui.horizontal(|ui| {
+                let can_ask = !loading && !panel.question.trim().is_empty();
+                if ui
+                    .add_enabled(
+                        can_ask,
+                        egui::Button::new(
+                            egui::RichText::new(crate::i18n::gettext(locale, "Ask"))
+                                .font(theme::semibold(13.0)),
+                        ),
+                    )
+                    .clicked()
+                    || (ask_by_enter && can_ask)
+                {
+                    panel.pending_prompt = Some(crate::gemini::ask_prompt(
+                        &panel.question,
+                        panel.message.as_deref(),
+                    ));
+                    panel.answer = None;
+                }
+                if let Some(message) = panel.message.clone()
+                    && ui
+                        .add_enabled(
+                            !loading,
+                            egui::Button::new(
+                                egui::RichText::new(crate::i18n::gettext(locale, "Translate"))
+                                    .font(theme::medium(13.0)),
+                            ),
+                        )
+                        .clicked()
+                {
+                    let (target, fallback) = gemini_languages(locale);
+                    panel.pending_prompt = Some(crate::gemini::translate_prompt(
+                        &message, target, fallback,
+                    ));
+                    panel.answer = None;
+                }
+                if loading {
+                    ui.spinner();
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Gemini is thinking…"),
+                        theme::regular(12.5),
+                        palette.secondary,
+                    );
+                }
+            });
+            if let Some(answer) = &panel.answer {
+                ui.add_space(10.0);
+                widgets::menu_separator(ui, &palette);
+                ui.add_space(8.0);
+                match answer {
+                    Ok(text) => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("gemini-answer")
+                            .max_height(240.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(text)
+                                            .font(theme::regular(13.5))
+                                            .color(palette.text),
+                                    )
+                                    .wrap()
+                                    .selectable(true),
+                                );
+                            });
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Copy),
+                                &crate::i18n::gettext(locale, "Copy"),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                app.actions.push(Action::CopyText(text.clone()));
+                            }
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::SquarePen),
+                                &crate::i18n::gettext(locale, "Insert into message box"),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                if !app.composer.is_empty() && !app.composer.ends_with('\n') {
+                                    app.composer.push('\n');
+                                }
+                                app.composer.push_str(text);
+                                app.focus_composer = true;
+                                close = true;
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        let (said, server_words) = gemini_error_said(locale, error);
+                        theme::paragraph(ui, said, theme::regular(13.0), palette.danger);
+                        if let Some(server_words) = server_words {
+                            ui.add_space(4.0);
+                            theme::paragraph(
+                                ui,
+                                server_words,
+                                theme::regular(12.0),
+                                palette.secondary,
+                            );
+                        }
+                    }
+                }
+            }
+            ui.add_space(10.0);
+            theme::paragraph(
+                ui,
+                crate::i18n::gettext(
+                    locale,
+                    "Answers stay in this panel — nothing is sent to the chat.",
+                ),
+                theme::regular(11.5),
+                palette.secondary,
+            );
+        });
+    // No Escape handling of its own: Escape belongs to the chat, and
+    // leaving the chat drops the panel above.
+    if close {
+        ctx.data_mut(|data| data.remove::<GeminiPanel>(gemini_panel_id()));
+    } else {
+        ctx.data_mut(|data| data.insert_temp(gemini_panel_id(), panel));
+    }
+}
+
+fn gemini_question_id() -> egui::Id {
+    egui::Id::unique("gemini-question")
 }
 
 /// Offers a refused voice message for another try, or to discard it.
@@ -9413,6 +9854,8 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Select"),
         gettext(locale, "Copy link"),
         gettext(locale, "Copy text"),
+        gettext(locale, "Translate with Gemini"),
+        gettext(locale, "Ask Gemini"),
         gettext(locale, "Salin tautan pesan"),
         gettext(locale, "Edit"),
         gettext(locale, "Delete for everyone"),
@@ -9938,6 +10381,41 @@ fn context_menu(
     {
         let mentions = mentions_of(view, message);
         actions.push(Action::CopyText(markup::plain(&text, &mentions)));
+    }
+    // Gemini, on the user's own key and only on this click: the answer
+    // opens in a floating panel over the chat, never in the chat. From
+    // the starred list the chat is not on screen, so neither is offered.
+    if !matches!(origin, MenuOrigin::List)
+        && let Some(text) = translatable_text(&message.content)
+    {
+        let mentions = mentions_of(view, message);
+        let text = markup::plain(&text, &mentions);
+        if !text.trim().is_empty() {
+            if widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::MessageCircle),
+                &crate::i18n::gettext(view.locale, "Translate with Gemini"),
+            ) {
+                let (target, fallback) = gemini_languages(view.locale);
+                open_gemini_panel(
+                    ui.ctx(),
+                    GeminiPanel::translating(
+                        chat.clone(),
+                        text.clone(),
+                        crate::gemini::translate_prompt(&text, target, fallback),
+                    ),
+                );
+            }
+            if widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::MessageCircle),
+                &crate::i18n::gettext(view.locale, "Ask Gemini"),
+            ) {
+                open_gemini_panel(ui.ctx(), GeminiPanel::asking(chat.clone(), Some(text)));
+            }
+        }
     }
     // This message's own link, Telegram style: pasted into any chat here,
     // clicking it opens this chat at this message. It names the chat and

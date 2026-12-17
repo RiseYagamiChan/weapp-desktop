@@ -87,8 +87,10 @@ pub struct Release {
     pub version: String,
     pub url: String,
     pub published_at: Option<String>,
-    /// This release's own "Yang baru" lines, parsed from its GitHub
-    /// release notes, so the popup never shows an older release's list.
+    /// This release's own "Yang baru" lines, so the popup never shows
+    /// an older release's list: parsed from its GitHub release body,
+    /// or — when that body is the workflow's generic placeholder —
+    /// fetched from `RELEASE_NOTES.md` at the release's tag.
     pub notes: Vec<String>,
 }
 
@@ -99,8 +101,9 @@ pub struct Release {
 /// count, so download links or other lists the release page adds
 /// below it never leak into the popup. A body with no such heading
 /// keeps the old reading — every bullet — and a body with no bullets
-/// at all (the generic "Update We-App…" placeholder) yields none,
-/// which is what sends the popup to its bundled fallback.
+/// at all (the generic "Update We-App…" placeholder the release
+/// workflow publishes) yields none, which is what sends the check to
+/// the `RELEASE_NOTES.md` committed at the release's tag.
 pub fn notes_from_body(body: &str) -> Vec<String> {
     let bullet = |line: &str| {
         let line = line.trim();
@@ -126,6 +129,57 @@ pub fn notes_from_body(body: &str) -> Vec<String> {
         lines.collect()
     };
     section.into_iter().filter_map(bullet).take(20).collect()
+}
+
+/// The version a `RELEASE_NOTES.md` declares in its "Yang baru"
+/// heading (`Yang baru di We-App v0.24.1:`), when it declares one.
+/// Shared by the popup's bundled-notes fallback and the fetched-notes
+/// check below, so both judge a notes file the same way.
+pub fn notes_declared_version(notes: &str) -> Option<String> {
+    notes
+        .lines()
+        .find(|line| {
+            line.trim()
+                .trim_start_matches('#')
+                .trim()
+                .to_lowercase()
+                .starts_with("yang baru")
+        })?
+        .split_whitespace()
+        .find_map(|word| {
+            let version = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+            let version = version.strip_prefix('v').unwrap_or(version);
+            (version.chars().next().is_some_and(|c| c.is_ascii_digit()) && version.contains('.'))
+                .then(|| version.to_owned())
+        })
+}
+
+/// Where the `RELEASE_NOTES.md` committed at a release's tag lives.
+/// The release workflow writes only a generic body, and the running
+/// build's bundled notes describe its own (older) version, so this
+/// file — tagged with the release itself — is the one place the new
+/// version's real "Yang baru" list can be read from. `None` for a
+/// version that could not be a plain tag name, so a malformed tag
+/// never turns into a request for some other path.
+fn release_notes_url(version: &str) -> Option<String> {
+    let plain = !version.is_empty()
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    plain.then(|| format!("https://raw.githubusercontent.com/{REPO}/v{version}/RELEASE_NOTES.md"))
+}
+
+/// Notes from a fetched `RELEASE_NOTES.md`, accepted only when the
+/// file declares the very version being offered. A tag whose notes
+/// file still names the previous release (committed late, or the tag
+/// moved) yields none, and the popup keeps its honest fallback
+/// instead of dressing the old list as the new one.
+fn notes_from_fetched(fetched: &str, version: &str) -> Vec<String> {
+    if notes_declared_version(fetched).as_deref() == Some(version) {
+        notes_from_body(fetched)
+    } else {
+        Vec::new()
+    }
 }
 
 /// Where an update comes from. Only GitHub exists; the type stays so
@@ -299,13 +353,56 @@ impl Updater {
     /// the Windows executable. A release without the asset is not an
     /// update the app can install, so it is not offered.
     pub fn check(&self) -> anyhow::Result<Option<Release>> {
-        let Some(release) = self.latest_release()? else {
+        let Some(mut release) = self.latest_release()? else {
             return Ok(None);
         };
         if !is_newer(&release.version, env!("CARGO_PKG_VERSION")) {
             return Ok(None);
         }
+        // The workflow's generic release body carries no notes, and
+        // this build's bundled notes name this build, not the new
+        // one — so read the new release's own `RELEASE_NOTES.md` at
+        // its tag. Only for a release actually being offered, and
+        // only when the body gave nothing: a real body still wins.
+        if release.notes.is_empty() {
+            release.notes = self.fetched_notes(&release.version);
+        }
         Ok(Some(release))
+    }
+
+    /// The "Yang baru" lines from `RELEASE_NOTES.md` at the release's
+    /// tag, through the same proxy-aware client as the check itself.
+    /// Any failure — offline, no such file, a notes file naming a
+    /// different version — is simply no notes: the popup then shows
+    /// its bundled fallback or the release-notes link, exactly as
+    /// before, and the update itself is never held up by its notes.
+    fn fetched_notes(&self, version: &str) -> Vec<String> {
+        let Some(url) = release_notes_url(version) else {
+            return Vec::new();
+        };
+        let fetched = (|| -> anyhow::Result<String> {
+            let mut response = self
+                .client
+                .get(&url)
+                .timeout(Duration::from_secs(10))
+                .send()?
+                .error_for_status()?;
+            // The notes file is a page of bullets; anything far
+            // larger is not it, whatever answered.
+            let mut text = String::new();
+            response
+                .by_ref()
+                .take(256 * 1024)
+                .read_to_string(&mut text)?;
+            Ok(text)
+        })();
+        match fetched {
+            Ok(text) => notes_from_fetched(&text, version),
+            Err(error) => {
+                log::info!("update notes for {version} could not be fetched: {error}");
+                Vec::new()
+            }
+        }
     }
 
     fn latest_release(&self) -> anyhow::Result<Option<Release>> {
@@ -489,6 +586,46 @@ mod tests {
     #[test]
     fn bullets_without_a_heading_still_count() {
         assert_eq!(notes_from_body("- Satu\n- Dua\n"), ["Satu", "Dua"]);
+    }
+
+    #[test]
+    fn the_notes_file_declares_its_version_in_the_heading() {
+        assert_eq!(
+            notes_declared_version("Yang baru di We-App v0.24.1:\n\n- Satu\n").as_deref(),
+            Some("0.24.1")
+        );
+        assert_eq!(
+            notes_declared_version("Yang baru di versi ini:\n\n- Satu\n"),
+            None
+        );
+        assert_eq!(notes_declared_version("- Satu\n"), None);
+    }
+
+    #[test]
+    fn fetched_notes_come_from_the_release_tag() {
+        assert_eq!(
+            release_notes_url("0.24.1").as_deref(),
+            Some(
+                "https://raw.githubusercontent.com/RiseYagamiChan/weapp-desktop/v0.24.1/RELEASE_NOTES.md"
+            )
+        );
+        // A version that is not a plain tag name never becomes a path.
+        assert_eq!(release_notes_url(""), None);
+        assert_eq!(release_notes_url("../main"), None);
+        assert_eq!(release_notes_url("0.24.1/RELEASE_NOTES.md"), None);
+    }
+
+    /// The fetched file stands in for the generic release body only
+    /// when it names the version being offered — the 0.24.0 popup
+    /// offering 0.24.1 must show 0.24.1's list, and a notes file
+    /// still naming 0.24.0 must show nothing rather than the old list.
+    #[test]
+    fn fetched_notes_must_declare_the_offered_version() {
+        let fetched = "Yang baru di We-App v0.24.1:\n\n- Satu\n- Dua\n";
+        assert_eq!(notes_from_fetched(fetched, "0.24.1"), ["Satu", "Dua"]);
+        assert!(notes_from_fetched(fetched, "0.24.2").is_empty());
+        assert!(notes_from_fetched("Yang baru:\n\n- Satu\n", "0.24.1").is_empty());
+        assert!(notes_from_fetched("", "0.24.1").is_empty());
     }
 
     #[test]

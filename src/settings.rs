@@ -759,6 +759,10 @@ pub struct Settings {
     pub reaction_emoji: Vec<(String, u32)>,
     /// User GIPHY API key. Empty uses the optional built-in key.
     pub giphy_key: String,
+    /// The user's own Gemini API key, for Translate and Ask Gemini.
+    /// Empty turns both off; there is no built-in key, and text goes to
+    /// Google only when the user clicks one of them. Never logged.
+    pub gemini_key: String,
     /// Keep the app linked in the tray when the window closes. On macOS,
     /// where a closed ZapFast always stays in the Dock, whether it has a
     /// menu-bar item.
@@ -1008,6 +1012,7 @@ impl Default for Settings {
             recent_emoji: Vec::new(),
             reaction_emoji: Vec::new(),
             giphy_key: String::new(),
+            gemini_key: String::new(),
             keep_running_in_background: true,
             notifications: true,
             notification_content: true,
@@ -1093,6 +1098,14 @@ impl Settings {
             .map(str::trim)
             .filter(|key| !key.is_empty())
             .map(str::to_owned)
+    }
+
+    /// The user's own Gemini key, trimmed, or `None` when they have not
+    /// filled one in. Unlike GIPHY there is no built-in fallback: the
+    /// key, the quota and the bill are the user's own.
+    pub fn effective_gemini_key(&self) -> Option<String> {
+        let own = self.gemini_key.trim();
+        (!own.is_empty()).then(|| own.to_owned())
     }
 
     /// The remembered window geometry for the next window. A size or
@@ -2138,6 +2151,23 @@ mod giphy_tests {
             .filter(|key| !key.is_empty())
             .map(str::to_owned);
         assert_eq!(settings.effective_giphy_key(), expected);
+    }
+
+    #[test]
+    fn the_gemini_key_is_the_users_own_or_nothing() {
+        let settings = Settings {
+            gemini_key: "  abc  ".into(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.effective_gemini_key().as_deref(), Some("abc"));
+        let settings = Settings {
+            gemini_key: "   ".into(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.effective_gemini_key(), None);
+        // A settings file from before the key existed still loads.
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(older.effective_gemini_key(), None);
     }
 
     #[test]

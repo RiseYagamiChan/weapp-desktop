@@ -42,6 +42,22 @@ pub(super) fn forwarded(base: &wa::Message) -> Option<&wa::Message> {
 
 /// A rich response as the text it reads as.
 pub(super) fn content(reply: &AIRichResponseMessage) -> Content {
+    // The unified response (the newer Muse/Meta AI shape), or the copy
+    // of it kept for the original recipient. Parsed even when the
+    // submessages already read as text: an approval card could ride
+    // beside readable words, and its shape is exactly what the log
+    // below exists to capture.
+    let unified: Vec<serde_json::Value> = [
+        reply.unified_response.as_option(),
+        reply.original_recipient_metadata.as_option(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|unified| unified.data.as_deref().and_then(unified_json))
+    .collect();
+    for json in &unified {
+        note_interactive_primitives(json);
+    }
     let parts: Vec<String> = reply.submessages.iter().filter_map(part).collect();
     if !parts.is_empty() {
         return Content::Text {
@@ -50,16 +66,9 @@ pub(super) fn content(reply: &AIRichResponseMessage) -> Content {
         };
     }
     // No readable submessages: the answer may live only in the unified
-    // response (the newer Muse/Meta AI shape), or in the copy of it kept
-    // for the original recipient.
-    for unified in [
-        reply.unified_response.as_option(),
-        reply.original_recipient_metadata.as_option(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if let Some(text) = unified.data.as_deref().and_then(unified_text) {
+    // response.
+    for json in &unified {
+        if let Some(text) = unified_text(json) {
             return Content::Text {
                 text,
                 preview: None,
@@ -71,52 +80,26 @@ pub(super) fn content(reply: &AIRichResponseMessage) -> Content {
     }
 }
 
-/// The text of a unified response body: JSON, raw or base64-encoded,
-/// holding `sections` of view models whose primitives carry the words.
-/// Unknown primitives are skipped, never guessed at; a body with no
-/// readable text at all is `None`, so the placeholder still shows.
-fn unified_text(data: &[u8]) -> Option<String> {
+/// A unified response body as JSON: raw, or base64-encoded.
+fn unified_json(data: &[u8]) -> Option<serde_json::Value> {
     use base64::Engine;
-    let json: serde_json::Value = serde_json::from_slice(data).ok().or_else(|| {
+    serde_json::from_slice(data).ok().or_else(|| {
         let text = std::str::from_utf8(data).ok()?.trim();
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(text)
             .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(text))
             .ok()?;
         serde_json::from_slice(&decoded).ok()
-    })?;
-    // An approval card (Muse asking before it acts) would ride in
-    // here as a primitive this reader does not know, and its reply
-    // protocol is not in the pinned library: standard interactive
-    // buttons already work through `interactive`, but inventing an
-    // answer for an unknown primitive could approve the wrong thing.
-    // Name the interactive-looking types in the log (schema names
-    // only, never the words) so a real card can be recognised and
-    // wired from evidence instead of guessed at.
-    let mut kinds = std::collections::BTreeSet::new();
-    collect_kinds(&json, &mut kinds);
-    let interactive: Vec<&str> = kinds
-        .iter()
-        .map(String::as_str)
-        .filter(|kind| {
-            let kind = kind.to_ascii_lowercase();
-            [
-                "button",
-                "action",
-                "approval",
-                "permission",
-                "interactive",
-                "card",
-            ]
-            .iter()
-            .any(|word| kind.contains(word))
-        })
-        .collect();
-    if !interactive.is_empty() {
-        log::info!("bot reply carries interactive primitives: {interactive:?}");
-    }
+    })
+}
+
+/// The text of a unified response: `sections` of view models whose
+/// primitives carry the words. Unknown primitives are skipped, never
+/// guessed at; a body with no readable text at all is `None`, so the
+/// placeholder still shows.
+fn unified_text(json: &serde_json::Value) -> Option<String> {
     let mut parts = Vec::new();
-    collect_unified(&json, &mut parts);
+    collect_unified(json, &mut parts);
     // The same words can ride twice (a section and its embedded screen);
     // keep the first copy of each part, in order.
     let mut seen = std::collections::HashSet::new();
@@ -124,24 +107,108 @@ fn unified_text(data: &[u8]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
-/// Every `__typename` in a unified response, for the log above.
-fn collect_kinds(value: &serde_json::Value, kinds: &mut std::collections::BTreeSet<String>) {
-    match value {
-        serde_json::Value::Array(items) => {
-            for item in items {
-                collect_kinds(item, kinds);
+/// Whether a primitive's type name looks like something the person is
+/// meant to tap or decide on, rather than read.
+fn interactive_kind(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    [
+        "button",
+        "action",
+        "approval",
+        "approve",
+        "permission",
+        "consent",
+        "confirm",
+        "authorize",
+        "interactive",
+        "card",
+        "choice",
+        "cta",
+    ]
+    .iter()
+    .any(|word| kind.contains(word))
+}
+
+/// The interactive-looking primitives in a unified response, by type
+/// name, each with the field names it carries. Schema only — type and
+/// field names, never a value — so the log can show what a real
+/// approval card is made of (does it carry an id? an action?) without
+/// carrying anyone's words. A field name that is not a plain
+/// identifier is dropped: it could be content used as a key.
+fn interactive_shapes(
+    value: &serde_json::Value,
+) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+    fn walk(
+        value: &serde_json::Value,
+        shapes: &mut std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    ) {
+        match value {
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    walk(item, shapes);
+                }
             }
+            serde_json::Value::Object(map) => {
+                if let Some(kind) = map.get("__typename").and_then(|kind| kind.as_str())
+                    && interactive_kind(kind)
+                {
+                    let fields = shapes.entry(kind.to_owned()).or_default();
+                    fields.extend(
+                        map.keys()
+                            .filter(|key| {
+                                key.len() <= 64
+                                    && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                            })
+                            .cloned(),
+                    );
+                }
+                for child in map.values() {
+                    walk(child, shapes);
+                }
+            }
+            _ => {}
         }
-        serde_json::Value::Object(map) => {
-            if let Some(kind) = map.get("__typename").and_then(|kind| kind.as_str()) {
-                kinds.insert(kind.to_owned());
-            }
-            for child in map.values() {
-                collect_kinds(child, kinds);
-            }
-        }
-        _ => {}
     }
+    let mut shapes = std::collections::BTreeMap::new();
+    walk(value, &mut shapes);
+    shapes
+}
+
+/// Logs each distinct interactive shape a bot reply carries, once per
+/// run, and says whether this call logged. An approval card (Muse
+/// asking before it acts) would ride in the unified response as a
+/// primitive this reader does not know, and neither its format nor
+/// its reply protocol is in the pinned library — the unified
+/// response is opaque `bytes` there, with no GenAI schema at all.
+/// Standard interactive buttons already work through `interactive`,
+/// but inventing an answer for an unknown primitive could approve
+/// the wrong thing, so until a real card's shape is on record here,
+/// the card reads as text and the decision stays on the phone.
+fn note_interactive_primitives(json: &serde_json::Value) -> bool {
+    let shapes = interactive_shapes(json);
+    if shapes.is_empty() {
+        return false;
+    }
+    let signature = shapes
+        .iter()
+        .map(|(kind, fields)| {
+            format!(
+                "{kind}{{{}}}",
+                fields.iter().cloned().collect::<Vec<_>>().join(",")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    static LOGGED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let mut logged = LOGGED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !logged.insert(signature.clone()) {
+        return false;
+    }
+    log::info!("bot reply carries interactive primitives: {signature}");
+    true
 }
 
 /// Walks a unified response collecting readable text in document order:
@@ -575,5 +642,59 @@ mod tests {
             proto
         };
         assert_eq!(classify(&key_share), None);
+    }
+
+    /// The evidence log names an interactive primitive's type and
+    /// fields — what wiring a real approval card would need — and
+    /// nothing else: no label, no id value, no words.
+    #[test]
+    fn interactive_shapes_name_types_and_fields_never_values() {
+        let json = serde_json::json!({
+            "sections": [
+                {"__typename": "GenAIMarkdownTextUXPrimitive", "text": "Boleh kulakukan?"},
+                {"__typename": "GenAIApprovalCardUXPrimitive",
+                 "action_id": "rahasia-123",
+                 "buttons": [
+                    {"__typename": "GenAIButtonUXPrimitive", "label": "Izinkan"},
+                    {"__typename": "GenAIButtonUXPrimitive", "label": "Tolak",
+                     "kunci dengan spasi": "bukan nama field"},
+                 ]},
+            ],
+        });
+        let shapes = interactive_shapes(&json);
+        assert_eq!(
+            shapes.keys().cloned().collect::<Vec<_>>(),
+            ["GenAIApprovalCardUXPrimitive", "GenAIButtonUXPrimitive"]
+        );
+        assert!(shapes["GenAIApprovalCardUXPrimitive"].contains("action_id"));
+        assert!(shapes["GenAIButtonUXPrimitive"].contains("label"));
+        assert!(!shapes["GenAIButtonUXPrimitive"].contains("kunci dengan spasi"));
+        let logged = format!("{shapes:?}");
+        assert!(!logged.contains("rahasia-123"));
+        assert!(!logged.contains("Izinkan"));
+        assert!(!logged.contains("Boleh kulakukan"));
+    }
+
+    #[test]
+    fn a_plain_text_reply_has_no_interactive_shape_to_log() {
+        let json = serde_json::json!({
+            "sections": [
+                {"__typename": "GenAIMarkdownTextUXPrimitive", "text": "Halo"},
+            ],
+        });
+        assert!(interactive_shapes(&json).is_empty());
+        assert!(!note_interactive_primitives(&json));
+    }
+
+    /// Each distinct shape logs once per run, however often history
+    /// replay classifies the same card again.
+    #[test]
+    fn an_interactive_shape_logs_once() {
+        let json = serde_json::json!({
+            "__typename": "GenAIConsentCardTestOnlyPrimitive",
+            "request_id": "fixture",
+        });
+        assert!(note_interactive_primitives(&json));
+        assert!(!note_interactive_primitives(&json));
     }
 }

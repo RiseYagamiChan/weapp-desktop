@@ -6054,3 +6054,84 @@ msgstr "Blur di belakang menu pesan"
 
 msgid "Right-click or long-press a message and the chat behind its menu blurs, iPhone style. The message and menu stay sharp."
 msgstr "Klik kanan atau tekan lama pesan, lalu chat di belakang menunya menjadi blur ala iPhone. Pesan dan menunya tetap tajam."
+
+msgid "Voice effect"
+msgstr "Efek suara"
+
+msgid "Voice effect: {name}"
+msgstr "Efek suara: {name}"
+
+msgid "Normal voice"
+msgstr "Suara normal"
+
+msgid "Male voice"
+msgstr "Suara pria"
+
+msgid "Female voice"
+msgstr "Suara wanita"
+
+msgid "Child voice"
+msgstr "Suara anak"
+
+msgid "Gemini API key"
+msgstr "Kunci API Gemini"
+
+msgid "Your own key from Google AI Studio (aistudio.google.com), for Translate and Ask Gemini on a message. It is stored only on this computer. Text is sent to Google only when you click one of those — never automatically — and the answer is shown to you only, never sent to the chat."
+msgstr "Kunci milikmu sendiri dari Google AI Studio (aistudio.google.com), untuk Terjemahkan dan Tanya Gemini pada pesan. Kunci ini hanya disimpan di komputer ini. Teks hanya dikirim ke Google saat kamu mengeklik salah satunya — tidak pernah otomatis — dan jawabannya hanya ditampilkan ke kamu, tidak pernah dikirim ke chat."
+
+msgid "Paste your Gemini API key"
+msgstr "Tempel kunci API Gemini kamu"
+
+msgid "Translate with Gemini"
+msgstr "Terjemahkan dengan Gemini"
+
+msgid "Ask Gemini"
+msgstr "Tanya Gemini"
+
+msgid "Fill in your Gemini API key first"
+msgstr "Isi dulu kunci API Gemini kamu"
+
+msgid "Gemini here uses your own API key from Google AI Studio (aistudio.google.com). The key is stored only on this computer, and text is sent to Google only when you click Translate or Ask — nothing is sent automatically, and answers never go to the chat."
+msgstr "Gemini di sini memakai kunci API milikmu sendiri dari Google AI Studio (aistudio.google.com). Kuncinya hanya disimpan di komputer ini, dan teks hanya dikirim ke Google saat kamu mengeklik Terjemahkan atau Tanya — tidak ada yang dikirim otomatis, dan jawaban tidak pernah masuk ke chat."
+
+msgid "Open Settings"
+msgstr "Buka Pengaturan"
+
+msgid "Type your question for Gemini…"
+msgstr "Tulis pertanyaanmu untuk Gemini…"
+
+msgid "Ask"
+msgstr "Tanya"
+
+msgid "Translate"
+msgstr "Terjemahkan"
+
+msgid "Gemini is thinking…"
+msgstr "Gemini lagi mikir…"
+
+msgid "Insert into message box"
+msgstr "Masukkan ke kotak pesan"
+
+msgid "Answers stay in this panel — nothing is sent to the chat."
+msgstr "Jawaban tetap di panel ini — tidak ada yang dikirim ke chat."
+
+msgid "Could not reach Gemini. Check your connection and try again."
+msgstr "Gemini tidak bisa dihubungi. Periksa koneksimu lalu coba lagi."
+
+msgid "Gemini rejected the request (error {code}). Check that your API key is correct."
+msgstr "Gemini menolak permintaan ini (error {code}). Periksa lagi kunci API kamu, sudah benar belum."
+
+msgid "Gemini is rate-limiting this key (error {code}). Wait a bit and try again."
+msgstr "Gemini lagi membatasi kunci ini (error {code}). Tunggu sebentar lalu coba lagi."
+
+msgid "Gemini request failed (error {code})."
+msgstr "Permintaan ke Gemini gagal (error {code})."
+
+msgid "Gemini blocked this request, so there is no answer."
+msgstr "Gemini memblokir permintaan ini, jadi tidak ada jawabannya."
+
+msgid "Gemini returned an empty answer. Try again."
+msgstr "Jawaban dari Gemini kosong. Coba lagi ya."
+
+msgid "Gemini sent a response We-App could not read."
+msgstr "Gemini mengirim respons yang tidak bisa dibaca We-App."

@@ -988,6 +988,11 @@ pub struct App {
     /// Whether the full call screen is put aside so a chat can be read while
     /// the call runs. The call itself is untouched; a bar offers the way back.
     pub call_surface_hidden: bool,
+    /// The voice effect on the outgoing microphone, chosen from the call
+    /// window. Kept here for the session and mirrored into
+    /// `call_audio::voice_effect`, which the microphone thread reads; not
+    /// a setting, so a fresh start is always the normal voice.
+    pub call_voice_effect: crate::call_audio::VoiceEffect,
     /// Whether the call surface has taken the whole screen. A window state:
     /// leaving it never touches the call, and a call that ends puts the
     /// window back itself.
@@ -1946,6 +1951,7 @@ impl App {
             call_devices: crate::calls::DeviceList::default(),
             call_device_menu_open: false,
             call_surface_hidden: false,
+            call_voice_effect: crate::call_audio::VoiceEffect::Normal,
             call_fullscreen: false,
             video_fullscreen: false,
             call_notified: None,

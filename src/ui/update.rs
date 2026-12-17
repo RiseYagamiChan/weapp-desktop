@@ -34,34 +34,17 @@ fn entrance(ctx: &egui::Context) -> f32 {
 }
 
 /// This build's own release notes, embedded from `RELEASE_NOTES.md` —
-/// the one file the coordinator edits per release, and the same file
-/// the release workflow publishes as the GitHub release body. There
-/// is no second, hand-copied list in the code to drift out of date.
+/// the one file the coordinator edits per release. There is no
+/// second, hand-copied list in the code to drift out of date. The
+/// offered release's notes normally arrive with the update check
+/// (its body, else the same file fetched at its tag; see
+/// `updates::Updater::check`); this bundled copy is only the last
+/// resort below.
 const BUNDLED_NOTES: &str = include_str!("../../RELEASE_NOTES.md");
 
-/// The version `RELEASE_NOTES.md` declares in its "Yang baru" heading
-/// (`Yang baru di We-App v0.23.9:`), when it declares one.
-fn bundled_notes_version(notes: &str) -> Option<String> {
-    notes
-        .lines()
-        .find(|line| {
-            line.trim()
-                .trim_start_matches('#')
-                .trim()
-                .to_lowercase()
-                .starts_with("yang baru")
-        })?
-        .split_whitespace()
-        .find_map(|word| {
-            let version = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
-            let version = version.strip_prefix('v').unwrap_or(version);
-            (version.chars().next().is_some_and(|c| c.is_ascii_digit()) && version.contains('.'))
-                .then(|| version.to_owned())
-        })
-}
-
-/// The bundled fallback lines for the release being offered, when the
-/// GitHub release body carried no "Yang baru" bullets of its own.
+/// The bundled fallback lines for the release being offered, when
+/// neither its GitHub release body nor the `RELEASE_NOTES.md` at its
+/// tag carried "Yang baru" bullets for it.
 ///
 /// The fallback shows only when the bundled notes declare the very
 /// version being offered. A running build's bundled notes describe
@@ -70,7 +53,7 @@ fn bundled_notes_version(notes: &str) -> Option<String> {
 /// When they do not match, the popup says so plainly and points at
 /// the release notes link instead of inventing a list.
 fn fallback_lines(release_version: &str) -> Vec<String> {
-    if bundled_notes_version(BUNDLED_NOTES).as_deref() == Some(release_version) {
+    if crate::updates::notes_declared_version(BUNDLED_NOTES).as_deref() == Some(release_version) {
         crate::updates::notes_from_body(BUNDLED_NOTES)
     } else {
         Vec::new()
@@ -166,11 +149,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 .max_height(list_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-            // This release's notes come from its GitHub release body,
-            // so each update shows only its own "Yang baru". When the
-            // body has no bullets yet, the bundled fallback for this
-            // version shows (see `fallback_lines`); never an older
-            // version's list dressed as this one's.
+            // This release's notes come with the update check — its
+            // GitHub release body, or the `RELEASE_NOTES.md` at its
+            // tag when that body is generic — so each update shows
+            // only its own "Yang baru". When neither carried bullets,
+            // the bundled fallback for this version shows (see
+            // `fallback_lines`); never an older version's list dressed
+            // as this one's.
             let fallback = fallback_lines(&release.version);
             let lines: Vec<String> = if release.notes.is_empty() {
                 if fallback.is_empty() {
@@ -341,19 +326,7 @@ fn message(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{bundled_notes_version, fallback_lines};
-
-    #[test]
-    fn the_bundled_notes_declare_their_version() {
-        assert_eq!(
-            bundled_notes_version("Yang baru di We-App v0.24.0:\n\n- Satu\n").as_deref(),
-            Some("0.24.0")
-        );
-        assert_eq!(
-            bundled_notes_version("Yang baru di versi ini:\n\n- Satu\n"),
-            None
-        );
-    }
+    use super::fallback_lines;
 
     /// The fallback is this build's own list: it may only stand in for
     /// the version it declares, never for a different release.
