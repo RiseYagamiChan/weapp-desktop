@@ -1,7 +1,7 @@
-//! The in-app PDF viewer: a document's pages as readable text, with
-//! Save and Open externally beside them for the file as it really
-//! looks. Extraction is text only (see `crate::pdf`), so the viewer
-//! says that plainly instead of pretending to be the page.
+//! The in-app PDF viewer: a document's pages rendered as they really
+//! look (see `crate::pdf`), with Save and Open externally beside
+//! them. A page the renderer cannot draw falls back to its extracted
+//! text, and the viewer says so instead of showing a blank sheet.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke};
 
@@ -23,8 +23,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if viewer.poll() {
         ctx.request_repaint();
     }
-    if viewer.pages.is_none() {
-        // The extraction thread answers once; keep asking until it does.
+    if viewer.busy() {
+        // The render thread answers once per page; keep asking until
+        // it does, so the page lands without a click.
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
     }
     let palette = app.palette;
@@ -225,10 +226,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     });
                 });
 
-            // The page itself, on its own sheet so it reads as a page
-            // and not as another chat bubble.
+            // The page itself, rendered as it really looks, centred
+            // on its own sheet. Zoom widens it past the viewer and
+            // the scroll area pans; a page that did not render shows
+            // its extracted text instead of a blank sheet.
             let body_height = (height - 118.0).max(160.0);
-            egui::ScrollArea::vertical()
+            egui::ScrollArea::both()
                 .id_salt(("pdf-page", viewer.page))
                 .max_height(body_height)
                 .auto_shrink([false, false])
@@ -236,65 +239,107 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     Frame::new()
                         .inner_margin(Margin::symmetric(18, 14))
                         .show(ui, |ui| {
-                            ui.set_width(width - 36.0);
-                            match &viewer.pages {
-                                None => {
-                                    ui.horizontal(|ui| {
-                                        theme::spinner(ui, 16.0, palette.accent);
-                                        theme::text(
-                                            ui,
-                                            gettext(locale, "Reading the PDF…"),
-                                            theme::regular(13.5),
-                                            palette.secondary,
+                            let sheet = (width - 36.0).max(200.0);
+                            ui.set_min_width(sheet);
+                            if let Some((page, image)) = &viewer.image
+                                && *page == viewer.page
+                            {
+                                let size = image.resolution();
+                                if viewer
+                                    .texture
+                                    .as_ref()
+                                    .is_none_or(|(at, _)| *at != viewer.page)
+                                {
+                                    let texture = ui.ctx().load_texture(
+                                        format!("pdf-page-{}", viewer.page),
+                                        image.clone(),
+                                        egui::TextureOptions::LINEAR,
+                                    );
+                                    viewer.texture = Some((viewer.page, texture));
+                                }
+                                if let Some((_, texture)) = &viewer.texture {
+                                    let shown = (sheet * viewer.zoom).max(120.0);
+                                    let ratio = size[1] as f32 / size[0].max(1) as f32;
+                                    ui.vertical_centered(|ui| {
+                                        ui.add(
+                                            egui::Image::new(egui::load::SizedTexture::new(
+                                                texture.id(),
+                                                egui::vec2(shown, shown * ratio),
+                                            ))
+                                            .corner_radius(4),
                                         );
                                     });
                                 }
-                                Some(Err(error)) => {
-                                    theme::paragraph(
+                            } else if viewer.render_error.is_none() {
+                                ui.horizontal(|ui| {
+                                    theme::spinner(ui, 16.0, palette.accent);
+                                    theme::text(
                                         ui,
-                                        gettext(locale, "Could not read this PDF: {error}")
-                                            .replace("{error}", error),
+                                        gettext(locale, "Reading the PDF…"),
                                         theme::regular(13.5),
-                                        palette.danger,
+                                        palette.secondary,
                                     );
-                                }
-                                Some(Ok(pages)) => {
-                                    let text = pages
-                                        .get(viewer.page)
-                                        .map(String::as_str)
-                                        .unwrap_or_default();
-                                    if text.trim().is_empty() {
+                                });
+                            } else {
+                                match &viewer.pages {
+                                    None => {
+                                        ui.horizontal(|ui| {
+                                            theme::spinner(ui, 16.0, palette.accent);
+                                            theme::text(
+                                                ui,
+                                                gettext(locale, "Reading the PDF…"),
+                                                theme::regular(13.5),
+                                                palette.secondary,
+                                            );
+                                        });
+                                    }
+                                    Some(Err(error)) => {
                                         theme::paragraph(
                                             ui,
-                                            gettext(
-                                                locale,
-                                                "This page has no text We-App can read. \
-                                                 Save it or open it in another app to see \
-                                                 it as it looks.",
-                                            ),
+                                            gettext(locale, "Could not read this PDF: {error}")
+                                                .replace("{error}", error),
                                             theme::regular(13.5),
-                                            palette.secondary,
+                                            palette.danger,
                                         );
-                                    } else {
-                                        Frame::new()
-                                            .fill(palette.bubble_in)
-                                            .stroke(Stroke::new(1.0, palette.outline))
-                                            .corner_radius(CornerRadius::same(10))
-                                            .inner_margin(Margin::symmetric(22, 18))
-                                            .show(ui, |ui| {
-                                                ui.set_width(width - 80.0);
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(text)
-                                                            .font(theme::regular(
-                                                                14.0 * viewer.zoom,
-                                                            ))
-                                                            .color(palette.text),
-                                                    )
-                                                    .wrap()
-                                                    .selectable(true),
-                                                );
-                                            });
+                                    }
+                                    Some(Ok(pages)) => {
+                                        let text = pages
+                                            .get(viewer.page)
+                                            .map(String::as_str)
+                                            .unwrap_or_default();
+                                        if text.trim().is_empty() {
+                                            theme::paragraph(
+                                                ui,
+                                                gettext(
+                                                    locale,
+                                                    "This page could not be drawn or read. \
+                                                     Save it or open it in another app to see \
+                                                     it as it looks.",
+                                                ),
+                                                theme::regular(13.5),
+                                                palette.secondary,
+                                            );
+                                        } else {
+                                            Frame::new()
+                                                .fill(palette.bubble_in)
+                                                .stroke(Stroke::new(1.0, palette.outline))
+                                                .corner_radius(CornerRadius::same(10))
+                                                .inner_margin(Margin::symmetric(22, 18))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(sheet - 44.0);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(text)
+                                                                .font(theme::regular(
+                                                                    14.0 * viewer.zoom,
+                                                                ))
+                                                                .color(palette.text),
+                                                        )
+                                                        .wrap()
+                                                        .selectable(true),
+                                                    );
+                                                });
+                                        }
                                     }
                                 }
                             }
@@ -338,10 +383,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             theme::text(
                                 ui,
-                                gettext(
-                                    locale,
-                                    "We-App shows a PDF's text, not its layout or pictures.",
-                                ),
+                                gettext(locale, "Rendered in We-App, page as it looks."),
                                 theme::regular(11.5),
                                 palette.dim,
                             );

@@ -10,11 +10,16 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-/// The model every request goes to.
-/// The `latest` alias, so a model Google retires (as it did
-/// `gemini-2.0-flash`, shut down 2026-06-01) never breaks Wynnie again:
-/// the alias always points at the current Flash release.
-const MODEL: &str = "gemini-flash-latest";
+/// The models a request tries, in order. `latest` aliases, so a model
+/// Google retires (as it did `gemini-2.0-flash`, shut down 2026-06-01)
+/// never breaks Wynnie again: an alias always points at the current
+/// release. The Flash alias is also the busiest model Google serves —
+/// it answers 503 "high demand" while the quieter Flash-Lite alias
+/// still answers — so a busy or rate-limited Flash falls through to
+/// Flash-Lite instead of failing the click.
+const MODELS: &[&str] = &["gemini-flash-latest", "gemini-flash-lite-latest"];
+/// Tries per model before falling through to the next one.
+const TRIES_PER_MODEL: usize = 2;
 const ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 /// Longest text handed to Gemini in one request. A chat message past
 /// this is cut, so one huge paste cannot run up a huge bill on the
@@ -196,6 +201,18 @@ pub fn ask_prompt(question: &str, message: Option<&str>) -> String {
 /// One request, on the calling thread: the panel spawns a thread for it
 /// through [`ask`]. The key travels in the `x-goog-api-key` header,
 /// never in the address, and neither it nor the prompt is logged.
+/// Whether another try (or the next model) could plausibly answer:
+/// a busy model (503 and friends), a rate limit, a retired model name,
+/// or a request that never arrived. A rejected key or a blocked prompt
+/// would fail the same way every time, so those stop at once.
+fn retryable(error: &Error) -> bool {
+    match error {
+        Error::Network => true,
+        Error::Http { status, .. } => matches!(status, 404 | 408 | 429 | 500 | 502 | 503 | 504),
+        Error::Blocked | Error::Empty | Error::BadResponse => false,
+    }
+}
+
 fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
     crate::proxy::https_ready();
     let mut builder = reqwest::blocking::Client::builder()
@@ -206,16 +223,37 @@ fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
     }
     let client = builder.build().map_err(|_| Error::Network)?;
     let body = serde_json::to_string(&request_body(prompt)).map_err(|_| Error::BadResponse)?;
-    let response = client
-        .post(format!("{ENDPOINT}/{MODEL}:generateContent"))
-        .header("x-goog-api-key", key.trim())
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .map_err(|_| Error::Network)?;
-    let status = response.status().as_u16();
-    let body = response.text().map_err(|_| Error::Network)?;
-    parse_response(status, &body)
+    let mut last = Error::Network;
+    for (model_at, model) in MODELS.iter().enumerate() {
+        for attempt in 0..TRIES_PER_MODEL {
+            if model_at + attempt > 0 {
+                // A breath between tries: the 503 is Google saying the
+                // model is swamped right now, and hammering it helps
+                // nobody. The fallback model usually answers at once.
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+            let answer = client
+                .post(format!("{ENDPOINT}/{model}:generateContent"))
+                .header("x-goog-api-key", key.trim())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone())
+                .send()
+                .map_err(|_| Error::Network)
+                .and_then(|response| {
+                    let status = response.status().as_u16();
+                    response
+                        .text()
+                        .map_err(|_| Error::Network)
+                        .and_then(|body| parse_response(status, &body))
+                });
+            match answer {
+                Ok(text) => return Ok(text),
+                Err(error) if retryable(&error) => last = error,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Err(last)
 }
 
 /// Asks Gemini on a thread of its own and wakes the window when the
@@ -319,6 +357,28 @@ mod tests {
                 message: None,
             })
         );
+    }
+
+    #[test]
+    fn a_busy_model_is_retried_and_a_bad_key_is_not() {
+        // The 503 Wynne hit: Flash swamped, so the request must fall
+        // through to the next model instead of failing the click.
+        assert!(retryable(&Error::Http {
+            status: 503,
+            message: Some("high demand".into()),
+        }));
+        assert!(retryable(&Error::Http {
+            status: 429,
+            message: None,
+        }));
+        assert!(retryable(&Error::Network));
+        assert!(!retryable(&Error::Http {
+            status: 400,
+            message: Some("API key not valid".into()),
+        }));
+        assert!(!retryable(&Error::Blocked));
+        assert_eq!(MODELS[0], "gemini-flash-latest");
+        assert!(MODELS.len() > 1, "a fallback model must exist");
     }
 
     #[test]

@@ -1809,6 +1809,83 @@ fn attachment_review(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Option<bo
     reviewing_attachments(app, chat).then(|| super::attachment_preview::bar(app, ui))
 }
 
+/// A composer translation on its way back from Wynnie: the highlighted
+/// text it was asked about, where it sat, and the chat it belongs to,
+/// so the answer only ever replaces the very text that was sent.
+#[derive(Clone, Default)]
+struct ComposerTranslate {
+    target: Option<&'static str>,
+    waiting: Option<
+        std::sync::Arc<
+            std::sync::Mutex<
+                Option<std::sync::mpsc::Receiver<Result<String, crate::gemini::Error>>>,
+            >,
+        >,
+    >,
+    chat: Option<ChatId>,
+    range: (usize, usize),
+    original: String,
+}
+
+fn composer_translate_id() -> egui::Id {
+    egui::Id::unique("composer-translate")
+}
+
+/// Collects a finished composer translation and puts it where the
+/// highlighted text was, selected, ready to keep typing or send.
+/// If the chat changed or the text moved under it, the answer is
+/// dropped rather than pasted over the wrong words.
+fn poll_composer_translate(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
+    let ctx = ui.ctx().clone();
+    let Some(mut state) =
+        ctx.data(|data| data.get_temp::<ComposerTranslate>(composer_translate_id()))
+    else {
+        return;
+    };
+    if let Some(waiting) = &state.waiting {
+        let received = waiting
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match received {
+            Some(Ok(Ok(text))) => {
+                state.waiting = None;
+                let chars: Vec<char> = app.composer.chars().collect();
+                let (start, end) = state.range;
+                let still_there = app.open_chat == state.chat
+                    && end <= chars.len()
+                    && chars[start..end].iter().collect::<String>() == state.original;
+                if still_there {
+                    let mut next: String = chars[..start].iter().collect();
+                    next.push_str(&text);
+                    next.extend(&chars[end..]);
+                    app.composer = next;
+                    app.focus_composer = true;
+                    if let Some(mut edit) = egui::TextEdit::load_state(&ctx, id) {
+                        edit.cursor
+                            .set_char_range(Some(egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(start),
+                                egui::text::CCursor::new(start + text.chars().count()),
+                            )));
+                        egui::TextEdit::store_state(&ctx, id, edit);
+                    }
+                }
+            }
+            Some(Ok(Err(error))) => {
+                state.waiting = None;
+                let (said, _) = gemini_error_said(app.locale, &error);
+                app.toast_error(said);
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                state.waiting = None;
+            }
+            _ => ctx.request_repaint_after(Duration::from_millis(250)),
+        }
+    }
+    ctx.data_mut(|data| data.insert_temp(composer_translate_id(), state));
+}
+
 /// WhatsApp formatting strip, like WhatsApp Web: it only appears while
 /// text is selected in the composer, with every WA format — bold, italic,
 /// strikethrough, monospace, inline code, quote, bulleted and numbered
@@ -1851,6 +1928,7 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
     if let Some(marker) = shortcut {
         wrap_composer(app, ui, id, marker);
     }
+    poll_composer_translate(app, ui, id);
     // Only while a selection exists, as on WhatsApp Web.
     let selected = egui::TextEdit::load_state(ui.ctx(), id)
         .and_then(|state| state.cursor.char_range())
@@ -1896,6 +1974,97 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
                 .clicked()
             {
                 apply_format(app, ui, id, action);
+            }
+        }
+        // Translate the highlighted text in place, beside the formats
+        // as Wynne asked: pick where it lands, click, and the answer
+        // replaces the highlight itself — nothing is sent anywhere
+        // but to Wynnie, on the reader's own key.
+        ui.separator();
+        let ctx = ui.ctx().clone();
+        let mut state = ctx
+            .data(|data| data.get_temp::<ComposerTranslate>(composer_translate_id()))
+            .unwrap_or_default();
+        let target = state.target.unwrap_or("English");
+        let shown_target = crate::gemini::TRANSLATE_TARGETS
+            .iter()
+            .find(|(prompt, _)| *prompt == target)
+            .map(|(_, shown)| *shown)
+            .unwrap_or(target);
+        let mut picked = target;
+        egui::ComboBox::from_id_salt("composer-translate-target")
+            .selected_text(shown_target)
+            .width(118.0)
+            .show_ui(ui, |ui| {
+                for (prompt, shown) in crate::gemini::TRANSLATE_TARGETS {
+                    ui.selectable_value(&mut picked, prompt, *shown);
+                }
+            });
+        if picked != target {
+            state.target = Some(picked);
+            ctx.data_mut(|data| data.insert_temp(composer_translate_id(), state.clone()));
+        }
+        if state.waiting.is_some() {
+            ui.spinner();
+            theme::text(
+                ui,
+                crate::i18n::gettext(app.locale, "Wynnie is thinking…"),
+                theme::regular(12.5),
+                palette.secondary,
+            );
+        } else if ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new(crate::i18n::gettext(app.locale, "Translate"))
+                        .font(theme::semibold(13.0))
+                        .color(palette.on_accent),
+                )
+                .fill(palette.accent)
+                .corner_radius(8)
+                .min_size(egui::vec2(0.0, 30.0)),
+            )
+            .on_hover_text(crate::i18n::gettext(
+                app.locale,
+                "Translate the highlighted text with Wynnie",
+            ))
+            .clicked()
+        {
+            let range = egui::TextEdit::load_state(&ctx, id)
+                .and_then(|edit| edit.cursor.char_range())
+                .map(|range| {
+                    let (a, b) = (range.primary.index.0, range.secondary.index.0);
+                    (a.min(b), a.max(b))
+                });
+            if let Some((start, end)) = range {
+                let selected: String = app.composer.chars().skip(start).take(end - start).collect();
+                if !selected.trim().is_empty() {
+                    match app.settings.effective_gemini_key() {
+                        Some(key) => {
+                            let receiver = crate::gemini::ask(
+                                key,
+                                crate::gemini::translate_prompt(&selected, picked),
+                                ctx.clone(),
+                            );
+                            state.waiting =
+                                Some(std::sync::Arc::new(std::sync::Mutex::new(Some(receiver))));
+                            state.chat = app.open_chat.clone();
+                            state.range = (start, end);
+                            state.original = selected;
+                            state.target = Some(picked);
+                            ctx.data_mut(|data| data.insert_temp(composer_translate_id(), state));
+                        }
+                        // No key yet: the panel explains and points at
+                        // Settings, with the highlighted text in it.
+                        None => {
+                            if let Some(chat) = app.open_chat.clone() {
+                                open_gemini_panel(
+                                    &ctx,
+                                    GeminiPanel::asking(chat, Some(selected), picked),
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
     });
@@ -3514,6 +3683,10 @@ fn gemini_error_said(
                 429 => gettext(
                     locale,
                     "Wynnie is rate-limiting this key (error {code}). Wait a bit and try again.",
+                ),
+                500 | 502 | 503 | 504 => gettext(
+                    locale,
+                    "Wynnie's model is busy right now (error {code}), even after retrying on a quieter one. Try again in a moment.",
                 ),
                 _ => gettext(locale, "Wynnie request failed (error {code})."),
             }
@@ -10681,6 +10854,20 @@ fn context_menu_items(
                         name: file_name.clone(),
                     });
                 }
+                if let Content::Document { file_name, .. } = &message.content
+                    && crate::spreadsheet::is_sheet_document(file_name, Some(path))
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Eye),
+                        &crate::i18n::gettext(view.locale, "View spreadsheet"),
+                    )
+                {
+                    actions.push(Action::ViewSheet {
+                        path: path.clone(),
+                        name: file_name.clone(),
+                    });
+                }
                 let open = if matches!(message.content, Content::Video { .. }) {
                     crate::i18n::gettext(view.locale, "Open in system player")
                 } else {
@@ -14973,7 +15160,10 @@ fn attachment(
                 theme::paint_icon(ui, icon, disc, 18.0, palette.accent);
             };
             let action = |ui: &mut egui::Ui| match (&media.path, &media.state) {
-                (Some(path), _) if crate::pdf::is_pdf_document(title, Some(path)) => {
+                (Some(path), _)
+                    if crate::pdf::is_pdf_document(title, Some(path))
+                        || crate::spreadsheet::is_sheet_document(title, Some(path)) =>
+                {
                     theme::icon(ui, Icon::Eye, 18.0, palette.secondary);
                 }
                 (Some(_), _) => {
@@ -15046,10 +15236,16 @@ fn attachment(
     };
     if response.clicked() && !auto {
         match &media.path {
-            // A PDF opens in We-App's viewer; other files go to the
-            // app the desktop would open them with.
+            // A PDF or spreadsheet opens in We-App's viewer; other
+            // files go to the app the desktop would open them with.
             Some(path) if crate::pdf::is_pdf_document(title, Some(path)) => {
                 actions.push(Action::ViewPdf {
+                    path: path.clone(),
+                    name: title.to_owned(),
+                })
+            }
+            Some(path) if crate::spreadsheet::is_sheet_document(title, Some(path)) => {
+                actions.push(Action::ViewSheet {
                     path: path.clone(),
                     name: title.to_owned(),
                 })

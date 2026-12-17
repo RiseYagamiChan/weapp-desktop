@@ -32,6 +32,7 @@ pub mod picker;
 pub mod polls;
 pub mod rail;
 pub mod settings;
+pub mod sheet_viewer;
 pub mod toast;
 pub mod update;
 pub mod updates;
@@ -80,6 +81,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.recording.is_none()
         && app.image_preview.is_none()
         && app.pdf_viewer.is_none()
+        && app.sheet_viewer.is_none()
         && app.picture_edit.is_none()
         && app.camera.is_none()
         && app.sticker_view.is_none()
@@ -133,6 +135,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     dialogs::show(app, ctx);
     image_preview::show(app, ctx);
     pdf_viewer::show(app, ctx);
+    sheet_viewer::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::window(app, ctx);
     image_editor::show(app, ctx);

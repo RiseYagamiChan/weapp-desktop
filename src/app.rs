@@ -574,6 +574,8 @@ pub struct App {
     pub pdf_results: Option<(String, Vec<crate::pdf::Found>)>,
     /// A PDF open in the in-app viewer, over the chat.
     pub pdf_viewer: Option<crate::pdf::Viewer>,
+    /// A spreadsheet open in the in-app table viewer, over the chat.
+    pub sheet_viewer: Option<crate::spreadsheet::Viewer>,
     /// Keyboard-highlighted member in the mention suggestions.
     pub mention_selected: usize,
     /// Private quotes kept with their direct chat while switching conversations.
@@ -1770,6 +1772,7 @@ impl App {
             pdf_selected: 0,
             pdf_results: None,
             pdf_viewer: None,
+            sheet_viewer: None,
             reply_to: None,
             editing: None,
             unsent_voice: None,
@@ -9452,6 +9455,13 @@ impl App {
             }
             Action::ClosePdfViewer => {
                 self.pdf_viewer = None;
+                self.refocus_composer(ctx);
+            }
+            Action::ViewSheet { path, name } => {
+                self.sheet_viewer = Some(crate::spreadsheet::Viewer::open(path, name));
+            }
+            Action::CloseSheetViewer => {
+                self.sheet_viewer = None;
                 self.refocus_composer(ctx);
             }
             Action::CopyChannelLink(chat) => match self.chat(&chat).and_then(Chat::channel_link) {

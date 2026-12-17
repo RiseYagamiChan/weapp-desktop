@@ -55,6 +55,7 @@ pub mod rich_paste;
 pub mod safety;
 pub mod settings;
 pub mod single_instance;
+pub mod spreadsheet;
 pub mod sticker_meta;
 pub mod sticker_search;
 pub mod target;

@@ -1,11 +1,13 @@
-//! PDF documents inside We-App: reading a received PDF's pages as text,
-//! finding PDFs on this computer for the composer's `@pdf` picker, and
-//! recognising that command in the composer.
+//! PDF documents inside We-App: rendering a received PDF's pages as
+//! they really look, finding PDFs on this computer for the composer's
+//! `@pdf` picker, and recognising that command in the composer.
 //!
-//! Rendering is text extraction (pdf-extract, pure Rust over lopdf), not a
-//! page rasteriser: layout, pictures and scanned pages do not survive it.
-//! The viewer says so and offers Save / Open externally beside the text, so
-//! the original file is always one click away.
+//! Pages render with hayro, a pure-Rust PDF rasteriser, so layout,
+//! tables, pictures and scanned pages survive — the leger table Wynne
+//! opened used to come up empty because the viewer only extracted text
+//! (pdf-extract) and that page's text layer was unreadable to it. Text
+//! extraction stays as the fallback for a page hayro cannot render, and
+//! Save / Open externally stay beside the page either way.
 
 use std::path::{Path, PathBuf};
 
@@ -229,66 +231,239 @@ pub fn without_command(text: &str, command: &Command) -> String {
     format!("{before}{after}").trim().to_owned()
 }
 
-/// A PDF open in the viewer. Its pages extract on a thread of their
-/// own: a long document must not freeze the window while it reads.
+/// Renders one page of the PDF in `bytes` to an RGBA image, the page
+/// as it really looks. White behind it, as paper. A page hayro chokes
+/// on (it is young, and PDFs are hostile) comes back as an error for
+/// the text fallback, never a crash: the render runs inside
+/// `catch_unwind` on the viewer's own thread.
+pub fn render_page(bytes: &[u8], page: usize) -> Result<egui::ColorImage, String> {
+    let owned = bytes.to_vec();
+    let rendered = std::panic::catch_unwind(move || {
+        let pdf = hayro::hayro_syntax::Pdf::new(owned).map_err(|error| format!("{error:?}"))?;
+        let pages = pdf.pages();
+        let page = pages.get(page).ok_or("no such page")?;
+        let (width, _height) = page.render_dimensions();
+        // About 1600px across: crisp at the viewer's width and zoomed
+        // in a step, without a huge bitmap for a poster-sized page.
+        let scale = if width > 0.0 {
+            (1600.0 / width).clamp(1.0, 3.0)
+        } else {
+            2.0
+        };
+        let cache = hayro::RenderCache::new();
+        let pixmap = hayro::render(
+            page,
+            &cache,
+            &hayro::hayro_interpret::InterpreterSettings::default(),
+            &hayro::RenderSettings::default(),
+            &hayro::PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: hayro::vello_cpu::color::palette::css::WHITE,
+            },
+        );
+        let size = [usize::from(pixmap.width()), usize::from(pixmap.height())];
+        if size[0] == 0 || size[1] == 0 {
+            return Err("the page rendered empty".to_owned());
+        }
+        Ok(egui::ColorImage::from_rgba_unmultiplied(
+            size,
+            pixmap.data_as_u8_slice(),
+        ))
+    });
+    match rendered {
+        Ok(answer) => answer,
+        Err(_) => Err("the renderer stopped on this page".to_owned()),
+    }
+}
+
+/// How many pages the PDF in `bytes` has.
+pub fn page_count(bytes: &[u8]) -> Result<usize, String> {
+    hayro::hayro_syntax::Pdf::new(bytes.to_vec())
+        .map(|pdf| pdf.pages().len())
+        .map_err(|error| format!("{error:?}"))
+}
+
+/// A PDF open in the viewer. Pages render on a thread of their own:
+/// a heavy page must not freeze the window while it draws.
 pub struct Viewer {
     pub path: PathBuf,
     pub name: String,
-    /// `None` while the pages are still extracting.
-    pub pages: Option<Result<Vec<String>, String>>,
     /// The page on screen, 0-based.
     pub page: usize,
-    /// Text zoom, 1.0 is the reading size.
+    /// Page zoom, 1.0 fits the viewer's width.
     pub zoom: f32,
-    answer: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
+    /// Pages in the document; `None` until the file is read.
+    pub count: Option<Result<usize, String>>,
+    /// The rendered page on screen, and which page it is.
+    pub image: Option<(usize, egui::ColorImage)>,
+    /// Its texture, made by the view from `image`.
+    pub texture: Option<(usize, egui::TextureHandle)>,
+    /// Why the page on screen did not render, when it did not.
+    pub render_error: Option<String>,
+    /// Text fallback, extracted only when a render fails.
+    pub pages: Option<Result<Vec<String>, String>>,
+    bytes: Option<std::sync::Arc<Vec<u8>>>,
+    requested: Option<usize>,
+    answer: Option<
+        std::sync::mpsc::Receiver<(
+            usize,
+            Result<usize, String>,
+            Result<egui::ColorImage, String>,
+            std::sync::Arc<Vec<u8>>,
+        )>,
+    >,
+    text_answer: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
 }
 
 impl Viewer {
     pub fn open(path: PathBuf, name: String) -> Self {
+        let mut viewer = Self {
+            path,
+            name,
+            page: 0,
+            zoom: 1.0,
+            count: None,
+            image: None,
+            texture: None,
+            render_error: None,
+            pages: None,
+            bytes: None,
+            requested: None,
+            answer: None,
+            text_answer: None,
+        };
+        viewer.request_page();
+        viewer
+    }
+
+    /// Asks the render thread for the page on screen, once per page.
+    fn request_page(&mut self) {
+        if self.requested == Some(self.page) {
+            return;
+        }
+        self.requested = Some(self.page);
         let (sender, answer) = std::sync::mpsc::channel();
-        let reading = path.clone();
+        self.answer = Some(answer);
+        let page = self.page;
+        let path = self.path.clone();
+        let held = self.bytes.clone();
+        std::thread::Builder::new()
+            .name("pdf-render".to_owned())
+            .spawn(move || {
+                let bytes = match held {
+                    Some(bytes) => bytes,
+                    None => match std::fs::read(&path) {
+                        Ok(bytes) => std::sync::Arc::new(bytes),
+                        Err(error) => {
+                            let _ = sender.send((
+                                page,
+                                Err(error.to_string()),
+                                Err(error.to_string()),
+                                std::sync::Arc::new(Vec::new()),
+                            ));
+                            return;
+                        }
+                    },
+                };
+                let count = page_count(&bytes);
+                let image = render_page(&bytes, page);
+                let _ = sender.send((page, count, image, bytes));
+            })
+            .ok();
+    }
+
+    /// Takes a finished render, asks for the page on screen when it
+    /// changed, and starts the text fallback when a render failed.
+    /// Answers whether anything arrived this call.
+    pub fn poll(&mut self) -> bool {
+        let mut arrived = false;
+        if let Some(answer) = &self.answer {
+            match answer.try_recv() {
+                Ok((page, count, image, bytes)) => {
+                    self.count = Some(count);
+                    if !bytes.is_empty() {
+                        self.bytes = Some(bytes);
+                    }
+                    if page == self.page {
+                        match image {
+                            Ok(image) => {
+                                self.image = Some((page, image));
+                                self.texture = None;
+                                self.render_error = None;
+                            }
+                            Err(error) => {
+                                self.image = None;
+                                self.texture = None;
+                                self.render_error = Some(error);
+                                self.request_text();
+                            }
+                        }
+                    }
+                    self.answer = None;
+                    arrived = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.answer = None;
+                    self.render_error = Some("the renderer stopped".to_owned());
+                    self.request_text();
+                    arrived = true;
+                }
+            }
+        }
+        if let Some(answer) = &self.text_answer {
+            match answer.try_recv() {
+                Ok(pages) => {
+                    self.pages = Some(pages);
+                    self.text_answer = None;
+                    arrived = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pages = Some(Err("the reader stopped".to_owned()));
+                    self.text_answer = None;
+                    arrived = true;
+                }
+            }
+        }
+        // The reader turned the page: render the new one. The old
+        // page's picture stays up until it lands, so turning pages
+        // never flashes blank.
+        if self.requested != Some(self.page) {
+            self.request_page();
+        }
+        arrived
+    }
+
+    fn request_text(&mut self) {
+        if self.pages.is_some() || self.text_answer.is_some() {
+            return;
+        }
+        let (sender, answer) = std::sync::mpsc::channel();
+        self.text_answer = Some(answer);
+        let reading = self.path.clone();
         std::thread::Builder::new()
             .name("pdf-extract".to_owned())
             .spawn(move || {
                 let _ = sender.send(extract_pages(&reading));
             })
             .ok();
-        Self {
-            path,
-            name,
-            pages: None,
-            page: 0,
-            zoom: 1.0,
-            answer: Some(answer),
-        }
-    }
-
-    /// Takes the extraction's answer when it has landed. Answers
-    /// whether the pages arrived this call.
-    pub fn poll(&mut self) -> bool {
-        let Some(answer) = &self.answer else {
-            return false;
-        };
-        match answer.try_recv() {
-            Ok(pages) => {
-                self.pages = Some(pages);
-                self.answer = None;
-                true
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => false,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.pages = Some(Err("the reader stopped".to_owned()));
-                self.answer = None;
-                true
-            }
-        }
     }
 
     pub fn page_count(&self) -> usize {
-        match &self.pages {
-            Some(Ok(pages)) => pages.len(),
-            _ => 0,
+        match &self.count {
+            Some(Ok(count)) => *count,
+            _ => match &self.pages {
+                Some(Ok(pages)) => pages.len(),
+                _ => 0,
+            },
         }
+    }
+
+    /// Whether a render or extraction is still on its way.
+    pub fn busy(&self) -> bool {
+        self.answer.is_some() || self.text_answer.is_some()
     }
 }
 
@@ -415,5 +590,32 @@ mod tests {
         assert!(pages[0].contains("Halo Wynne halaman satu"), "{pages:?}");
         assert!(pages[1].contains("Halaman dua"), "{pages:?}");
         assert!(extract_pages(&root.path().join("tidak-ada.pdf")).is_err());
+    }
+
+    #[test]
+    fn pages_render_as_they_look() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("uji.pdf");
+        two_page_pdf(&path);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(page_count(&bytes).unwrap(), 2);
+        let image = render_page(&bytes, 0).unwrap();
+        assert!(
+            image.resolution()[0] > 100 && image.resolution()[1] > 100,
+            "{:?}",
+            image.resolution()
+        );
+        // White paper, not a transparent or black sheet.
+        assert_eq!(&image.pixels()[0].to_array()[..3], &[255, 255, 255]);
+        // The text on the page painted dark pixels somewhere.
+        assert!(
+            image
+                .pixels()
+                .iter()
+                .any(|pixel| pixel.r() < 80 && pixel.g() < 80 && pixel.b() < 80),
+            "no ink on the rendered page"
+        );
+        assert!(render_page(&bytes, 9).is_err());
+        assert!(render_page(b"bukan pdf", 0).is_err());
     }
 }

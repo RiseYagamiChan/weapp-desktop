@@ -3555,6 +3555,12 @@ pub enum Action {
         name: String,
     },
     ClosePdfViewer,
+    /// Opens a downloaded spreadsheet in We-App's own table viewer.
+    ViewSheet {
+        path: PathBuf,
+        name: String,
+    },
+    CloseSheetViewer,
     /// Copies a channel's shareable link
     /// (`https://whatsapp.com/channel/<code>`); offered to its admins
     /// and owner in the channel's info and menu.

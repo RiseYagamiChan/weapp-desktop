@@ -6141,3 +6141,36 @@ msgstr "Deteksi bahasa"
 
 msgid "Tap to add a status update"
 msgstr "Ketuk untuk menambah status"
+
+msgid "Translate the highlighted text with Wynnie"
+msgstr "Terjemahkan teks yang di-highlight pakai Wynnie"
+
+msgid "Wynnie's model is busy right now (error {code}), even after retrying on a quieter one. Try again in a moment."
+msgstr "Model Wynnie lagi sibuk banget sekarang (error {code}), padahal sudah dicoba lagi pakai model yang lebih sepi. Coba lagi sebentar lagi ya."
+
+msgid "Rendered in We-App, page as it looks."
+msgstr "Ditampilkan di We-App, halaman apa adanya."
+
+msgid "This page could not be drawn or read. Save it or open it in another app to see it as it looks."
+msgstr "Halaman ini tidak bisa digambar atau dibaca. Simpan atau buka di aplikasi lain untuk melihat tampilan aslinya."
+
+msgid "View spreadsheet"
+msgstr "Lihat spreadsheet"
+
+msgid "Spreadsheet"
+msgstr "Spreadsheet"
+
+msgid "Reading the spreadsheet…"
+msgstr "Membaca spreadsheet…"
+
+msgid "Could not read this spreadsheet: {error}"
+msgstr "Tidak bisa membaca spreadsheet ini: {error}"
+
+msgid "This sheet is empty."
+msgstr "Sheet ini kosong."
+
+msgid "Only the first rows and columns are shown here. Save it or open it in another app for the rest."
+msgstr "Di sini cuma baris dan kolom pertama yang ditampilkan. Simpan atau buka di aplikasi lain untuk sisanya."
+
+msgid "Values only — colours and styling stay in the file."
+msgstr "Isinya saja — warna dan gaya tetap di file aslinya."

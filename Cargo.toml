@@ -1,6 +1,6 @@
 [package]
 name = "we-app"
-version = "0.24.6"
+version = "0.24.7"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
@@ -249,6 +249,10 @@ fastframe-audio = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" 
 # (Apple's Messages balloon, raised surfaces, where capitals centre), and the
 # pacing of decorative animations while a screen reader is attached.
 fastframe-ui = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+# Renders PDF pages as they really look, pure Rust, no native library to ship.
+hayro = "0.10.0"
+# Reads Excel/OpenDocument spreadsheets as tables, pure Rust.
+calamine = "0.40.0"
 
 [patch.crates-io]
 # crmne/egui apps-0.38, shared with Spotifast, RekordFlash and TonePush: egui
