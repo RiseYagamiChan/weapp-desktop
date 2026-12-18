@@ -3674,7 +3674,7 @@ fn translatable_text(content: &Content) -> Option<String> {
 
 /// Why Gemini gave no answer, in the reader's language, with Google's
 /// own words under it when it sent any.
-fn gemini_error_said(
+pub(crate) fn gemini_error_said(
     locale: crate::i18n::Locale,
     error: &crate::gemini::Error,
 ) -> (String, Option<String>) {

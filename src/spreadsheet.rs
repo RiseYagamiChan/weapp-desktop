@@ -197,6 +197,8 @@ pub struct Viewer {
     pub sheets: Option<Result<Vec<Sheet>, String>>,
     /// The sheet on screen, 0-based.
     pub sheet: usize,
+    /// Wynnie beside the table.
+    pub wynnie: crate::gemini::DocPanel,
     answer: Option<std::sync::mpsc::Receiver<Result<Vec<Sheet>, String>>>,
 }
 
@@ -215,6 +217,7 @@ impl Viewer {
             name,
             sheets: None,
             sheet: 0,
+            wynnie: crate::gemini::DocPanel::default(),
             answer: Some(answer),
         }
     }
@@ -242,6 +245,34 @@ impl Viewer {
     pub fn busy(&self) -> bool {
         self.answer.is_some()
     }
+
+    /// The workbook as text for Wynnie: every sheet's cells, rows on
+    /// their own lines, cells tabbed apart so a table stays a table.
+    /// `None` while the workbook is still reading.
+    pub fn doc_text(&self) -> Option<String> {
+        match &self.sheets {
+            None => None,
+            Some(Err(_)) => Some(String::new()),
+            Some(Ok(sheets)) => Some(sheets_text(sheets)),
+        }
+    }
+}
+
+/// Sheets as tabbed text, for Wynnie.
+pub fn sheets_text(sheets: &[Sheet]) -> String {
+    let mut text = String::new();
+    for sheet in sheets {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(&sheet.name);
+        text.push('\n');
+        for row in &sheet.rows {
+            text.push_str(&row.join("\t"));
+            text.push('\n');
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -263,6 +294,22 @@ mod tests {
         assert_eq!(rows[1], ["Sari; A", "90"]);
         let rows = parse_csv("a,b\n\"x,\"\"y\"\"\",2");
         assert_eq!(rows[1], ["x,\"y\"", "2"]);
+    }
+
+    #[test]
+    fn sheets_read_as_tabbed_text_for_wynnie() {
+        let sheets = vec![Sheet {
+            name: "Leger".into(),
+            rows: vec![
+                vec!["Nama".into(), "Total".into()],
+                vec!["Abdul Soleh".into(), "1204".into()],
+            ],
+            truncated: false,
+        }];
+        assert_eq!(
+            sheets_text(&sheets),
+            "Leger\nNama\tTotal\nAbdul Soleh\t1204\n"
+        );
     }
 
     #[test]

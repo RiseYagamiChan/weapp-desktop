@@ -30,7 +30,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let locale = app.locale;
     let web = app.settings.ui_design == UiDesign::Web;
     let screen = ctx.content_rect();
-    let width = (screen.width() - 48.0).clamp(320.0, 980.0);
+    // Wynnie's panel stands at the viewer's side, widening the modal
+    // rather than covering the table.
+    let panel_room = if viewer.wynnie.open {
+        super::wynnie_doc::PANEL_WIDTH + 25.0
+    } else {
+        0.0
+    };
+    let width = (screen.width() - 48.0).clamp(320.0, 980.0 + panel_room);
+    let doc_width = (width - panel_room).max(300.0);
     let height = (screen.height() - 64.0).clamp(320.0, 980.0);
     let mut actions: Vec<Action> = Vec::new();
     let mut close = false;
@@ -68,6 +76,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(if web { 20 } else { theme::RADIUS }))
         .inner_margin(Margin::same(0))
         .shadow(palette.float_shadow());
+    let key = app.settings.effective_gemini_key();
+    let doc_text = viewer.doc_text();
     let response = egui::Modal::new(modal_id())
         .frame(frame)
         .backdrop_color(palette.shadow)
@@ -75,134 +85,153 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_width(width);
             ui.set_height(height);
             ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.vertical(|ui| {
+                    ui.set_width(doc_width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
 
-            Frame::new()
-                .fill(if web {
-                    palette.accent.gamma_multiply(0.10)
-                } else {
-                    palette.surface
-                })
-                .corner_radius(CornerRadius {
-                    nw: if web { 20 } else { theme::RADIUS },
-                    ne: if web { 20 } else { theme::RADIUS },
-                    sw: 0,
-                    se: 0,
-                })
-                .inner_margin(Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let (tile, _) =
-                            ui.allocate_exact_size(egui::Vec2::splat(34.0), egui::Sense::hover());
-                        ui.painter().circle_filled(
-                            tile.center(),
-                            17.0,
-                            palette.accent.gamma_multiply(0.16),
-                        );
-                        theme::paint_icon(ui, Icon::FileText, tile, 18.0, palette.accent);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.set_max_width((width - 300.0).max(120.0));
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&viewer.name)
-                                        .font(theme::semibold(14.5))
-                                        .color(palette.text),
-                                )
-                                .truncate()
-                                .selectable(false),
-                            );
-                            theme::text(
-                                ui,
-                                gettext(locale, "Spreadsheet"),
-                                theme::regular(12.0),
-                                palette.secondary,
-                            );
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            if theme::icon_button(
-                                ui,
-                                Icon::X,
-                                16.0,
-                                palette.secondary,
-                                palette.text,
-                                gettext(locale, "Close").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                close = true;
-                            }
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::Download),
-                                gettext(locale, "Save").as_ref(),
-                                false,
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::SaveAttachmentAs {
-                                    path: viewer.path.clone(),
-                                    name: viewer.name.clone(),
+                    Frame::new()
+                        .fill(if web {
+                            palette.accent.gamma_multiply(0.10)
+                        } else {
+                            palette.surface
+                        })
+                        .corner_radius(CornerRadius {
+                            nw: if web { 20 } else { theme::RADIUS },
+                            ne: if web { 20 } else { theme::RADIUS },
+                            sw: 0,
+                            se: 0,
+                        })
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let (tile, _) = ui.allocate_exact_size(
+                                    egui::Vec2::splat(34.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().circle_filled(
+                                    tile.center(),
+                                    17.0,
+                                    palette.accent.gamma_multiply(0.16),
+                                );
+                                theme::paint_icon(ui, Icon::FileText, tile, 18.0, palette.accent);
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                    ui.set_max_width((doc_width - 430.0).max(110.0));
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&viewer.name)
+                                                .font(theme::semibold(14.5))
+                                                .color(palette.text),
+                                        )
+                                        .truncate()
+                                        .selectable(false),
+                                    );
+                                    theme::text(
+                                        ui,
+                                        gettext(locale, "Spreadsheet"),
+                                        theme::regular(12.0),
+                                        palette.secondary,
+                                    );
                                 });
-                            }
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::ExternalLink),
-                                gettext(locale, "Open externally").as_ref(),
-                                false,
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::OpenFile(viewer.path.clone()));
-                            }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if theme::icon_button(
+                                        ui,
+                                        Icon::X,
+                                        16.0,
+                                        palette.secondary,
+                                        palette.text,
+                                        gettext(locale, "Close").as_ref(),
+                                    )
+                                    .clicked()
+                                    {
+                                        close = true;
+                                    }
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Download),
+                                        gettext(locale, "Save").as_ref(),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        actions.push(Action::SaveAttachmentAs {
+                                            path: viewer.path.clone(),
+                                            name: viewer.name.clone(),
+                                        });
+                                    }
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::ExternalLink),
+                                        gettext(locale, "Open externally").as_ref(),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        actions.push(Action::OpenFile(viewer.path.clone()));
+                                    }
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::MessageCircle),
+                                        gettext(locale, "Ask Wynnie").as_ref(),
+                                        viewer.wynnie.open,
+                                    )
+                                    .clicked()
+                                    {
+                                        viewer.wynnie.open = !viewer.wynnie.open;
+                                        viewer.wynnie.focus_question = viewer.wynnie.open;
+                                    }
+                                });
+                            });
                         });
-                    });
-                });
 
-            // Sheet tabs, when the workbook has more than one.
-            if let Some(Ok(sheets)) = &viewer.sheets
-                && sheets.len() > 1
-            {
-                Frame::new()
-                    .inner_margin(Margin::symmetric(14, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            for (at, sheet) in sheets.iter().enumerate() {
-                                let picked = at == viewer.sheet;
-                                let button = egui::Button::new(
-                                    egui::RichText::new(&sheet.name)
-                                        .font(theme::medium(12.5))
-                                        .color(if picked {
-                                            palette.on_accent
+                    // Sheet tabs, when the workbook has more than one.
+                    if let Some(Ok(sheets)) = &viewer.sheets
+                        && sheets.len() > 1
+                    {
+                        Frame::new()
+                            .inner_margin(Margin::symmetric(14, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    for (at, sheet) in sheets.iter().enumerate() {
+                                        let picked = at == viewer.sheet;
+                                        let button = egui::Button::new(
+                                            egui::RichText::new(&sheet.name)
+                                                .font(theme::medium(12.5))
+                                                .color(if picked {
+                                                    palette.on_accent
+                                                } else {
+                                                    palette.text
+                                                }),
+                                        )
+                                        .fill(if picked {
+                                            palette.accent
                                         } else {
-                                            palette.text
-                                        }),
-                                )
-                                .fill(if picked {
-                                    palette.accent
-                                } else {
-                                    palette.surface
-                                })
-                                .corner_radius(8);
-                                if ui.add(button).clicked() {
-                                    viewer.sheet = at;
-                                }
-                            }
-                        });
-                    });
-            }
+                                            palette.surface
+                                        })
+                                        .corner_radius(8);
+                                        if ui.add(button).clicked() {
+                                            viewer.sheet = at;
+                                        }
+                                    }
+                                });
+                            });
+                    }
 
-            let body_height = (height - 118.0).max(160.0);
-            egui::ScrollArea::both()
-                .id_salt(("sheet-table", viewer.sheet))
-                .max_height(body_height)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    Frame::new().inner_margin(Margin::symmetric(14, 10)).show(
+                    let body_height = (height - 118.0).max(160.0);
+                    egui::ScrollArea::both()
+                        .id_salt(("sheet-table", viewer.sheet))
+                        .max_height(body_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            Frame::new().inner_margin(Margin::symmetric(14, 10)).show(
                         ui,
                         |ui| match &viewer.sheets {
                             None => {
@@ -325,21 +354,42 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                             }
                         },
                     );
-                });
+                        });
 
-            Frame::new()
-                .inner_margin(Margin::symmetric(14, 8))
-                .show(ui, |ui| {
-                    theme::text(
-                        ui,
-                        gettext(
-                            locale,
-                            "Values only — colours and styling stay in the file.",
-                        ),
-                        theme::regular(11.5),
-                        palette.dim,
-                    );
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            theme::text(
+                                ui,
+                                gettext(
+                                    locale,
+                                    "Values only — colours and styling stay in the file.",
+                                ),
+                                theme::regular(11.5),
+                                palette.dim,
+                            );
+                        });
                 });
+                if viewer.wynnie.open {
+                    ui.add(egui::Separator::default().vertical());
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            let name = viewer.name.clone();
+                            super::wynnie_doc::side_panel(
+                                ui,
+                                &mut viewer.wynnie,
+                                &palette,
+                                locale,
+                                key.clone(),
+                                &name,
+                                doc_text.as_deref(),
+                                height - 20.0,
+                                &mut actions,
+                            );
+                        });
+                }
+            });
         });
     if response.should_close() {
         close = true;

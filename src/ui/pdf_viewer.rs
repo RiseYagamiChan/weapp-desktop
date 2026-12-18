@@ -2,17 +2,63 @@
 //! look (see `crate::pdf`), with Save and Open externally beside
 //! them. A page the renderer cannot draw falls back to its extracted
 //! text, and the viewer says so instead of showing a blank sheet.
+//!
+//! The rendered page carries its text layer (see
+//! `crate::pdf::TextGlyph`), so words can be swept and copied with
+//! Ctrl+C as in any PDF reader, and Wynnie can be asked about the
+//! document from a panel at the viewer's side. The cursor stays the
+//! normal arrow over the page — Wynne asked for no four-arrow/grab
+//! cursor (2026-12-18); a drag on words selects, a drag on empty
+//! page pans a zoomed page.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Stroke};
 
 use crate::app::App;
 use crate::i18n::gettext;
 use crate::model::Action;
+use crate::pdf::TextGlyph;
 use crate::settings::UiDesign;
 use crate::theme::{self, Icon};
 
 fn modal_id() -> egui::Id {
     egui::Id::unique("pdf-viewer")
+}
+
+/// The glyph under a point given as page fractions, or the nearest
+/// one within a small reach, so a sweep that starts between words
+/// still catches the line.
+fn glyph_at(glyphs: &[TextGlyph], x: f32, y: f32) -> Option<usize> {
+    let mut nearest: Option<(usize, f32)> = None;
+    for (at, glyph) in glyphs.iter().enumerate() {
+        if x >= glyph.x - glyph.width * 0.3
+            && x <= glyph.x + glyph.width * 1.3
+            && y >= glyph.y - glyph.height * 0.3
+            && y <= glyph.y + glyph.height * 1.3
+        {
+            return Some(at);
+        }
+        let dx = (glyph.x + glyph.width / 2.0 - x).abs();
+        let dy = (glyph.y + glyph.height / 2.0 - y).abs();
+        let distance = dx + dy * 2.0;
+        if nearest.is_none_or(|(_, best)| distance < best) {
+            nearest = Some((at, distance));
+        }
+    }
+    nearest
+        .filter(|(_, distance)| *distance < 0.05)
+        .map(|(at, _)| at)
+}
+
+/// The swept words as text, lines and spaces restored.
+fn selected_text(glyphs: &[TextGlyph], selection: (usize, usize)) -> String {
+    let (from, to) = (selection.0.min(selection.1), selection.0.max(selection.1));
+    let picked: Vec<TextGlyph> = glyphs
+        .iter()
+        .skip(from)
+        .take(to - from + 1)
+        .cloned()
+        .collect();
+    crate::pdf::glyphs_to_text(&picked)
 }
 
 /// Draws the open PDF for this frame, if one is open.
@@ -32,15 +78,29 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let locale = app.locale;
     let web = app.settings.ui_design == UiDesign::Web;
     let screen = ctx.content_rect();
-    let width = (screen.width() - 48.0).clamp(320.0, 820.0);
+    // Wynnie's panel stands at the viewer's side, widening the modal
+    // rather than covering the page.
+    let panel_room = if viewer.wynnie.open {
+        super::wynnie_doc::PANEL_WIDTH + 25.0
+    } else {
+        0.0
+    };
+    let width = (screen.width() - 48.0).clamp(320.0, 820.0 + panel_room);
+    let doc_width = (width - panel_room).max(300.0);
     let height = (screen.height() - 64.0).clamp(320.0, 980.0);
     let mut actions: Vec<Action> = Vec::new();
     let mut close = false;
 
-    // Keys the modal owns: Escape closes, the arrows turn pages, and
-    // +/- zoom the text. Taken before the frame draws so the chat
-    // behind never sees them.
+    // Keys the modal owns: Escape closes, the arrows turn pages, +/-
+    // zoom, and Ctrl+C copies the swept words. Taken before the
+    // frame draws so the chat behind never sees them.
     let pages = viewer.page_count();
+    let swept = match (&viewer.text_layer, viewer.selection) {
+        (Some((page, glyphs)), Some(selection)) if *page == viewer.page => {
+            selected_text(glyphs, selection)
+        }
+        _ => String::new(),
+    };
     ctx.input_mut(|input| {
         input.events.retain(|event| {
             let egui::Event::Key {
@@ -52,6 +112,13 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             else {
                 return true;
             };
+            if (modifiers.ctrl || modifiers.command) && *key == egui::Key::C {
+                if !swept.trim().is_empty() {
+                    actions.push(Action::CopyText(swept.clone()));
+                    return false;
+                }
+                return true;
+            }
             if !modifiers.is_none() {
                 return true;
             }
@@ -62,10 +129,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 egui::Key::ArrowRight | egui::Key::PageDown => {
                     viewer.page = (viewer.page + 1).min(pages.saturating_sub(1));
+                    viewer.selection = None;
+                    viewer.scroll_offset = [0.0, 0.0];
                     false
                 }
                 egui::Key::ArrowLeft | egui::Key::PageUp => {
                     viewer.page = viewer.page.saturating_sub(1);
+                    viewer.selection = None;
+                    viewer.scroll_offset = [0.0, 0.0];
                     false
                 }
                 egui::Key::Plus | egui::Key::Equals => {
@@ -79,7 +150,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 _ => true,
             }
         });
-        // Ctrl+wheel (a pinch reports the same) zooms the page text.
+        // Ctrl+wheel (a pinch reports the same) zooms the page.
         let zoom = input.zoom_delta();
         if (zoom - 1.0).abs() > f32::EPSILON {
             viewer.zoom = (viewer.zoom * zoom).clamp(0.5, 3.0);
@@ -99,6 +170,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(if web { 20 } else { theme::RADIUS }))
         .inner_margin(Margin::same(0))
         .shadow(palette.float_shadow());
+    let key = app.settings.effective_gemini_key();
     let response = egui::Modal::new(modal_id())
         .frame(frame)
         .backdrop_color(palette.shadow)
@@ -106,298 +178,44 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.set_width(width);
             ui.set_height(height);
             ui.spacing_mut().item_spacing.y = 0.0;
-
-            // Header: the file, its page, and what can be done with it.
-            Frame::new()
-                .fill(if web {
-                    palette.accent.gamma_multiply(0.10)
-                } else {
-                    palette.surface
-                })
-                .corner_radius(CornerRadius {
-                    nw: if web { 20 } else { theme::RADIUS },
-                    ne: if web { 20 } else { theme::RADIUS },
-                    sw: 0,
-                    se: 0,
-                })
-                .inner_margin(Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let (tile, _) =
-                            ui.allocate_exact_size(egui::Vec2::splat(34.0), egui::Sense::hover());
-                        ui.painter().circle_filled(
-                            tile.center(),
-                            17.0,
-                            palette.accent.gamma_multiply(0.16),
-                        );
-                        theme::paint_icon(ui, Icon::FileText, tile, 18.0, palette.accent);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.set_max_width((width - 330.0).max(120.0));
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&viewer.name)
-                                        .font(theme::semibold(14.5))
-                                        .color(palette.text),
-                                )
-                                .truncate()
-                                .selectable(false),
-                            );
-                            let detail = if pages > 0 {
-                                gettext(locale, "Page {page} of {pages}")
-                                    .replace("{page}", &(viewer.page + 1).to_string())
-                                    .replace("{pages}", &pages.to_string())
-                            } else {
-                                gettext(locale, "PDF document").into_owned()
-                            };
-                            theme::text(ui, detail, theme::regular(12.0), palette.secondary);
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            if theme::icon_button(
-                                ui,
-                                Icon::X,
-                                16.0,
-                                palette.secondary,
-                                palette.text,
-                                gettext(locale, "Close").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                close = true;
-                            }
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::Download),
-                                gettext(locale, "Save").as_ref(),
-                                false,
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::SaveAttachmentAs {
-                                    path: viewer.path.clone(),
-                                    name: viewer.name.clone(),
-                                });
-                            }
-                            if theme::soft_button(
-                                ui,
-                                &palette,
-                                Some(Icon::ExternalLink),
-                                gettext(locale, "Open externally").as_ref(),
-                                false,
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::OpenFile(viewer.path.clone()));
-                            }
-                            if theme::icon_button(
-                                ui,
-                                Icon::Plus,
-                                15.0,
-                                palette.secondary,
-                                palette.text,
-                                gettext(locale, "Zoom in").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                viewer.zoom = (viewer.zoom * 1.15).min(3.0);
-                            }
-                            theme::text(
-                                ui,
-                                format!("{:.0}%", viewer.zoom * 100.0),
-                                theme::medium(12.5),
-                                palette.secondary,
-                            );
-                            if theme::icon_button(
-                                ui,
-                                Icon::Minus,
-                                15.0,
-                                palette.secondary,
-                                palette.text,
-                                gettext(locale, "Zoom out").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                viewer.zoom = (viewer.zoom / 1.15).max(0.5);
-                            }
-                        });
-                    });
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.vertical(|ui| {
+                    ui.set_width(doc_width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    show_document(
+                        ui,
+                        &mut viewer,
+                        &palette,
+                        locale,
+                        web,
+                        doc_width,
+                        height,
+                        pages,
+                        &mut actions,
+                        &mut close,
+                    );
                 });
-
-            // The page itself, rendered as it really looks, centred
-            // on its own sheet. Zoom widens it past the viewer and
-            // the scroll area pans; a page that did not render shows
-            // its extracted text instead of a blank sheet.
-            let body_height = (height - 118.0).max(160.0);
-            egui::ScrollArea::both()
-                .id_salt(("pdf-page", viewer.page))
-                .max_height(body_height)
-                .auto_shrink([false, false])
-                // egui drags only on touch screens by default; a zoomed
-                // page must pan under the mouse too.
-                .scroll_source(egui::scroll_area::ScrollSource {
-                    drag: egui::scroll_area::DragScroll::Always,
-                    ..Default::default()
-                })
-                .on_hover_cursor(egui::CursorIcon::Grab)
-                .on_drag_cursor(egui::CursorIcon::Grabbing)
-                .show(ui, |ui| {
+                if viewer.wynnie.open {
+                    ui.add(egui::Separator::default().vertical());
                     Frame::new()
-                        .inner_margin(Margin::symmetric(18, 14))
+                        .inner_margin(Margin::symmetric(12, 10))
                         .show(ui, |ui| {
-                            let sheet = (width - 36.0).max(200.0);
-                            ui.set_min_width(sheet);
-                            if let Some((page, image)) = &viewer.image
-                                && *page == viewer.page
-                            {
-                                let size = image.resolution();
-                                if viewer
-                                    .texture
-                                    .as_ref()
-                                    .is_none_or(|(at, _)| *at != viewer.page)
-                                {
-                                    let texture = ui.ctx().load_texture(
-                                        format!("pdf-page-{}", viewer.page),
-                                        image.clone(),
-                                        egui::TextureOptions::LINEAR,
-                                    );
-                                    viewer.texture = Some((viewer.page, texture));
-                                }
-                                if let Some((_, texture)) = &viewer.texture {
-                                    let shown = (sheet * viewer.zoom).max(120.0);
-                                    let ratio = size[1] as f32 / size[0].max(1) as f32;
-                                    ui.vertical_centered(|ui| {
-                                        ui.add(
-                                            egui::Image::new(egui::load::SizedTexture::new(
-                                                texture.id(),
-                                                egui::vec2(shown, shown * ratio),
-                                            ))
-                                            .corner_radius(4),
-                                        );
-                                    });
-                                }
-                            } else if viewer.render_error.is_none() {
-                                ui.horizontal(|ui| {
-                                    theme::spinner(ui, 16.0, palette.accent);
-                                    theme::text(
-                                        ui,
-                                        gettext(locale, "Reading the PDF…"),
-                                        theme::regular(13.5),
-                                        palette.secondary,
-                                    );
-                                });
-                            } else {
-                                match &viewer.pages {
-                                    None => {
-                                        ui.horizontal(|ui| {
-                                            theme::spinner(ui, 16.0, palette.accent);
-                                            theme::text(
-                                                ui,
-                                                gettext(locale, "Reading the PDF…"),
-                                                theme::regular(13.5),
-                                                palette.secondary,
-                                            );
-                                        });
-                                    }
-                                    Some(Err(error)) => {
-                                        theme::paragraph(
-                                            ui,
-                                            gettext(locale, "Could not read this PDF: {error}")
-                                                .replace("{error}", error),
-                                            theme::regular(13.5),
-                                            palette.danger,
-                                        );
-                                    }
-                                    Some(Ok(pages)) => {
-                                        let text = pages
-                                            .get(viewer.page)
-                                            .map(String::as_str)
-                                            .unwrap_or_default();
-                                        if text.trim().is_empty() {
-                                            theme::paragraph(
-                                                ui,
-                                                gettext(
-                                                    locale,
-                                                    "This page could not be drawn or read. \
-                                                     Save it or open it in another app to see \
-                                                     it as it looks.",
-                                                ),
-                                                theme::regular(13.5),
-                                                palette.secondary,
-                                            );
-                                        } else {
-                                            Frame::new()
-                                                .fill(palette.bubble_in)
-                                                .stroke(Stroke::new(1.0, palette.outline))
-                                                .corner_radius(CornerRadius::same(10))
-                                                .inner_margin(Margin::symmetric(22, 18))
-                                                .show(ui, |ui| {
-                                                    ui.set_width(sheet - 44.0);
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            egui::RichText::new(text)
-                                                                .font(theme::regular(
-                                                                    14.0 * viewer.zoom,
-                                                                ))
-                                                                .color(palette.text),
-                                                        )
-                                                        .wrap()
-                                                        .selectable(true),
-                                                    );
-                                                });
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                });
-
-            // Footer: page turns, and the honest limit of the view.
-            Frame::new()
-                .inner_margin(Margin::symmetric(14, 8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let previous = ui
-                            .add_enabled_ui(viewer.page > 0, |ui| {
-                                theme::soft_button(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::ChevronLeft),
-                                    gettext(locale, "Previous page").as_ref(),
-                                    false,
-                                )
-                            })
-                            .inner;
-                        if previous.clicked() {
-                            viewer.page = viewer.page.saturating_sub(1);
-                        }
-                        let next = ui
-                            .add_enabled_ui(pages > 0 && viewer.page + 1 < pages, |ui| {
-                                theme::soft_button(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::ChevronRight),
-                                    gettext(locale, "Next page").as_ref(),
-                                    false,
-                                )
-                            })
-                            .inner;
-                        if next.clicked() {
-                            viewer.page = (viewer.page + 1).min(pages.saturating_sub(1));
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            theme::text(
+                            let name = viewer.name.clone();
+                            super::wynnie_doc::side_panel(
                                 ui,
-                                gettext(locale, "Rendered in We-App, page as it looks."),
-                                theme::regular(11.5),
-                                palette.dim,
+                                &mut viewer.wynnie,
+                                &palette,
+                                locale,
+                                key.clone(),
+                                &name,
+                                viewer.doc_text.as_deref(),
+                                height - 20.0,
+                                &mut actions,
                             );
                         });
-                    });
-                });
+                }
+            });
         });
     if response.should_close() {
         close = true;
@@ -408,4 +226,428 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     } else {
         app.pdf_viewer = Some(viewer);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn show_document(
+    ui: &mut egui::Ui,
+    viewer: &mut crate::pdf::Viewer,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    web: bool,
+    width: f32,
+    height: f32,
+    pages: usize,
+    actions: &mut Vec<Action>,
+    close: &mut bool,
+) {
+    // Header: the file, its page, and what can be done with it.
+    Frame::new()
+        .fill(if web {
+            palette.accent.gamma_multiply(0.10)
+        } else {
+            palette.surface
+        })
+        .corner_radius(CornerRadius {
+            nw: if web { 20 } else { theme::RADIUS },
+            ne: if web { 20 } else { theme::RADIUS },
+            sw: 0,
+            se: 0,
+        })
+        .inner_margin(Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (tile, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(34.0), egui::Sense::hover());
+                ui.painter().circle_filled(
+                    tile.center(),
+                    17.0,
+                    palette.accent.gamma_multiply(0.16),
+                );
+                theme::paint_icon(ui, Icon::FileText, tile, 18.0, palette.accent);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.set_max_width((width - 460.0).max(110.0));
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&viewer.name)
+                                .font(theme::semibold(14.5))
+                                .color(palette.text),
+                        )
+                        .truncate()
+                        .selectable(false),
+                    );
+                    let detail = if pages > 0 {
+                        gettext(locale, "Page {page} of {pages}")
+                            .replace("{page}", &(viewer.page + 1).to_string())
+                            .replace("{pages}", &pages.to_string())
+                    } else {
+                        gettext(locale, "PDF document").into_owned()
+                    };
+                    theme::text(ui, detail, theme::regular(12.0), palette.secondary);
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if theme::icon_button(
+                        ui,
+                        Icon::X,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Close").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        *close = true;
+                    }
+                    if theme::soft_button(
+                        ui,
+                        palette,
+                        Some(Icon::Download),
+                        gettext(locale, "Save").as_ref(),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        actions.push(Action::SaveAttachmentAs {
+                            path: viewer.path.clone(),
+                            name: viewer.name.clone(),
+                        });
+                    }
+                    if theme::soft_button(
+                        ui,
+                        palette,
+                        Some(Icon::ExternalLink),
+                        gettext(locale, "Open externally").as_ref(),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        actions.push(Action::OpenFile(viewer.path.clone()));
+                    }
+                    if theme::soft_button(
+                        ui,
+                        palette,
+                        Some(Icon::MessageCircle),
+                        gettext(locale, "Ask Wynnie").as_ref(),
+                        viewer.wynnie.open,
+                    )
+                    .clicked()
+                    {
+                        viewer.wynnie.open = !viewer.wynnie.open;
+                        viewer.wynnie.focus_question = viewer.wynnie.open;
+                    }
+                    if theme::icon_button(
+                        ui,
+                        Icon::Plus,
+                        15.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Zoom in").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        viewer.zoom = (viewer.zoom * 1.15).min(3.0);
+                    }
+                    theme::text(
+                        ui,
+                        format!("{:.0}%", viewer.zoom * 100.0),
+                        theme::medium(12.5),
+                        palette.secondary,
+                    );
+                    if theme::icon_button(
+                        ui,
+                        Icon::Minus,
+                        15.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Zoom out").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        viewer.zoom = (viewer.zoom / 1.15).max(0.5);
+                    }
+                });
+            });
+        });
+
+    // The page itself, rendered as it really looks. Zoom widens it
+    // past the viewer and the scroll area pans — the page is laid
+    // out from the left edge of its content, never centred past it,
+    // so zooming in can always reach the page's left side (a centred
+    // page overflowed left of the scroll area and that side was
+    // unreachable). No drag-scroll and no grab cursor: the drag is
+    // ours, selecting words where they are and panning elsewhere,
+    // under the normal arrow.
+    let body_height = (height - 118.0).max(160.0);
+    let mut pan_by = egui::Vec2::ZERO;
+    let output = egui::ScrollArea::both()
+        .id_salt(("pdf-page", viewer.page))
+        .max_height(body_height)
+        .auto_shrink([false, false])
+        .scroll_source(egui::scroll_area::ScrollSource {
+            drag: egui::scroll_area::DragScroll::Never,
+            ..Default::default()
+        })
+        .scroll_offset(egui::vec2(viewer.scroll_offset[0], viewer.scroll_offset[1]))
+        .show(ui, |ui| {
+            Frame::new()
+                .inner_margin(Margin::symmetric(18, 14))
+                .show(ui, |ui| {
+                    let sheet = (width - 36.0).max(200.0);
+                    ui.set_min_width(sheet);
+                    if let Some((page, image)) = &viewer.image
+                        && *page == viewer.page
+                    {
+                        let size = image.resolution();
+                        if viewer
+                            .texture
+                            .as_ref()
+                            .is_none_or(|(at, _)| *at != viewer.page)
+                        {
+                            let texture = ui.ctx().load_texture(
+                                format!("pdf-page-{}", viewer.page),
+                                image.clone(),
+                                egui::TextureOptions::LINEAR,
+                            );
+                            viewer.texture = Some((viewer.page, texture));
+                        }
+                        if let Some((_, texture)) = &viewer.texture {
+                            let shown = (sheet * viewer.zoom).max(120.0);
+                            let ratio = size[1] as f32 / size[0].max(1) as f32;
+                            let content_width = sheet.max(shown);
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(content_width, shown * ratio),
+                                egui::Sense::click_and_drag(),
+                            );
+                            // Centred while it fits, flush left once
+                            // zoomed past the viewer.
+                            let left = rect.left() + ((content_width - shown) / 2.0).max(0.0);
+                            let page_rect = egui::Rect::from_min_size(
+                                egui::pos2(left, rect.top()),
+                                egui::vec2(shown, shown * ratio),
+                            );
+                            ui.painter().image(
+                                texture.id(),
+                                page_rect,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
+                            );
+                            let glyphs: &[TextGlyph] = match &viewer.text_layer {
+                                Some((at, glyphs)) if *at == viewer.page => glyphs,
+                                _ => &[],
+                            };
+                            // The sweep's highlight, over the words.
+                            if let Some((anchor, head)) = viewer.selection {
+                                let (from, to) = (anchor.min(head), anchor.max(head));
+                                for glyph in glyphs.iter().skip(from).take(to - from + 1) {
+                                    let mark = egui::Rect::from_min_size(
+                                        egui::pos2(
+                                            page_rect.left() + glyph.x * shown,
+                                            page_rect.top() + glyph.y * page_rect.height(),
+                                        ),
+                                        egui::vec2(
+                                            glyph.width * shown,
+                                            glyph.height * page_rect.height(),
+                                        ),
+                                    );
+                                    ui.painter().rect_filled(
+                                        mark,
+                                        1,
+                                        palette.accent.gamma_multiply(0.35),
+                                    );
+                                }
+                            }
+                            let at_pointer = response
+                                .interact_pointer_pos()
+                                .map(|pos| {
+                                    (
+                                        (pos.x - page_rect.left()) / shown,
+                                        (pos.y - page_rect.top()) / page_rect.height(),
+                                    )
+                                })
+                                .and_then(|(x, y)| glyph_at(glyphs, x, y));
+                            if response.drag_started() {
+                                match at_pointer {
+                                    Some(at) => {
+                                        viewer.selection = Some((at, at));
+                                        viewer.selecting = true;
+                                    }
+                                    None => viewer.selecting = false,
+                                }
+                            }
+                            if response.dragged() {
+                                if viewer.selecting {
+                                    if let (Some(at), Some((anchor, _))) =
+                                        (at_pointer, viewer.selection)
+                                    {
+                                        viewer.selection = Some((anchor, at));
+                                    }
+                                } else {
+                                    pan_by += response.drag_delta();
+                                }
+                            }
+                            if response.drag_stopped() {
+                                viewer.selecting = false;
+                            }
+                            if response.double_clicked() {
+                                // The whole word under the pointer.
+                                if let Some(at) = at_pointer {
+                                    let line = glyphs[at].y;
+                                    let same_line = |glyph: &TextGlyph| {
+                                        (glyph.y - line).abs() < glyph.height * 0.6
+                                    };
+                                    let mut from = at;
+                                    while from > 0
+                                        && same_line(&glyphs[from - 1])
+                                        && glyphs[from].x
+                                            - (glyphs[from - 1].x + glyphs[from - 1].width)
+                                            < glyphs[from].height * 0.18
+                                    {
+                                        from -= 1;
+                                    }
+                                    let mut to = at;
+                                    while to + 1 < glyphs.len()
+                                        && same_line(&glyphs[to + 1])
+                                        && glyphs[to + 1].x - (glyphs[to].x + glyphs[to].width)
+                                            < glyphs[to].height * 0.18
+                                    {
+                                        to += 1;
+                                    }
+                                    viewer.selection = Some((from, to));
+                                }
+                            } else if response.clicked() && at_pointer.is_none() {
+                                viewer.selection = None;
+                            }
+                        }
+                    } else if viewer.render_error.is_none() {
+                        ui.horizontal(|ui| {
+                            theme::spinner(ui, 16.0, palette.accent);
+                            theme::text(
+                                ui,
+                                gettext(locale, "Reading the PDF…"),
+                                theme::regular(13.5),
+                                palette.secondary,
+                            );
+                        });
+                    } else {
+                        match &viewer.pages {
+                            None => {
+                                ui.horizontal(|ui| {
+                                    theme::spinner(ui, 16.0, palette.accent);
+                                    theme::text(
+                                        ui,
+                                        gettext(locale, "Reading the PDF…"),
+                                        theme::regular(13.5),
+                                        palette.secondary,
+                                    );
+                                });
+                            }
+                            Some(Err(error)) => {
+                                theme::paragraph(
+                                    ui,
+                                    gettext(locale, "Could not read this PDF: {error}")
+                                        .replace("{error}", error),
+                                    theme::regular(13.5),
+                                    palette.danger,
+                                );
+                            }
+                            Some(Ok(pages)) => {
+                                let text = pages
+                                    .get(viewer.page)
+                                    .map(String::as_str)
+                                    .unwrap_or_default();
+                                if text.trim().is_empty() {
+                                    theme::paragraph(
+                                        ui,
+                                        gettext(
+                                            locale,
+                                            "This page could not be drawn or read. \
+                                             Save it or open it in another app to see \
+                                             it as it looks.",
+                                        ),
+                                        theme::regular(13.5),
+                                        palette.secondary,
+                                    );
+                                } else {
+                                    Frame::new()
+                                        .fill(palette.bubble_in)
+                                        .stroke(Stroke::new(1.0, palette.outline))
+                                        .corner_radius(CornerRadius::same(10))
+                                        .inner_margin(Margin::symmetric(22, 18))
+                                        .show(ui, |ui| {
+                                            ui.set_width(sheet - 44.0);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(text)
+                                                        .font(theme::regular(14.0 * viewer.zoom))
+                                                        .color(palette.text),
+                                                )
+                                                .wrap()
+                                                .selectable(true),
+                                            );
+                                        });
+                                }
+                            }
+                        }
+                    }
+                });
+        });
+    viewer.scroll_offset = [
+        (output.state.clamped_offset().x - pan_by.x).max(0.0),
+        (output.state.clamped_offset().y - pan_by.y).max(0.0),
+    ];
+
+    // Footer: page turns, and the honest limit of the view.
+    Frame::new()
+        .inner_margin(Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let previous = ui
+                    .add_enabled_ui(viewer.page > 0, |ui| {
+                        theme::soft_button(
+                            ui,
+                            palette,
+                            Some(Icon::ChevronLeft),
+                            gettext(locale, "Previous page").as_ref(),
+                            false,
+                        )
+                    })
+                    .inner;
+                if previous.clicked() {
+                    viewer.page = viewer.page.saturating_sub(1);
+                    viewer.selection = None;
+                    viewer.scroll_offset = [0.0, 0.0];
+                }
+                let next = ui
+                    .add_enabled_ui(pages > 0 && viewer.page + 1 < pages, |ui| {
+                        theme::soft_button(
+                            ui,
+                            palette,
+                            Some(Icon::ChevronRight),
+                            gettext(locale, "Next page").as_ref(),
+                            false,
+                        )
+                    })
+                    .inner;
+                if next.clicked() {
+                    viewer.page = (viewer.page + 1).min(pages.saturating_sub(1));
+                    viewer.selection = None;
+                    viewer.scroll_offset = [0.0, 0.0];
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    theme::text(
+                        ui,
+                        gettext(locale, "Rendered in We-App, page as it looks."),
+                        theme::regular(11.5),
+                        palette.dim,
+                    );
+                });
+            });
+        });
 }

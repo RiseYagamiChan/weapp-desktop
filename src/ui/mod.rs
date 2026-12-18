@@ -39,6 +39,7 @@ pub mod updates;
 mod viewfinder;
 mod voice_bar;
 pub mod widgets;
+pub mod wynnie_doc;
 
 use egui::{Align2, CornerRadius, Frame, Margin, Stroke, vec2};
 

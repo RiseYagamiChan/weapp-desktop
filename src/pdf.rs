@@ -277,6 +277,201 @@ pub fn render_page(bytes: &[u8], page: usize) -> Result<egui::ColorImage, String
     }
 }
 
+/// One piece of a page's text and where it sits, as fractions of the
+/// page's rendered size (0..1), so the viewer can paint a highlight
+/// over the rendered page at any zoom and copy what was swept.
+/// Wynne asked for highlight + Ctrl+C on the rendered page itself
+/// (2026-12-18); the page is a picture, so this layer is what makes
+/// its words selectable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextGlyph {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Collects a page's glyphs while hayro interprets it: the same pass
+/// that renders the page, so a leger whose text layer pdf-extract
+/// cannot read still gives up its words with their places.
+struct GlyphCollector {
+    glyphs: Vec<TextGlyph>,
+    page_width: f64,
+    page_height: f64,
+}
+
+impl hayro::hayro_interpret::Device<'_> for GlyphCollector {
+    fn draw_path(
+        &mut self,
+        _path: &hayro::kurbo::BezPath,
+        _props: hayro::hayro_interpret::DrawProps<'_>,
+        _draw_mode: &hayro::hayro_interpret::DrawMode,
+    ) {
+    }
+    fn push_clip_path(&mut self, _clip_path: &hayro::hayro_interpret::ClipPath) {}
+    fn push_transparency_group(
+        &mut self,
+        _opacity: f32,
+        _mask: Option<hayro::hayro_interpret::SoftMask<'_>>,
+        _blend_mode: hayro::hayro_interpret::BlendMode,
+        _isolated: bool,
+        _knockout: bool,
+    ) {
+    }
+    fn draw_glyph_run(
+        &mut self,
+        glyph_run: &hayro::hayro_interpret::font::GlyphRun<'_, '_>,
+        props: hayro::hayro_interpret::DrawProps<'_>,
+        draw_mode: &hayro::hayro_interpret::DrawMode,
+    ) {
+        if matches!(draw_mode, hayro::hayro_interpret::DrawMode::Invisible) {
+            return;
+        }
+        let glyphs = glyph_run.glyphs();
+        for (at, glyph) in glyphs.iter().enumerate() {
+            let Some(text) = glyph.as_unicode().map(|text| match text {
+                hayro::hayro_interpret::hayro_cmap::BfString::Char(character) => {
+                    character.to_string()
+                }
+                hayro::hayro_interpret::hayro_cmap::BfString::String(text) => text,
+            }) else {
+                continue;
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+            // Where the glyph lands on the rendered page: the run's
+            // transform carries it into page space, the glyph's own
+            // places it in the run. Coefficients are [a b c d e f];
+            // e/f are the baseline origin and |d| * 1000 the font
+            // size, as the renderer itself reads them.
+            let transform = props.transform * glyph.transform();
+            let [_, _, _, d, e, f] = transform.as_coeffs();
+            let size = (d.abs() * 1000.0).max(1.0);
+            // Width from the next glyph's origin in the same run;
+            // the last glyph gets half its size, near enough for a
+            // highlight.
+            let width = glyphs
+                .get(at + 1)
+                .map(|next| {
+                    let next = props.transform * next.transform();
+                    (next.as_coeffs()[4] - e).abs()
+                })
+                .filter(|width| *width > 0.1 && *width < size * 3.0)
+                .unwrap_or(size * 0.55);
+            self.glyphs.push(TextGlyph {
+                text,
+                x: (e / self.page_width) as f32,
+                // Baseline to box top: most of the glyph sits above it.
+                y: ((f - size * 0.85) / self.page_height) as f32,
+                width: (width / self.page_width) as f32,
+                height: (size * 1.05 / self.page_height) as f32,
+            });
+        }
+    }
+    fn draw_image(
+        &mut self,
+        _image: hayro::hayro_interpret::Image<'_, '_>,
+        _props: hayro::hayro_interpret::ImageDrawProps<'_>,
+    ) {
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// The positioned text of one page, through hayro's interpreter.
+fn page_glyphs(pdf: &hayro::hayro_syntax::Pdf, page: usize) -> Vec<TextGlyph> {
+    use hayro::hayro_interpret::TransformExt;
+    let pages = pdf.pages();
+    let Some(page) = pages.get(page) else {
+        return Vec::new();
+    };
+    let (width, height) = page.render_dimensions();
+    if width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let cache = hayro::hayro_interpret::InterpreterCache::new();
+    let mut context = hayro::hayro_interpret::Context::new(
+        page.initial_transform(true).to_kurbo(),
+        hayro::kurbo::Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+        &cache,
+        page.xref(),
+        hayro::hayro_interpret::InterpreterSettings::default(),
+    );
+    let mut collector = GlyphCollector {
+        glyphs: Vec::new(),
+        page_width: f64::from(width),
+        page_height: f64::from(height),
+    };
+    hayro::hayro_interpret::interpret_page(page, &mut context, &mut collector);
+    collector.glyphs
+}
+
+/// A page's glyphs as reading-order text: lines by their height on
+/// the page, words by the gaps between them. A table keeps its rows,
+/// which is what Wynnie needs to answer about a leger.
+pub fn glyphs_to_text(glyphs: &[TextGlyph]) -> String {
+    let mut order: Vec<&TextGlyph> = glyphs.iter().collect();
+    order.sort_by(|a, b| {
+        a.y.partial_cmp(&b.y)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut text = String::new();
+    let mut line_y: Option<f32> = None;
+    let mut line_end = 0.0f32;
+    for glyph in order {
+        match line_y {
+            None => {}
+            Some(y) if (glyph.y - y).abs() > glyph.height * 0.6 => {
+                text.push('\n');
+                line_end = 0.0;
+            }
+            Some(_) if glyph.x > line_end + glyph.height * 0.18 && !text.ends_with(' ') => {
+                text.push(' ');
+            }
+            _ => {}
+        }
+        if line_y.is_none_or(|y| (glyph.y - y).abs() > glyph.height * 0.6) {
+            line_y = Some(glyph.y);
+        }
+        text.push_str(&glyph.text);
+        line_end = line_end.max(glyph.x + glyph.width);
+    }
+    text
+}
+
+/// The whole document's text for Wynnie, page by page through the
+/// glyph layer, with pdf-extract as the fallback when a page gives
+/// the interpreter nothing. Bounded: a huge document must not hang
+/// the viewer, and the prompt caps the text anyway.
+pub fn document_text(bytes: &[u8], path: &Path) -> String {
+    const MAX_PAGES: usize = 60;
+    let owned = bytes.to_vec();
+    let gathered = std::panic::catch_unwind(move || {
+        let pdf = hayro::hayro_syntax::Pdf::new(owned).ok()?;
+        let count = pdf.pages().len().min(MAX_PAGES);
+        let mut text = String::new();
+        for page in 0..count {
+            let page_text = glyphs_to_text(&page_glyphs(&pdf, page));
+            if !page_text.trim().is_empty() {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&page_text);
+            }
+        }
+        Some(text)
+    });
+    match gathered {
+        Ok(Some(text)) if !text.trim().is_empty() => text,
+        _ => extract_pages(path)
+            .map(|pages| pages.join("\n\n"))
+            .unwrap_or_default(),
+    }
+}
+
 /// How many pages the PDF in `bytes` has.
 pub fn page_count(bytes: &[u8]) -> Result<usize, String> {
     hayro::hayro_syntax::Pdf::new(bytes.to_vec())
@@ -303,6 +498,22 @@ pub struct Viewer {
     pub render_error: Option<String>,
     /// Text fallback, extracted only when a render fails.
     pub pages: Option<Result<Vec<String>, String>>,
+    /// The positioned text of the page on screen, for highlight +
+    /// Ctrl+C over the rendered page.
+    pub text_layer: Option<(usize, Vec<TextGlyph>)>,
+    /// The swept selection as glyph indices (anchor, head) into the
+    /// page's text layer.
+    pub selection: Option<(usize, usize)>,
+    /// A text sweep is in progress (a drag that started on words,
+    /// as opposed to a drag on empty page, which pans).
+    pub selecting: bool,
+    /// The document's text for Wynnie; `None` until read.
+    pub doc_text: Option<String>,
+    /// Wynnie beside the page.
+    pub wynnie: crate::gemini::DocPanel,
+    /// Where the page is panned to, kept so a manual drag and the
+    /// scroll bars agree.
+    pub scroll_offset: [f32; 2],
     bytes: Option<std::sync::Arc<Vec<u8>>>,
     requested: Option<usize>,
     answer: Option<
@@ -311,6 +522,8 @@ pub struct Viewer {
             Result<usize, String>,
             Result<egui::ColorImage, String>,
             std::sync::Arc<Vec<u8>>,
+            Vec<TextGlyph>,
+            Option<String>,
         )>,
     >,
     text_answer: Option<std::sync::mpsc::Receiver<Result<Vec<String>, String>>>,
@@ -328,6 +541,12 @@ impl Viewer {
             texture: None,
             render_error: None,
             pages: None,
+            text_layer: None,
+            selection: None,
+            selecting: false,
+            doc_text: None,
+            wynnie: crate::gemini::DocPanel::default(),
+            scroll_offset: [0.0, 0.0],
             bytes: None,
             requested: None,
             answer: None,
@@ -348,6 +567,7 @@ impl Viewer {
         let page = self.page;
         let path = self.path.clone();
         let held = self.bytes.clone();
+        let need_doc_text = self.doc_text.is_none();
         std::thread::Builder::new()
             .name("pdf-render".to_owned())
             .spawn(move || {
@@ -361,6 +581,8 @@ impl Viewer {
                                 Err(error.to_string()),
                                 Err(error.to_string()),
                                 std::sync::Arc::new(Vec::new()),
+                                Vec::new(),
+                                Some(String::new()),
                             ));
                             return;
                         }
@@ -368,7 +590,20 @@ impl Viewer {
                 };
                 let count = page_count(&bytes);
                 let image = render_page(&bytes, page);
-                let _ = sender.send((page, count, image, bytes));
+                // The text layer rides with the render, and the
+                // document's text for Wynnie is read once, on this
+                // thread, so opening the panel never freezes.
+                let glyphs = {
+                    let owned = bytes.to_vec();
+                    std::panic::catch_unwind(move || {
+                        hayro::hayro_syntax::Pdf::new(owned)
+                            .map(|pdf| page_glyphs(&pdf, page))
+                            .unwrap_or_default()
+                    })
+                    .unwrap_or_default()
+                };
+                let doc_text = need_doc_text.then(|| document_text(&bytes, &path));
+                let _ = sender.send((page, count, image, bytes, glyphs, doc_text));
             })
             .ok();
     }
@@ -380,8 +615,16 @@ impl Viewer {
         let mut arrived = false;
         if let Some(answer) = &self.answer {
             match answer.try_recv() {
-                Ok((page, count, image, bytes)) => {
+                Ok((page, count, image, bytes, glyphs, doc_text)) => {
                     self.count = Some(count);
+                    if doc_text.is_some() {
+                        self.doc_text = doc_text;
+                    }
+                    if page == self.page {
+                        self.text_layer = Some((page, glyphs));
+                        self.selection = None;
+                        self.selecting = false;
+                    }
                     if !bytes.is_empty() {
                         self.bytes = Some(bytes);
                     }
@@ -590,6 +833,29 @@ mod tests {
         assert!(pages[0].contains("Halo Wynne halaman satu"), "{pages:?}");
         assert!(pages[1].contains("Halaman dua"), "{pages:?}");
         assert!(extract_pages(&root.path().join("tidak-ada.pdf")).is_err());
+    }
+
+    #[test]
+    fn glyphs_carry_their_places_and_read_as_lines() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("uji.pdf");
+        two_page_pdf(&path);
+        let bytes = std::fs::read(&path).unwrap();
+        let pdf = hayro::hayro_syntax::Pdf::new(bytes.clone()).unwrap();
+        let glyphs = page_glyphs(&pdf, 0);
+        assert!(!glyphs.is_empty(), "no glyphs collected");
+        assert!(
+            glyphs
+                .iter()
+                .all(|glyph| (0.0..=1.0).contains(&glyph.x) && (0.0..=1.0).contains(&glyph.y)),
+            "{glyphs:?}"
+        );
+        let text = glyphs_to_text(&glyphs);
+        assert!(text.contains("Halo"), "{text:?}");
+        assert!(text.contains("Wynne"), "{text:?}");
+        let whole = document_text(&bytes, &path);
+        assert!(whole.contains("Halo"), "{whole:?}");
+        assert!(whole.contains("Halaman dua"), "{whole:?}");
     }
 
     #[test]

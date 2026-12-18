@@ -6179,3 +6179,12 @@ msgstr "Di sini cuma baris dan kolom pertama yang ditampilkan. Simpan atau buka 
 
 msgid "Values only — colours and styling stay in the file."
 msgstr "Isinya saja — warna dan gaya tetap di file aslinya."
+
+msgid "Ask about this document…"
+msgstr "Tanya soal dokumen ini…"
+
+msgid "Reading the document text…"
+msgstr "Membaca teks dokumen…"
+
+msgid "This document has no readable text for Wynnie — it may be a scan or a picture."
+msgstr "Dokumen ini nggak ada teks yang bisa dibaca Wynnie — mungkin hasil scan atau gambar."

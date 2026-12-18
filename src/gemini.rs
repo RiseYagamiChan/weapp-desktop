@@ -10,16 +10,32 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-/// The models a request tries, in order. `latest` aliases, so a model
-/// Google retires (as it did `gemini-2.0-flash`, shut down 2026-06-01)
-/// never breaks Wynnie again: an alias always points at the current
-/// release. The Flash alias is also the busiest model Google serves —
-/// it answers 503 "high demand" while the quieter Flash-Lite alias
-/// still answers — so a busy or rate-limited Flash falls through to
-/// Flash-Lite instead of failing the click.
+/// The models a request may use. `latest` aliases, so a model Google
+/// retires (as it did `gemini-2.0-flash`, shut down 2026-06-01) never
+/// breaks Wynnie again: an alias always points at the current release.
+/// The Flash alias is also the busiest model Google serves — it answers
+/// 503 "high demand" while the quieter Flash-Lite alias still answers.
+///
+/// Wynne's rule (2026-12-18): once a model answers normally, keep using
+/// that same model for every following request; only switch when it
+/// errors. Retrying the busy model twice before falling through made
+/// every click wait through the same failure, which read as Wynnie
+/// thinking forever. So the model that last answered is remembered for
+/// the session and tried first, one try per model, and a switch happens
+/// only on a retryable error.
 const MODELS: &[&str] = &["gemini-flash-latest", "gemini-flash-lite-latest"];
-/// Tries per model before falling through to the next one.
-const TRIES_PER_MODEL: usize = 2;
+/// Which model last answered, remembered for the session so following
+/// requests go straight to the one that works.
+static PREFERRED_MODEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The order one request tries the models in: the one that last
+/// answered first, then the rest.
+fn model_order(preferred: usize) -> Vec<usize> {
+    let first = preferred.min(MODELS.len() - 1);
+    let mut order = vec![first];
+    order.extend((0..MODELS.len()).filter(|at| *at != first));
+    order
+}
 const ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 /// Longest text handed to Gemini in one request. A chat message past
 /// this is cut, so one huge paste cannot run up a huge bill on the
@@ -198,6 +214,17 @@ pub fn ask_prompt(question: &str, message: Option<&str>) -> String {
     }
 }
 
+/// The prompt behind Ask in a document viewer: the question, with the
+/// document's own text (a PDF's pages, a spreadsheet's cells) as the
+/// only source. The text is cut to the same cap as any other prompt.
+pub fn document_prompt(question: &str, name: &str, text: &str) -> String {
+    format!(
+        "Answer the question about this document, using only the          document text below. Answer in the same language as the          question, clearly and briefly. If the document does not say,          say so instead of guessing.\n\nDocument: {name}\n\n{}\n\n         Question: {}",
+        capped(text),
+        capped(question.trim())
+    )
+}
+
 /// One request, on the calling thread: the panel spawns a thread for it
 /// through [`ask`]. The key travels in the `x-goog-api-key` header,
 /// never in the address, and neither it nor the prompt is logged.
@@ -224,14 +251,21 @@ fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
     let client = builder.build().map_err(|_| Error::Network)?;
     let body = serde_json::to_string(&request_body(prompt)).map_err(|_| Error::BadResponse)?;
     let mut last = Error::Network;
-    for (model_at, model) in MODELS.iter().enumerate() {
-        for attempt in 0..TRIES_PER_MODEL {
-            if model_at + attempt > 0 {
-                // A breath between tries: the 503 is Google saying the
-                // model is swamped right now, and hammering it helps
-                // nobody. The fallback model usually answers at once.
-                std::thread::sleep(Duration::from_millis(1200));
-            }
+    // One try per model per round, starting from the model that last
+    // answered: a busy model is left at once for the quieter one
+    // instead of being retried first, and whichever answers becomes
+    // the model every following request starts from. A second round
+    // only happens when every model failed retryably.
+    let preferred = PREFERRED_MODEL.load(std::sync::atomic::Ordering::Relaxed);
+    for round in 0..2 {
+        if round > 0 {
+            // A breath before the second round: the 503 is Google
+            // saying the models are swamped right now, and hammering
+            // them helps nobody.
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        for at in model_order(preferred) {
+            let model = MODELS[at];
             let answer = client
                 .post(format!("{ENDPOINT}/{model}:generateContent"))
                 .header("x-goog-api-key", key.trim())
@@ -247,13 +281,59 @@ fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
                         .and_then(|body| parse_response(status, &body))
                 });
             match answer {
-                Ok(text) => return Ok(text),
+                Ok(text) => {
+                    PREFERRED_MODEL.store(at, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(text);
+                }
                 Err(error) if retryable(&error) => last = error,
                 Err(error) => return Err(error),
             }
         }
     }
     Err(last)
+}
+
+/// Wynnie beside an open document (PDF or spreadsheet): the panel's
+/// state, kept with the viewer so closing the document drops it. The
+/// drawing lives in `ui::wynnie_doc`; this is only the state machine.
+#[derive(Default)]
+pub struct DocPanel {
+    pub open: bool,
+    pub question: String,
+    pub answer: Option<Result<String, Error>>,
+    pub waiting: Option<std::sync::Arc<std::sync::Mutex<Option<Receiver<Result<String, Error>>>>>>,
+    pub focus_question: bool,
+}
+
+impl DocPanel {
+    pub fn loading(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// Collects a finished answer; answers whether one landed.
+    pub fn poll(&mut self) -> bool {
+        let Some(waiting) = &self.waiting else {
+            return false;
+        };
+        let received = waiting
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match received {
+            Some(Ok(answer)) => {
+                self.answer = Some(answer);
+                self.waiting = None;
+                true
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.answer = Some(Err(Error::Network));
+                self.waiting = None;
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Asks Gemini on a thread of its own and wakes the window when the
@@ -395,6 +475,22 @@ mod tests {
         let bare = ask_prompt("  Ibu kota Prancis?  ", None);
         assert!(bare.ends_with("Ibu kota Prancis?"));
         assert!(!bare.contains("Message:"));
+    }
+
+    #[test]
+    fn the_model_that_answered_is_tried_first() {
+        // Wynne's rule: stick with the normal one, switch only on error.
+        assert_eq!(model_order(0), vec![0, 1]);
+        assert_eq!(model_order(1), vec![1, 0]);
+        assert_eq!(model_order(99), vec![1, 0]);
+    }
+
+    #[test]
+    fn a_document_question_carries_the_document() {
+        let prompt = document_prompt("Siapa total tertinggi?", "Leger.pdf", "Abdul 1204");
+        assert!(prompt.contains("Document: Leger.pdf"));
+        assert!(prompt.contains("Abdul 1204"));
+        assert!(prompt.ends_with("Question: Siapa total tertinggi?"));
     }
 
     #[test]
