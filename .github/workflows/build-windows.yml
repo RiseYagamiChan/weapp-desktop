@@ -1,9 +1,10 @@
-name: Build We-App Windows
+name: Build We-App
 on: [push, workflow_dispatch]
 permissions:
   contents: write
 jobs:
-  build:
+  build-windows:
+    name: Windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +25,71 @@ jobs:
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --title "We-App $tag" --notes "Update We-App. Yang baru bisa dilihat di popup update di dalam aplikasi."
+            if ($LASTEXITCODE -ne 0) { gh release view $tag *> $null }
           }
           gh release upload $tag target/release/We-App.exe --clobber
           gh release edit $tag --latest
+
+  build-linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential cmake pkg-config clang libclang-dev \
+            libasound2-dev libpipewire-0.3-dev \
+            libdbus-1-dev libssl-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libgtk-3-dev libayatana-appindicator3-dev
+      - run: cargo build --release
+      - name: Package We-App for Linux
+        run: tar -czf We-App-Linux-x86_64.tar.gz -C target/release We-App
+      - uses: actions/upload-artifact@v4
+        with:
+          name: We-App-Linux
+          path: We-App-Linux-x86_64.tar.gz
+      - name: Publish release with We-App-Linux-x86_64.tar.gz
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          tag="v$version"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "We-App $tag" --notes "Update We-App. Yang baru bisa dilihat di popup update di dalam aplikasi." || gh release view "$tag" >/dev/null
+          fi
+          gh release upload "$tag" We-App-Linux-x86_64.tar.gz --clobber
+          gh release edit "$tag" --latest
+
+  build-macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Package We-App for macOS
+        run: tar -czf We-App-macOS-arm64.tar.gz -C target/release We-App
+      - uses: actions/upload-artifact@v4
+        with:
+          name: We-App-macOS
+          path: We-App-macOS-arm64.tar.gz
+      - name: Publish release with We-App-macOS-arm64.tar.gz
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          tag="v$version"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "We-App $tag" --notes "Update We-App. Yang baru bisa dilihat di popup update di dalam aplikasi." || gh release view "$tag" >/dev/null
+          fi
+          gh release upload "$tag" We-App-macOS-arm64.tar.gz --clobber
+          gh release edit "$tag" --latest
