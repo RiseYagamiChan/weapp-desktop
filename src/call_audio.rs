@@ -47,15 +47,21 @@ const BLOCK_MS: usize = 20;
 /// The capacity is counted in whole engine frames, not in slices: one frame is [`FRAME_SAMPLES`],
 /// which is 60 ms at [`RATE`], so sixteen of them was about 960 ms — nearly a second of the peer's
 /// voice arriving late before the queue began shedding, not the three hundred milliseconds the
-/// comment claimed. Five frames is the 300 ms the design wants, and it still sits above the
-/// engine's own jitter cushion rather than under it.
-pub const SPEAKER_QUEUE: usize = 5;
+/// comment claimed. Eight frames is 480 ms of cushion (raised from five, 2026-12-18, after calls
+/// on a jittery network broke up: a burst arriving late was shed whole instead of played a
+/// moment late), and it still sits above the engine's own jitter cushion rather than under it.
+pub const SPEAKER_QUEUE: usize = 8;
+/// How many microphone frames may queue for the engine: six 60 ms frames, so a moment where the
+/// engine is busy with the network does not shed our own voice (raised from four, 2026-12-18).
+const MIC_QUEUE: usize = 6;
 /// How long the sink may hold audio without playing any of it before the stream is restarted.
 ///
 /// A device that stops draining is not a slow consumer to catch up with: the queue only grows and
-/// the peer is silent for the rest of the call. Half a second is far above anything a healthy sink
-/// needs for 60 ms of audio and far below the point where waiting has any value.
-const STALLED: Duration = Duration::from_millis(500);
+/// the peer is silent for the rest of the call. The window was half a second, which a busy
+/// machine or a network hiccup could trip on a healthy sink — and every restart throws away the
+/// audio queued behind it, so the recovery itself broke the voice up (2026-12-18). A little over
+/// a second is still far below the point where waiting on a dead device has any value.
+const STALLED: Duration = Duration::from_millis(1_200);
 /// How long a stream that has not played a single sample is given to start playing one.
 ///
 /// A sink that has never moved is not a sink that stopped: a suspended device, a Bluetooth headset
@@ -617,7 +623,7 @@ impl AudioInput {
         target: Option<String>,
         far_end: &FarEnd,
     ) -> (Self, async_channel::Receiver<Vec<i16>>) {
-        let (out, rx) = async_channel::bounded::<Vec<i16>>(4);
+        let (out, rx) = async_channel::bounded::<Vec<i16>>(MIC_QUEUE);
         // Unbounded so a device the user picks while the pump is busy is never dropped: a capacity
         // of one would silently discard the newer selection when two arrive before the pump reads
         // the first, and `bind` has no way to report that. The pump drains them in order, so the
@@ -743,7 +749,7 @@ struct MicReader {
 
 impl MicReader {
     fn start(device: Option<&str>, far_end: &FarEnd) -> Result<Self, String> {
-        let (tx, rx) = async_channel::bounded::<Vec<i16>>(4);
+        let (tx, rx) = async_channel::bounded::<Vec<i16>>(MIC_QUEUE);
         let stop = Arc::new(AtomicBool::new(false));
         let delivered = Arc::new(AtomicBool::new(false));
         let (ready, opened) = std::sync::mpsc::channel::<Result<(), String>>();

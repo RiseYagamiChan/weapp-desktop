@@ -2465,7 +2465,7 @@ fn long_press_preview(
         .data(|data| data.get_temp::<String>(open_id))
         .is_some_and(|open| open == chat.id);
     // Set on the frame the long press opens the preview, so its scroll
-    // area can start at the top (see below) instead of wherever a
+    // area can start at the latest messages (see below), not wherever a
     // previous preview of this chat was left.
     let mut newly_opened = false;
     if !is_open {
@@ -2740,20 +2740,22 @@ fn long_press_preview(
                         });
                     });
                     ui.add_space(8.0);
-                    // The preview opens at the top of the history and
-                    // stays where the reader scrolls it: never stuck to
-                    // the bottom, so messages arriving while it loads
-                    // cannot drag the view down either. The offset is
-                    // reset on the opening frame, as the scroll state
-                    // outlives the preview between openings.
+                    // The preview opens on the latest messages, like
+                    // opening the room itself (Wynne, 2026-12-18: not
+                    // from the start of the chat), and she scrolls up
+                    // through the history from there. Sticking to the
+                    // bottom only holds until she scrolls up herself,
+                    // and the opening frame jumps to the end, as the
+                    // scroll state outlives the preview between
+                    // openings and history may still be loading.
                     let mut scroll = egui::ScrollArea::vertical()
                         .id_salt(("chat-preview-scroll", &chat.id))
                         .max_height(preview_height - 132.0)
                         .min_scrolled_height((preview_height - 132.0).min(380.0))
                         .auto_shrink([false, false])
-                        .stick_to_bottom(false);
+                        .stick_to_bottom(true);
                     if newly_opened {
-                        scroll = scroll.vertical_scroll_offset(0.0);
+                        scroll = scroll.vertical_scroll_offset(f32::MAX / 4.0);
                     }
                     scroll.show(ui, |ui| {
                         if messages.is_empty() {

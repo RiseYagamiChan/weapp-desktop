@@ -6096,6 +6096,9 @@ msgstr "Terjemahkan dengan Wynnie"
 msgid "Ask Wynnie"
 msgstr "Tanya Wynnie"
 
+msgid "Delete this document's Wynnie chat"
+msgstr "Hapus chat Wynnie dokumen ini"
+
 msgid "Fill in Wynnie's API key first"
 msgstr "Isi dulu kunci API Wynnie kamu"
 

@@ -3967,15 +3967,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                             .max_height(240.0)
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(text)
-                                            .font(theme::regular(13.5))
-                                            .color(palette.text),
-                                    )
-                                    .wrap()
-                                    .selectable(true),
-                                );
+                                super::wynnie_doc::answer_text(ui, &palette, text);
                             });
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {

@@ -386,6 +386,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 doc_text.as_deref(),
                                 height - 20.0,
                                 &mut actions,
+                                app.dirs.config.join("wynnie-doc-history.json"),
+                                &viewer.path.clone(),
                             );
                         });
                 }

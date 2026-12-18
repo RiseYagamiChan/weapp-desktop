@@ -49,6 +49,21 @@ fn glyph_at(glyphs: &[TextGlyph], x: f32, y: f32) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
+/// The glyph nearest a point, however far: while a sweep is under
+/// way the head follows the pointer even between the tight lines of
+/// a table, instead of freezing wherever it last touched a word.
+fn glyph_nearest(glyphs: &[TextGlyph], x: f32, y: f32) -> Option<usize> {
+    glyphs
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            let da = (a.x + a.width / 2.0 - x).abs() + (a.y + a.height / 2.0 - y).abs() * 2.0;
+            let db = (b.x + b.width / 2.0 - x).abs() + (b.y + b.height / 2.0 - y).abs() * 2.0;
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(at, _)| at)
+}
+
 /// The swept words as text, lines and spaces restored.
 fn selected_text(glyphs: &[TextGlyph], selection: (usize, usize)) -> String {
     let (from, to) = (selection.0.min(selection.1), selection.0.max(selection.1));
@@ -103,6 +118,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     };
     ctx.input_mut(|input| {
         input.events.retain(|event| {
+            // Ctrl+C arrives as a native Copy event on Windows (and
+            // Cmd+C on macOS), not as a C key press — listening only
+            // for the key meant the swept words never copied there
+            // (Wynne's leger, 2026-12-18). The key form stays for
+            // platforms that report it that way.
+            if matches!(event, egui::Event::Copy) && !swept.trim().is_empty() {
+                actions.push(Action::CopyText(swept.clone()));
+                return false;
+            }
             let egui::Event::Key {
                 key,
                 pressed: true,
@@ -212,6 +236,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                                 viewer.doc_text.as_deref(),
                                 height - 20.0,
                                 &mut actions,
+                                app.dirs.config.join("wynnie-doc-history.json"),
+                                &viewer.path.clone(),
                             );
                         });
                 }
@@ -462,17 +488,30 @@ fn show_document(
                                     );
                                 }
                             }
-                            let at_pointer = response
-                                .interact_pointer_pos()
+                            let pointer_fraction = response.interact_pointer_pos().map(|pos| {
+                                (
+                                    (pos.x - page_rect.left()) / shown,
+                                    (pos.y - page_rect.top()) / page_rect.height(),
+                                )
+                            });
+                            let at_pointer =
+                                pointer_fraction.and_then(|(x, y)| glyph_at(glyphs, x, y));
+                            // A drag is only recognised after the pointer
+                            // has moved a little, so the sweep anchors
+                            // where the press began, not where the drag
+                            // was noticed.
+                            let at_press = ui
+                                .input(|input| input.pointer.press_origin())
                                 .map(|pos| {
                                     (
                                         (pos.x - page_rect.left()) / shown,
                                         (pos.y - page_rect.top()) / page_rect.height(),
                                     )
                                 })
-                                .and_then(|(x, y)| glyph_at(glyphs, x, y));
+                                .and_then(|(x, y)| glyph_at(glyphs, x, y))
+                                .or(at_pointer);
                             if response.drag_started() {
-                                match at_pointer {
+                                match at_press {
                                     Some(at) => {
                                         viewer.selection = Some((at, at));
                                         viewer.selecting = true;
@@ -482,8 +521,9 @@ fn show_document(
                             }
                             if response.dragged() {
                                 if viewer.selecting {
-                                    if let (Some(at), Some((anchor, _))) =
-                                        (at_pointer, viewer.selection)
+                                    let head = pointer_fraction
+                                        .and_then(|(x, y)| glyph_nearest(glyphs, x, y));
+                                    if let (Some(at), Some((anchor, _))) = (head, viewer.selection)
                                     {
                                         viewer.selection = Some((anchor, at));
                                     }

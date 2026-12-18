@@ -303,6 +303,43 @@ pub struct DocPanel {
     pub answer: Option<Result<String, Error>>,
     pub waiting: Option<std::sync::Arc<std::sync::Mutex<Option<Receiver<Result<String, Error>>>>>>,
     pub focus_question: bool,
+    /// This document's earlier questions and Wynnie's answers, oldest
+    /// first. Wynne asked (2026-12-18) that reopening the same PDF or
+    /// spreadsheet brings its Wynnie chat back, and that it can be
+    /// deleted. Kept in one small file in the config folder, keyed by
+    /// the document, never sent anywhere.
+    pub history: Vec<(String, String)>,
+    /// The question whose answer is on its way, so it can join the
+    /// history when the answer lands.
+    pub pending_question: Option<String>,
+    history_file: Option<std::path::PathBuf>,
+    doc_key: Option<String>,
+}
+
+/// Which document a history belongs to: its name and size, so the
+/// same leger opened again — even from another chat's copy — finds
+/// its chat, while a different document does not inherit it.
+fn doc_key(name: &str, path: &std::path::Path) -> String {
+    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    format!("{}|{size}", name.trim().to_lowercase())
+}
+
+type DocHistories = std::collections::BTreeMap<String, Vec<(String, String)>>;
+
+fn load_histories(file: &std::path::Path) -> DocHistories {
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_histories(file: &std::path::Path, histories: &DocHistories) {
+    if let Some(parent) = file.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string(histories) {
+        let _ = std::fs::write(file, text);
+    }
 }
 
 impl DocPanel {
@@ -322,6 +359,15 @@ impl DocPanel {
             .map(|receiver| receiver.try_recv());
         match received {
             Some(Ok(answer)) => {
+                if let (Some(question), Ok(text)) = (self.pending_question.take(), &answer) {
+                    self.history.push((question, text.clone()));
+                    // A document's chat stays bounded; the oldest
+                    // exchanges go first.
+                    if self.history.len() > 50 {
+                        self.history.drain(..self.history.len() - 50);
+                    }
+                    self.save_history();
+                }
                 self.answer = Some(answer);
                 self.waiting = None;
                 true
@@ -333,6 +379,39 @@ impl DocPanel {
             }
             _ => false,
         }
+    }
+
+    /// Points the panel at a document's saved chat, loading it once.
+    /// Called every frame by the viewer; only the first call for a
+    /// document reads the file.
+    pub fn attach_history(&mut self, file: std::path::PathBuf, name: &str, path: &std::path::Path) {
+        let key = doc_key(name, path);
+        if self.doc_key.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.history = load_histories(&file).remove(&key).unwrap_or_default();
+        self.history_file = Some(file);
+        self.doc_key = Some(key);
+    }
+
+    fn save_history(&self) {
+        let (Some(file), Some(key)) = (&self.history_file, &self.doc_key) else {
+            return;
+        };
+        let mut histories = load_histories(file);
+        if self.history.is_empty() {
+            histories.remove(key);
+        } else {
+            histories.insert(key.clone(), self.history.clone());
+        }
+        save_histories(file, &histories);
+    }
+
+    /// Deletes this document's Wynnie chat, here and on disk.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.answer = None;
+        self.save_history();
     }
 }
 
