@@ -19,6 +19,7 @@ use crate::i18n::{Locale, gettext};
 use crate::model::Action;
 use crate::theme::{self, Icon, Palette};
 use crate::ui::widgets;
+use crate::wallpaper;
 
 /// The area's id, so the surface keeps its place in the layer order.
 const SURFACE: &str = "zapfast-call-surface";
@@ -120,11 +121,23 @@ fn surface(app: &mut App, ctx: &egui::Context, call: &CallUpdate) {
             } else {
                 palette.window
             };
-            ui.painter().rect_filled(screen, 0.0, backdrop);
-            if backdrop != Color32::BLACK {
-                // Cute monster doodles over the whole call background,
-                // faint enough to sit behind the face and the words.
-                paint_monster_doodles(ui, screen, &palette);
+            if backdrop == Color32::BLACK {
+                ui.painter().rect_filled(screen, 0.0, backdrop);
+            } else {
+                // The real doodle background over the whole call: many
+                // small outline icons scattered faintly, the same tile
+                // the chat wallpaper draws (Wynne approved that style
+                // 2026-12-18; the filled monster shapes before it were
+                // not doodles). The face, name and controls stay on top.
+                wallpaper::paint_rect(
+                    ui,
+                    screen,
+                    &wallpaper::Look {
+                        color: palette.window,
+                        doodles: true,
+                        image: None,
+                    },
+                );
             }
             let inner = screen.shrink(PADDING);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -171,65 +184,6 @@ fn e2e_badge(ui: &mut egui::Ui, locale: Locale, palette: &Palette) {
         galley,
         palette.secondary,
     );
-}
-
-/// Cute little monsters doodled over the whole call background: round
-/// bodies, stubby horns, one or two eyes and a smile, tiled faintly in
-/// the theme's own ink so either theme keeps them gentle.
-fn paint_monster_doodles(ui: &egui::Ui, screen: Rect, palette: &Palette) {
-    let painter = ui.painter().with_clip_rect(screen);
-    let ink = palette
-        .text
-        .gamma_multiply(if palette.dark { 0.10 } else { 0.08 });
-    let accent = palette.accent.gamma_multiply(0.14);
-    let step = 118.0;
-    let mut row = 0;
-    let mut y = screen.top() + 34.0;
-    while y < screen.bottom() + step {
-        let offset = if row % 2 == 0 { 0.0 } else { step / 2.0 };
-        let mut x = screen.left() + 40.0 + offset;
-        let mut column = 0;
-        while x < screen.right() + step {
-            let centre = egui::pos2(x, y);
-            let r = 21.0;
-            let body = if (row + column) % 3 == 0 { accent } else { ink };
-            // Horns.
-            for side in [-1.0_f32, 1.0] {
-                painter.circle_filled(centre + vec2(side * r * 0.62, -r * 0.92), 5.0, body);
-            }
-            // Body and belly.
-            painter.circle_filled(centre, r, body);
-            painter.circle_filled(
-                centre + vec2(0.0, r * 0.38),
-                r * 0.52,
-                palette.window.gamma_multiply(0.35),
-            );
-            // Eyes: one big in the middle on some, two on the rest.
-            let eye = palette.window.gamma_multiply(0.75);
-            if (row + column) % 2 == 0 {
-                painter.circle_filled(centre + vec2(0.0, -r * 0.28), 6.5, eye);
-                painter.circle_filled(centre + vec2(0.0, -r * 0.28), 3.0, ink);
-            } else {
-                for side in [-1.0_f32, 1.0] {
-                    painter.circle_filled(centre + vec2(side * r * 0.36, -r * 0.30), 4.6, eye);
-                    painter.circle_filled(centre + vec2(side * r * 0.36, -r * 0.30), 2.2, ink);
-                }
-            }
-            // Smile.
-            let smile: Vec<egui::Pos2> = (0..=8)
-                .map(|i| {
-                    let t = i as f32 / 8.0;
-                    let angle = std::f32::consts::PI * (0.15 + 0.7 * t);
-                    centre + vec2(angle.cos() * r * 0.34, r * 0.12 + angle.sin() * r * 0.22)
-                })
-                .collect();
-            painter.add(egui::Shape::line(smile, egui::Stroke::new(1.6, eye)));
-            x += step;
-            column += 1;
-        }
-        y += step;
-        row += 1;
-    }
 }
 
 /// The strip a call keeps at the bottom of the window while the reader is

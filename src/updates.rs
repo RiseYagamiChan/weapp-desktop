@@ -131,26 +131,31 @@ pub fn notes_from_body(body: &str) -> Vec<String> {
     section.into_iter().filter_map(bullet).take(20).collect()
 }
 
-/// The version a `RELEASE_NOTES.md` declares in its "Yang baru"
-/// heading (`Yang baru di We-App v0.24.1:`), when it declares one.
-/// Shared by the popup's bundled-notes fallback and the fetched-notes
-/// check below, so both judge a notes file the same way.
+/// The version a `RELEASE_NOTES.md` declares, when it declares one:
+/// in its title heading (`# We-App v0.24.13`, the shape the file is
+/// written in now) or in its "Yang baru" heading (`Yang baru di
+/// We-App v0.24.1:`, the older shape). Reading only the "Yang baru"
+/// heading missed the title's version, so every fetched file was
+/// judged another release's and the popup fell back to the generic
+/// line. Shared by the popup's bundled-notes fallback and the
+/// fetched-notes check below, so both judge a notes file the same way.
 pub fn notes_declared_version(notes: &str) -> Option<String> {
     notes
         .lines()
-        .find(|line| {
-            line.trim()
-                .trim_start_matches('#')
-                .trim()
-                .to_lowercase()
-                .starts_with("yang baru")
-        })?
-        .split_whitespace()
-        .find_map(|word| {
-            let version = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
-            let version = version.strip_prefix('v').unwrap_or(version);
-            (version.chars().next().is_some_and(|c| c.is_ascii_digit()) && version.contains('.'))
+        .filter(|line| {
+            let line = line.trim();
+            let heading = line.trim_start_matches('#').trim().to_lowercase();
+            heading.starts_with("yang baru")
+                || (line.starts_with('#') && heading.contains("we-app"))
+        })
+        .find_map(|line| {
+            line.split_whitespace().find_map(|word| {
+                let version = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+                let version = version.strip_prefix('v').unwrap_or(version);
+                (version.chars().next().is_some_and(|c| c.is_ascii_digit())
+                    && version.contains('.'))
                 .then(|| version.to_owned())
+            })
         })
 }
 
@@ -597,6 +602,16 @@ mod tests {
         assert_eq!(
             notes_declared_version("Yang baru di versi ini:\n\n- Satu\n"),
             None
+        );
+        // The shape RELEASE_NOTES.md is written in now: the version in
+        // the title, a plain "Yang baru" heading under it.
+        assert_eq!(
+            notes_declared_version("# We-App v0.24.13\n\n## Yang baru\n- Satu\n").as_deref(),
+            Some("0.24.13")
+        );
+        assert_eq!(
+            notes_from_fetched("# We-App v0.24.13\n\n## Yang baru\n- Satu\n", "0.24.13"),
+            vec!["Satu".to_owned()]
         );
         assert_eq!(notes_declared_version("- Satu\n"), None);
     }

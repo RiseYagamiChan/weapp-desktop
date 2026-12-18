@@ -13,6 +13,17 @@
 //! voice transposed; a gentle one-pole tone tilt per effect finishes it
 //! (darker for male, a little presence for female and child).
 //!
+//! Female is the exception, because that shortcut is exactly what made
+//! it chipmunk: a real bright young woman's voice (the character Wynne
+//! picked from samples, median pitch about 229 Hz) is not a man's voice
+//! sped up — its pitch sits near 200-230 Hz while its formants, the
+//! throat resonances that carry the character, sit only 14-20% higher
+//! than a man's, the vocal tract being that much shorter. So female
+//! runs TD-PSOLA instead: the pitch is detected and grains are laid at
+//! the target pitch's spacing while each grain is read 17% faster, so
+//! pitch moves to the target and formants move separately by 17%,
+//! with the chest rumble cut and a little air on top.
+//!
 //! The window is 512 samples (32 ms), so the effect adds about half a
 //! window of delay, roughly 16 ms, and nothing else: samples in are
 //! samples out, in the same chunks, so frame packing never drifts. The
@@ -41,12 +52,9 @@ impl VoiceEffect {
         VoiceEffect::Child,
     ];
 
-    /// How far the pitch moves: about -2.8 semitones for male, +3.0 for
-    /// female and +5.2 for child. The shifts stay inside the range a
-    /// real voice of that kind sits from another, because pitch and
-    /// formants travel together here: past it the result stops sounding
-    /// like a person and starts sounding like a cartoon (a female voice
-    /// at +4.5 semitones read as chipmunk, not as a soft woman's voice).
+    /// How far the pitch moves for the delay-line effects: about -2.8
+    /// semitones for male and +5.2 for child. Female does not use this
+    /// (see the module note): its pitch goes to a target instead.
     pub fn factor(self) -> f32 {
         match self {
             VoiceEffect::Normal => 1.0,
@@ -115,7 +123,38 @@ pub struct Shifter {
     phase: f64,
     /// The one-pole low-pass the tone tilt is built from.
     low: f32,
+    /// The effect the last block ran, so switching resets the female
+    /// path's accumulators instead of replaying them.
+    last: VoiceEffect,
+    /// Female path: input history with the absolute index of its first
+    /// sample, the overlap-add accumulator and its weights (circular,
+    /// by absolute output index), where the next grain lands, how far
+    /// the output has emitted, the smoothed pitch and voicing, and the
+    /// chest-cut low-pass.
+    history: std::collections::VecDeque<f32>,
+    history_base: u64,
+    acc: Box<[f32; ACC]>,
+    acc_weight: Box<[f32; ACC]>,
+    next_grain: f64,
+    emitted: u64,
+    f0: f32,
+    voiced: f32,
+    chest: f32,
 }
+
+/// Female target pitch: the bright young character Wynne chose
+/// (sample median about 229 Hz), aimed a touch under it so a voice
+/// already near it is not pushed past.
+const FEMALE_TARGET_HZ: f32 = 225.0;
+/// How far female formants move, separately from pitch: a woman's
+/// vocal tract is about 15-20% shorter, so its resonances sit that
+/// much higher.
+const FEMALE_FORMANT: f64 = 1.17;
+/// Female path delay, samples at 16 kHz (20 ms): room for a grain and
+/// its pitch mark either side of the centre.
+const FEMALE_DELAY: u64 = 320;
+/// The female accumulator's ring; far longer than a grain.
+const ACC: usize = 4096;
 
 impl Default for Shifter {
     fn default() -> Self {
@@ -132,6 +171,16 @@ impl Shifter {
             // the first samples are already crossfaded, not stepped.
             phase: 0.25,
             low: 0.0,
+            last: VoiceEffect::Normal,
+            history: std::collections::VecDeque::new(),
+            history_base: 0,
+            acc: Box::new([0.0; ACC]),
+            acc_weight: Box::new([0.0; ACC]),
+            next_grain: 0.0,
+            emitted: 0,
+            f0: 150.0,
+            voiced: 0.0,
+            chest: 0.0,
         }
     }
 
@@ -139,6 +188,22 @@ impl Shifter {
     /// exactly as they were, but still records them, so the next effect
     /// starts from the voice as it is now.
     pub fn process(&mut self, samples: &mut [f32], effect: VoiceEffect) {
+        if effect != self.last {
+            // A fresh effect starts from the voice as it is now, not
+            // from grains the previous one left in the accumulator.
+            self.acc = Box::new([0.0; ACC]);
+            self.acc_weight = Box::new([0.0; ACC]);
+            self.history.clear();
+            self.history_base = self.emitted;
+            self.next_grain = self.emitted as f64;
+            self.voiced = 0.0;
+            self.last = effect;
+        }
+        if effect == VoiceEffect::Female {
+            self.process_female(samples);
+            return;
+        }
+        self.emitted += samples.len() as u64;
         if effect == VoiceEffect::Normal {
             for sample in samples.iter() {
                 self.buffer[self.write] = *sample;
@@ -165,6 +230,148 @@ impl Shifter {
             self.write = (self.write + 1) % BUFFER;
             self.phase = (self.phase + step).rem_euclid(1.0);
             *sample = self.tilt(shifted, effect);
+        }
+    }
+
+    /// The female path: TD-PSOLA to [`FEMALE_TARGET_HZ`] with the
+    /// formants moved separately by [`FEMALE_FORMANT`]. Grains are
+    /// centred on pitch marks so overlaps stay in phase, read faster
+    /// by the formant factor so the resonances rise without the pitch
+    /// following them all the way, and laid at the target pitch's
+    /// spacing. Unvoiced sound (fricatives, silence) crossfades to the
+    /// plain delayed voice, so it does not buzz at the target pitch.
+    fn process_female(&mut self, samples: &mut [f32]) {
+        // The delay-line buffer stays fed too, so switching away from
+        // female mid-call shifts the voice that is already there.
+        for sample in samples.iter() {
+            self.buffer[self.write] = *sample;
+            self.write = (self.write + 1) % BUFFER;
+            self.history.push_back(*sample);
+        }
+        self.detect_pitch();
+        let rate = super::RATE as f64;
+        let target = (f64::from(FEMALE_TARGET_HZ))
+            .clamp(f64::from(self.f0) * 1.05, f64::from(self.f0) * 1.7);
+        let spacing = rate / target;
+        let half = spacing.ceil() as i64;
+        let end = self.emitted + samples.len() as u64;
+        while self.next_grain < (end + half as u64) as f64 {
+            let centre_out = self.next_grain.round() as i64;
+            let mut centre_in = centre_out - FEMALE_DELAY as i64;
+            if self.voiced > 0.5 {
+                // Centre the grain on the nearest pitch mark (the
+                // glottal peak) so overlapping grains add in phase.
+                let period = (rate / f64::from(self.f0)) as i64;
+                let mut best = (centre_in, f32::MIN);
+                for at in centre_in - period / 2..=centre_in + period / 2 {
+                    let value = self.at(at);
+                    if value > best.1 {
+                        best = (at, value);
+                    }
+                }
+                centre_in = best.0;
+            }
+            for offset in -half..=half {
+                let window = (std::f64::consts::PI * (offset + half) as f64 / (2 * half) as f64)
+                    .sin()
+                    .powi(2) as f32;
+                if window <= 0.0 {
+                    continue;
+                }
+                let source = centre_in as f64 + offset as f64 * FEMALE_FORMANT;
+                let slot = (centre_out + offset).rem_euclid(ACC as i64) as usize;
+                self.acc[slot] += window * self.at_f(source);
+                self.acc_weight[slot] += window;
+            }
+            self.next_grain += spacing;
+        }
+        for sample in samples.iter_mut() {
+            let n = self.emitted as i64;
+            let slot = n.rem_euclid(ACC as i64) as usize;
+            let weight = self.acc_weight[slot];
+            let delayed = self.at(n - FEMALE_DELAY as i64);
+            let psola = if weight > 0.15 {
+                self.acc[slot] / weight
+            } else {
+                delayed
+            };
+            self.acc[slot] = 0.0;
+            self.acc_weight[slot] = 0.0;
+            let mixed = delayed + (psola - delayed) * self.voiced;
+            // Cut the chest rumble a man's voice carries and a woman's
+            // mostly does not, then the usual presence tilt.
+            self.chest += 0.047 * (mixed - self.chest);
+            let cut = mixed - 0.7 * self.chest;
+            *sample = self.tilt(cut, VoiceEffect::Female).clamp(-1.0, 1.0);
+            self.emitted += 1;
+        }
+        // Keep only the history a future grain can still reach.
+        let keep_from = (self.emitted as i64 - FEMALE_DELAY as i64 - 1024).max(0) as u64;
+        while self.history_base < keep_from && !self.history.is_empty() {
+            self.history.pop_front();
+            self.history_base += 1;
+        }
+    }
+
+    /// The history sample at absolute index `at`, or silence outside it.
+    fn at(&self, at: i64) -> f32 {
+        if at < self.history_base as i64 {
+            return 0.0;
+        }
+        self.history
+            .get((at - self.history_base as i64) as usize)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// [`Self::at`] at a fractional index, linearly interpolated: the
+    /// formant read runs at a fractional speed.
+    fn at_f(&self, at: f64) -> f32 {
+        let first = at.floor();
+        let fraction = (at - first) as f32;
+        let a = self.at(first as i64);
+        a + (self.at(first as i64 + 1) - a) * fraction
+    }
+
+    /// Pitch and voicing from the newest history, by autocorrelation
+    /// over the voice range. Smoothed, so one odd block does not jump
+    /// the target; unvoiced blocks only fade the voicing out.
+    fn detect_pitch(&mut self) {
+        let rate = super::RATE as usize;
+        let window = 640.min(self.history.len());
+        if window < rate / 50 {
+            return;
+        }
+        let start = self.history.len() - window;
+        let frame: Vec<f32> = self.history.iter().skip(start).copied().collect();
+        let energy: f32 = frame.iter().map(|s| s * s).sum();
+        if energy / window as f32 <= 1e-6 {
+            self.voiced *= 0.7;
+            return;
+        }
+        let (min_lag, max_lag) = (rate / 320, rate / 65);
+        let mut best = (0usize, 0.0_f32);
+        for lag in min_lag..=max_lag.min(window / 2) {
+            let mut sum = 0.0_f32;
+            for i in 0..window - lag {
+                sum += frame[i] * frame[i + lag];
+            }
+            let score = sum / energy;
+            if score > best.1 {
+                best = (lag, score);
+            }
+        }
+        if best.1 > 0.55 && best.0 > 0 {
+            let found = rate as f32 / best.0 as f32;
+            // Octave guard: a jump near double or half the smoothed
+            // pitch is the detector, not the voice.
+            let ratio = found / self.f0;
+            if (0.6..=1.7).contains(&ratio) {
+                self.f0 += (found - self.f0) * 0.35;
+            }
+            self.voiced += (1.0 - self.voiced) * 0.4;
+        } else {
+            self.voiced *= 0.7;
         }
     }
 
@@ -259,12 +466,31 @@ mod tests {
         for effect in [VoiceEffect::Male, VoiceEffect::Female, VoiceEffect::Child] {
             let out = shifted(&input, effect);
             let heard = dominant(&out[out.len() / 5..]);
-            let wanted = 200.0 * effect.factor();
+            // Female goes to its target pitch, not a fixed factor.
+            let wanted = if effect == VoiceEffect::Female {
+                FEMALE_TARGET_HZ
+            } else {
+                200.0 * effect.factor()
+            };
             assert!(
                 (heard - wanted).abs() <= wanted * 0.12,
                 "{effect:?}: {heard} Hz, wanted about {wanted} Hz"
             );
         }
+    }
+
+    #[test]
+    fn female_lands_on_the_target_from_a_low_voice() {
+        // A low voice at 140 Hz: a fixed factor would land near
+        // 167 Hz and read as a man speaking higher; the target is the
+        // bright young character Wynne picked, about 225 Hz.
+        let input = sine(140.0, 1.0);
+        let out = shifted(&input, VoiceEffect::Female);
+        let heard = dominant(&out[out.len() / 5..]);
+        assert!(
+            (heard - FEMALE_TARGET_HZ).abs() <= FEMALE_TARGET_HZ * 0.12,
+            "female: {heard} Hz, wanted about {FEMALE_TARGET_HZ} Hz"
+        );
     }
 
     #[test]

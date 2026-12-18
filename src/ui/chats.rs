@@ -2745,18 +2745,25 @@ fn long_press_preview(
                     // from the start of the chat), and she scrolls up
                     // through the history from there. Sticking to the
                     // bottom only holds until she scrolls up herself,
-                    // and the opening frame jumps to the end, as the
-                    // scroll state outlives the preview between
-                    // openings and history may still be loading.
-                    let mut scroll = egui::ScrollArea::vertical()
+                    // and the opening frame starts from a fresh scroll
+                    // state, whose stick-to-end is on, so it lands on
+                    // the latest messages however a previous preview
+                    // of this chat was left and keeps following while
+                    // history loads. (Jumping by a huge offset instead
+                    // placed the content that far above the viewport
+                    // and the preview opened blank.)
+                    if newly_opened {
+                        egui::scroll_area::State::default().store(
+                            ui.ctx(),
+                            ui.make_persistent_id(("chat-preview-scroll", &chat.id)),
+                        );
+                    }
+                    let scroll = egui::ScrollArea::vertical()
                         .id_salt(("chat-preview-scroll", &chat.id))
                         .max_height(preview_height - 132.0)
                         .min_scrolled_height((preview_height - 132.0).min(380.0))
                         .auto_shrink([false, false])
                         .stick_to_bottom(true);
-                    if newly_opened {
-                        scroll = scroll.vertical_scroll_offset(f32::MAX / 4.0);
-                    }
                     scroll.show(ui, |ui| {
                         if messages.is_empty() {
                             theme::text(

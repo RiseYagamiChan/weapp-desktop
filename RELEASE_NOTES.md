@@ -1,15 +1,13 @@
-# We-App v0.24.13
+# We-App v0.24.14
 
 ## Yang baru
-- Preview chat sekarang dibuka dari chat terakhir, bukan dari awal; tinggal scroll ke atas buat lihat yang lama
-- Panggilan lebih stabil: suara nggak gampang putus-putus pas jaringan naik turun
-- Jawaban Wynnie tampil rapih: nama tebal beneran, daftar bernomor sejajar, nggak ada tanda ** mentah lagi
-- Chat Wynnie di PDF/Excel tersimpan per dokumen: buka dokumen yang sama, riwayatnya balik lagi, dan bisa dihapus pakai ikon tong sampah
-- Teks PDF sekarang beneran bisa di-highlight lalu Ctrl+C, zoom in/out tetap ada
+- Background panggilan sekarang doodle beneran: ikon garis kecil-kecil tersebar samar di seluruh layar, kayak contoh yang disetujui
+- Suara wanita di panggilan diganti racikannya: nadanya diarahkan ke karakter cewek cerah muda pilihanmu dan formannya digeser terpisah, jadi nggak chipmunk lagi
+- Preview chat dibuka dari chat terakhir dan isinya tampil, nggak kosong lagi
+- Catatan rilis di popup update tampil beneran lagi, bukan tulisan generik
 
 ## What's new
-- Chat preview opens on the latest messages; scroll up for older ones
-- Calls are steadier on a jittery network
-- Wynnie's answers render tidy: real bold, aligned lists, no raw ** marks
-- Wynnie chats in PDFs/spreadsheets are kept per document and can be deleted
-- PDF text can really be highlighted and copied with Ctrl+C; zoom stays
+- The call background is a real doodle now: small faint outline icons scattered over the whole screen
+- The female call voice is rebuilt: pitch aimed at the bright young character you picked, formants shifted separately, no more chipmunk
+- Chat preview opens on the latest messages and shows them, not a blank card
+- Release notes in the update popup show for real again, not the generic line
