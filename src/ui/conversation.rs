@@ -8836,15 +8836,33 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
 /// drawn width, floored so a tall narrow picture still leaves its
 /// caption a readable column, and never past the cap.
 fn media_bubble_width(message: &Message, cap: f32) -> Option<f32> {
-    let media = match &message.content {
-        Content::Image { media, .. } => Some(media),
+    // A kept retracted or view-once picture draws its original, so it
+    // settles like one: matching only the bare content left the wrapper
+    // unsettled, and the bubble took the whole chat width while the
+    // picture hung in the middle of it.
+    let (media, caption) = match message.content.effective() {
+        Content::Image { media, caption, .. } => (media, caption),
         Content::Video {
-            media, note: false, ..
-        } if message.thumbnail.is_some() => Some(media),
-        _ => None,
-    }?;
+            media,
+            caption,
+            note: false,
+            ..
+        } if message.thumbnail.is_some() => (media, caption),
+        _ => return None,
+    };
     let picture = frame_size(media, None, cap.min(PICTURE_WIDTH), PICTURE_HEIGHT).x;
-    Some(picture.max(200.0_f32.min(cap)))
+    // A tall narrow picture still leaves its caption a readable column,
+    // with room to spare rather than a cramped strip beside the sender
+    // header and the retracted marker.
+    let floor: f32 = if caption
+        .as_deref()
+        .is_some_and(|caption| !caption.trim().is_empty())
+    {
+        240.0
+    } else {
+        200.0
+    };
+    Some(picture.max(floor.min(cap)))
 }
 
 /// Widest wrapped text row, including footer space on the last line.
@@ -17144,13 +17162,32 @@ END:VCARD"
             motion: None,
         };
         assert_eq!(media_bubble_width(&message, 560.0), Some(PICTURE_WIDTH));
-        // A tall narrow picture floors at a readable caption column.
+        // A tall narrow picture floors at a readable caption column,
+        // with room for the caption instead of a cramped strip.
         message.content = Content::Image {
             caption: Some("hi".into()),
             media: media(200, 1600),
             motion: None,
         };
-        assert_eq!(media_bubble_width(&message, 560.0), Some(200.0));
+        assert_eq!(media_bubble_width(&message, 560.0), Some(240.0));
+        // A kept retracted picture settles like the picture it draws,
+        // instead of taking the whole chat width.
+        message.content = Content::RevokedKept {
+            original: Box::new(Content::Image {
+                caption: Some("hi".into()),
+                media: media(200, 1600),
+                motion: None,
+            }),
+        };
+        assert_eq!(media_bubble_width(&message, 560.0), Some(240.0));
+        message.content = Content::RevokedKept {
+            original: Box::new(Content::Image {
+                caption: None,
+                media: media(1600, 900),
+                motion: None,
+            }),
+        };
+        assert_eq!(media_bubble_width(&message, 560.0), Some(PICTURE_WIDTH));
         // A narrow window caps it.
         assert_eq!(media_bubble_width(&message, 150.0), Some(150.0));
         // Text keeps its natural width.

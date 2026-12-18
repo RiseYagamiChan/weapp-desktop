@@ -78,6 +78,12 @@ struct Span {
     mention: bool,
     /// Paints a quoted line's bar and indent.
     quote: bool,
+    /// A quote bar or list marker at a line's start: the wrapped rows of
+    /// that line hang under the words after it, as on the phone.
+    prefix: bool,
+    /// A list marker (`•  ` or `1. `), which a copy writes back as the
+    /// marker the sender typed.
+    list: bool,
 }
 
 /// Lays text out within `max_width`.
@@ -194,6 +200,10 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
     let mut links = Vec::new();
     let mut monos = Vec::new();
     let mut characters = 0;
+    // Each paragraph's start in the job text and the width of its quote
+    // and list prefix, for the hanging indent of its wrapped rows.
+    let mut indents: Vec<(usize, f32)> = Vec::new();
+    let mut paragraph: Option<usize> = None;
     for span in parse(text, mentions) {
         let font_id = if span.mono {
             FontId::monospace(size * 0.95)
@@ -212,7 +222,7 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
             style.color
         };
         let format = TextFormat {
-            font_id,
+            font_id: font_id.clone(),
             color,
             italics: span.italic,
             underline: if span.link.is_some() {
@@ -227,6 +237,17 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
             },
             ..Default::default()
         };
+        if span.text == "\n" {
+            paragraph = None;
+        } else if paragraph.is_none() {
+            paragraph = Some(indents.len());
+            indents.push((job.text.len(), 0.0));
+        }
+        if span.prefix
+            && let Some(at) = paragraph
+        {
+            indents[at].1 += text_width(ui, &span.text, &font_id, color);
+        }
         let before = characters;
         let after = before + emoji::append(ui, &mut job, &mut placements, &span.text, &format);
         if let Some(url) = span.link {
@@ -240,6 +261,7 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
         }
         characters = after;
     }
+    apply_paragraph_wrap_indents(&mut job, &indents);
     if job.text.is_empty() {
         job.append(
             " ",
@@ -255,6 +277,101 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
         big,
         accessible_text: plain(text, mentions),
     }
+}
+
+/// Width of `text` in `font`, trailing spaces counted: a list prefix
+/// ends in spaces, and a galley's own width may trim them.
+fn text_width(ui: &egui::Ui, text: &str, font: &FontId, color: Color32) -> f32 {
+    let painter = ui.painter();
+    let with = painter
+        .layout_no_wrap(format!("{text}x"), font.clone(), color)
+        .size()
+        .x;
+    let alone = painter
+        .layout_no_wrap("x".to_owned(), font.clone(), color)
+        .size()
+        .x;
+    (with - alone).max(0.0)
+}
+
+/// Gives each paragraph in `job` its hanging indent: `indents` holds a
+/// paragraph's first byte and how far its wrapped rows start in. Sections
+/// are split at paragraph starts first, because a section merged across a
+/// newline would hand its indent to the paragraph before it too.
+pub(crate) fn apply_paragraph_wrap_indents(job: &mut LayoutJob, indents: &[(usize, f32)]) {
+    if indents.iter().all(|(_, indent)| *indent <= 0.0) {
+        return;
+    }
+    let cuts: Vec<usize> = indents.iter().map(|(at, _)| *at).collect();
+    let mut sections = Vec::new();
+    for section in job.sections.drain(..) {
+        let (start, end): (usize, usize) = (
+            section.byte_range.start.into(),
+            section.byte_range.end.into(),
+        );
+        let mut points: Vec<usize> = vec![start, end];
+        points.extend(
+            cuts.iter()
+                .copied()
+                .filter(|cut| *cut > start && *cut < end),
+        );
+        points.sort_unstable();
+        points.dedup();
+        for pair in points.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            if from >= to {
+                continue;
+            }
+            let mut piece = section.clone();
+            piece.byte_range = egui::text::ByteIndex(from)..egui::text::ByteIndex(to);
+            if from > start {
+                piece.leading_space = 0.0;
+            }
+            piece.wrap_indent = 0.0;
+            sections.push(piece);
+        }
+    }
+    job.sections = sections;
+    for (at, indent) in indents {
+        if *indent <= 0.0 {
+            continue;
+        }
+        if let Some(section) = job.sections.iter_mut().find(|section| {
+            let (start, end): (usize, usize) = (
+                section.byte_range.start.into(),
+                section.byte_range.end.into(),
+            );
+            start <= *at && *at < end
+        }) {
+            section.wrap_indent = *indent;
+        }
+    }
+}
+
+/// Byte length of a line's list prefix, quote bar and indent included:
+/// `- `, `* `, `• `, `◦ `, or a numbered `1. ` / `1) `, as WhatsApp
+/// writes them. The composer hangs its wrapped rows under the words
+/// after this prefix, the way a bubble does.
+pub(crate) fn list_prefix_len(line: &str) -> Option<usize> {
+    let mut at = 0;
+    if line.starts_with("> ") {
+        at = 2;
+    }
+    let rest = &line[at..];
+    let indent = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    let body = &rest[indent..];
+    for marker in ["- ", "* ", "• ", "◦ "] {
+        if body.starts_with(marker) {
+            return Some(at + indent + marker.len());
+        }
+    }
+    let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+    if (1..=4).contains(&digits)
+        && (body[digits..].starts_with(". ") || body[digits..].starts_with(") "))
+    {
+        return Some(at + indent + digits + 2);
+    }
+    None
 }
 
 /// Paints laid-out text at `pos`.
@@ -550,6 +667,13 @@ impl FormattedText {
                 line_prefix = Some("> ".to_owned());
                 continue;
             }
+            if span.list && !span.text.ends_with("•  ") {
+                line_prefix = Some(match line_prefix.take() {
+                    Some(quote) => format!("{quote}{}", span.text),
+                    None => span.text.clone(),
+                });
+                continue;
+            }
             if let Some(indent) = span.text.strip_suffix("•  ")
                 && indent.chars().all(|c| c == ' ')
                 && !span.bold
@@ -669,6 +793,7 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             spans.push(Span {
                 text: "▎ ".to_owned(),
                 quote: true,
+                prefix: true,
                 ..Default::default()
             });
         }
@@ -681,9 +806,28 @@ fn parse(text: &str, mentions: &[Mention]) -> Vec<Span> {
             spans.push(Span {
                 text: format!("{}•  ", &content[..indent]),
                 quote,
+                prefix: true,
+                list: true,
                 ..Default::default()
             });
             content = rest;
+        } else {
+            // A numbered item keeps its marker as a prefix span of its
+            // own, so its wrapped rows hang under the words after it.
+            let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+            if (1..=4).contains(&digits)
+                && (body[digits..].starts_with(". ") || body[digits..].starts_with(") "))
+            {
+                let marker = digits + 2;
+                spans.push(Span {
+                    text: format!("{}{}", &content[..indent], &body[..marker]),
+                    quote,
+                    prefix: true,
+                    list: true,
+                    ..Default::default()
+                });
+                content = &body[marker..];
+            }
         }
         for mut span in inline(content) {
             span.quote = quote;
@@ -1657,6 +1801,72 @@ mod tests {
     }
 
     #[test]
+    fn a_list_items_wrapped_rows_hang_under_its_words() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let galleys = std::cell::RefCell::new(Vec::new());
+        // Fonts are installed at the start of the first pass.
+        for _ in 0..2 {
+            galleys.borrow_mut().clear();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    let style = Style {
+                        size: 14.5,
+                        color: Color32::WHITE,
+                        secondary: Color32::GRAY,
+                        link: Color32::LIGHT_BLUE,
+                        mention: Color32::GREEN,
+                    };
+                    for text in [
+                        "- Preview chat sebelum dibuka karena tidak ketahuan sudah dibaca belum",
+                        "1. Preview chat sebelum dibuka karena tidak ketahuan sudah dibaca belum",
+                        "Biasa saja sebelum dibuka karena tidak ketahuan sudah dibaca belum ya",
+                    ] {
+                        galleys
+                            .borrow_mut()
+                            .push(layout(ui, text, &[], &style, 220.0).galley);
+                    }
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let galleys = galleys.into_inner();
+        for galley in &galleys[..2] {
+            assert!(galley.rows.len() >= 3, "{} rows", galley.rows.len());
+            assert_eq!(galley.rows[0].pos.x, 0.0);
+            // The wrapped rows start where the first row's words start,
+            // after the marker, not back under the marker itself.
+            let words = galley.rows[0]
+                .row
+                .glyphs
+                .iter()
+                .find(|glyph| glyph.chr == 'P')
+                .expect("first word")
+                .pos
+                .x;
+            assert!(words > 8.0, "marker width {words}");
+            for row in &galley.rows[1..] {
+                assert!(
+                    (row.pos.x - words).abs() < 1.5,
+                    "wrapped row at {} should hang at {words}",
+                    row.pos.x
+                );
+                assert!(row.rect().max.x <= 220.5, "{:?} overflows", row.rect());
+            }
+        }
+        // A plain paragraph keeps wrapping to the left edge.
+        assert!(galleys[2].rows.len() >= 2);
+        assert!(galleys[2].rows[1..].iter().all(|row| row.pos.x == 0.0));
+    }
+
+    #[test]
     fn greater_than_without_a_space_stays_literal() {
         for text in [">.<", ">", ">quoted", ">= 3", ">\ttext", "hello\n>.<"] {
             assert_eq!(plain(text, &[]), text);
@@ -2448,6 +2658,7 @@ mod monospace_tests {
             formatted("> quoted *words*\n- first\n- second", &[]),
             "> quoted *words*\n- first\n- second"
         );
+        assert_eq!(formatted("1. first\n2. second", &[]), "1. first\n2. second");
         assert_eq!(formatted("hi @12345, *look*", &mentions), "hi @Ada, *look*");
         assert_eq!(
             formatted("*hi @12345 there*", &mentions),

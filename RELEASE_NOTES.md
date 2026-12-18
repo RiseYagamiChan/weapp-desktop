@@ -1,5 +1,4 @@
-Yang baru di We-App v0.24.9:
+Yang baru di We-App v0.24.10:
 
-- PDF yang di-zoom sekarang bisa digeser-geser pakai mouse buat lihat bagian lainnya, kayak di aplikasi lain. Kemarin gesernya cuma jalan di layar sentuh, jadi di laptop halamannya diam aja
-- Saluran sekarang nampilin jumlah pengikutnya di bawah nama saluran dan di info saluran, kayak di HP
-- Foto profil Muse (dan bot AI lain) dicek lagi: fotonya tetap diambil walau profilnya nggak ngasih nama, kemarin bisa kelewat dan tampil inisial polos
+- Daftar bullet dan bernomor sekarang rapih kayak di HP: baris lanjutannya menjorok sejajar kata setelah bullet, bukan balik ke tepi kiri. Berlaku di bubble chat, saluran, dan kotak ketik
+- Foto grup yang ditarik pengirim sekarang bubble-nya mengikuti lebar foto, jadi nama, nomor, foto, dan tanda ditarik sejajar. Caption foto tinggi juga dikasih ruang lebih lega, nggak sempit lagi

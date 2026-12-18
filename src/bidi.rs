@@ -41,6 +41,9 @@ pub fn layout_editor(
     job.wrap.max_width = wrap;
     job.break_on_newline = multiline;
     job.keep_trailing_whitespace = true;
+    if multiline {
+        list_wrap_indents(ui, &mut job, text, format);
+    }
     if !multiline {
         let line_height = ui.fonts_mut(|fonts| fonts.row_height(&format.font_id));
         for section in &mut job.sections {
@@ -49,6 +52,38 @@ pub fn layout_editor(
     }
     let galley = fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)));
     (galley, clusters)
+}
+
+/// Hangs a list line's wrapped rows under the words after its marker,
+/// as a bubble's list does, instead of back at the field's left edge.
+fn list_wrap_indents(
+    ui: &egui::Ui,
+    job: &mut egui::text::LayoutJob,
+    text: &str,
+    format: &TextFormat,
+) {
+    let mut indents = Vec::new();
+    let mut at = 0;
+    for line in text.split('\n') {
+        if let Some(prefix) = crate::markup::list_prefix_len(line) {
+            let painter = ui.painter();
+            let with = painter
+                .layout_no_wrap(
+                    format!("{}x", &line[..prefix]),
+                    format.font_id.clone(),
+                    format.color,
+                )
+                .size()
+                .x;
+            let alone = painter
+                .layout_no_wrap("x".to_owned(), format.font_id.clone(), format.color)
+                .size()
+                .x;
+            indents.push((at, (with - alone).max(0.0)));
+        }
+        at += line.len() + 1;
+    }
+    crate::markup::apply_paragraph_wrap_indents(job, &indents);
 }
 
 /// Like [`layout_editor`], with per-byte-range format overrides applied
@@ -70,6 +105,9 @@ pub fn layout_editor_styled(
     job.wrap.max_width = wrap;
     job.break_on_newline = multiline;
     job.keep_trailing_whitespace = true;
+    if multiline {
+        list_wrap_indents(ui, &mut job, text, format);
+    }
     let mut sections = Vec::new();
     for section in job.sections.drain(..) {
         let (start, end): (usize, usize) = (
@@ -96,6 +134,7 @@ pub fn layout_editor_styled(
             piece.byte_range = egui::text::ByteIndex(from)..egui::text::ByteIndex(to);
             if from > start {
                 piece.leading_space = 0.0;
+                piece.wrap_indent = 0.0;
             }
             for (style_start, style_end, style) in styles {
                 if from >= *style_start && to <= *style_end {
@@ -717,6 +756,53 @@ mod tests {
         let (galley, atlas) = bubble("إلى السطر التالي إلى السطر التالي", 90.0);
         assert!(galley.rows.len() > 1, "the sample wraps");
         assert_rows_follow_uba(&galley, &atlas);
+    }
+
+    #[test]
+    fn a_composer_list_items_wrapped_rows_hang_under_its_words() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let galley = std::cell::RefCell::new(None);
+        for _ in 0..2 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let format =
+                        TextFormat::simple(crate::theme::regular(14.5), egui::Color32::WHITE);
+                    let (laid, _) = layout_editor(
+                        ui,
+                        "- Preview chat sebelum dibuka karena tidak ketahuan sudah dibaca belum",
+                        &format,
+                        220.0,
+                        true,
+                    );
+                    *galley.borrow_mut() = Some(laid);
+                },
+            );
+            output.textures_delta.clear();
+        }
+        let galley = galley.into_inner().expect("galley");
+        assert!(galley.rows.len() >= 3, "{} rows", galley.rows.len());
+        assert_eq!(galley.rows[0].pos.x, 0.0);
+        let words = galley.rows[0]
+            .row
+            .glyphs
+            .iter()
+            .find(|glyph| glyph.chr.is_alphanumeric())
+            .expect("first word")
+            .pos
+            .x;
+        assert!(words > 8.0, "marker width {words}");
+        for row in &galley.rows[1..] {
+            assert!(
+                (row.pos.x - words).abs() < 1.5,
+                "wrapped row at {} should hang at {words}",
+                row.pos.x
+            );
+        }
     }
 
     #[test]
