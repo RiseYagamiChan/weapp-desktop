@@ -2359,6 +2359,9 @@ msgid "Incoming group video call"
 msgstr "Panggilan video grup masuk"
 
 #: src/ui/call.rs:785
+msgid "End-to-end encrypted"
+msgstr "Terenkripsi end-to-end"
+
 msgid "Decline"
 msgstr "Tolak"
 

@@ -654,6 +654,10 @@ fn default_call_sound() -> NotificationSound {
     NotificationSound::Tone(NotificationTone::WeAppCall)
 }
 
+fn default_call_window_size() -> [f32; 2] {
+    [420.0, 600.0]
+}
+
 fn default_true() -> bool {
     true
 }
@@ -725,6 +729,10 @@ pub struct Settings {
     /// egui zoom factor.
     pub zoom: f32,
     pub sidebar_width: f32,
+    /// The call window's last size, so the next call opens as the reader
+    /// left it. Missing in older files, which take the default.
+    #[serde(default = "default_call_window_size")]
+    pub call_window_size: [f32; 2],
     /// Width of the search pane beside the open chat.
     pub search_pane_width: f32,
     /// Width of the info panel beside the open chat.
@@ -997,6 +1005,7 @@ impl Default for Settings {
             system_theme_cache: None,
             zoom: 1.0,
             sidebar_width: 300.0,
+            call_window_size: default_call_window_size(),
             search_pane_width: 380.0,
             info_pane_width: 380.0,
             enter_sends: true,

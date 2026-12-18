@@ -2179,7 +2179,11 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         .data_mut(|data| data.insert_temp(pin_row_rect_id(&chat.id), (rect, frame)));
     let drag_id = egui::Id::unique("pin-drag");
     let dragging = ui.ctx().data(|data| data.get_temp::<String>(drag_id));
+    // The picture editor covers the window and takes the pointer; its
+    // crop drags must not also reorder the pins hidden under it, which
+    // reading the raw pointer here would happily do.
     let can_drag = app.is_pinned(chat)
+        && app.picture_edit.is_none()
         && app.search.trim().is_empty()
         && !app.show_archived
         && !app.locked_folder_open();

@@ -63,9 +63,10 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
         viewport_id(),
         egui::ViewportBuilder::default()
             .with_title(title)
-            .with_inner_size([420.0, 600.0])
-            // The five round controls and the padding around them.
-            .with_min_inner_size([400.0, 480.0])
+            .with_inner_size(app.settings.call_window_size)
+            // Small enough to tuck beside a chat; the controls shrink
+            // with the window (see `control_size`).
+            .with_min_inner_size([320.0, 400.0])
             .with_resizable(true)
             .with_icon(egui::IconData {
                 rgba: crate::util::app_icon_rgba(64),
@@ -78,6 +79,18 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
             }
             // The duration, and a video picture between events.
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
+            // Remember the size the reader leaves the window at, so the
+            // next call opens the same; full screen is not a size.
+            if !app.call_fullscreen
+                && let Some(rect) = ctx.input(|input| input.viewport().inner_rect)
+            {
+                let size = [rect.width(), rect.height()];
+                let kept = app.settings.call_window_size;
+                if (size[0] - kept[0]).abs() > 1.0 || (size[1] - kept[1]).abs() > 1.0 {
+                    app.settings.call_window_size = size;
+                    app.mark_settings_dirty();
+                }
+            }
             surface(app, ctx, &call);
         },
     );
@@ -108,6 +121,11 @@ fn surface(app: &mut App, ctx: &egui::Context, call: &CallUpdate) {
                 palette.window
             };
             ui.painter().rect_filled(screen, 0.0, backdrop);
+            if backdrop != Color32::BLACK {
+                // Cute monster doodles over the whole call background,
+                // faint enough to sit behind the face and the words.
+                paint_monster_doodles(ui, screen, &palette);
+            }
             let inner = screen.shrink(PADDING);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 let picture = picture.as_deref();
@@ -127,6 +145,91 @@ fn surface(app: &mut App, ctx: &egui::Context, call: &CallUpdate) {
                 }
             });
         });
+}
+
+/// How big the round controls are in a window `width` wide: their usual
+/// size, shrinking so the row always fits a narrow call window.
+fn control_size(width: f32, buttons: f32) -> f32 {
+    let room = (width - (buttons - 1.0) * CONTROL_GAP) / buttons;
+    room.clamp(40.0, CONTROL)
+}
+
+/// The end-to-end sign under the call's status, as WhatsApp shows it: a
+/// lock and the words, quiet under the name.
+fn e2e_badge(ui: &mut egui::Ui, locale: Locale, palette: &Palette) {
+    ui.add_space(8.0);
+    let words = gettext(locale, "End-to-end encrypted");
+    let galley =
+        ui.painter()
+            .layout_no_wrap(words.into_owned(), theme::medium(12.0), palette.secondary);
+    let width = 14.0 + 5.0 + galley.size().x;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 16.0), egui::Sense::hover());
+    let lock = Rect::from_min_size(rect.min, Vec2::splat(14.0));
+    theme::paint_icon(ui, Icon::Lock, lock, 13.0, palette.secondary);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 19.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        palette.secondary,
+    );
+}
+
+/// Cute little monsters doodled over the whole call background: round
+/// bodies, stubby horns, one or two eyes and a smile, tiled faintly in
+/// the theme's own ink so either theme keeps them gentle.
+fn paint_monster_doodles(ui: &egui::Ui, screen: Rect, palette: &Palette) {
+    let painter = ui.painter().with_clip_rect(screen);
+    let ink = palette
+        .text
+        .gamma_multiply(if palette.dark { 0.10 } else { 0.08 });
+    let accent = palette.accent.gamma_multiply(0.14);
+    let step = 118.0;
+    let mut row = 0;
+    let mut y = screen.top() + 34.0;
+    while y < screen.bottom() + step {
+        let offset = if row % 2 == 0 { 0.0 } else { step / 2.0 };
+        let mut x = screen.left() + 40.0 + offset;
+        let mut column = 0;
+        while x < screen.right() + step {
+            let centre = egui::pos2(x, y);
+            let r = 21.0;
+            let body = if (row + column) % 3 == 0 { accent } else { ink };
+            // Horns.
+            for side in [-1.0_f32, 1.0] {
+                painter.circle_filled(centre + vec2(side * r * 0.62, -r * 0.92), 5.0, body);
+            }
+            // Body and belly.
+            painter.circle_filled(centre, r, body);
+            painter.circle_filled(
+                centre + vec2(0.0, r * 0.38),
+                r * 0.52,
+                palette.window.gamma_multiply(0.35),
+            );
+            // Eyes: one big in the middle on some, two on the rest.
+            let eye = palette.window.gamma_multiply(0.75);
+            if (row + column) % 2 == 0 {
+                painter.circle_filled(centre + vec2(0.0, -r * 0.28), 6.5, eye);
+                painter.circle_filled(centre + vec2(0.0, -r * 0.28), 3.0, ink);
+            } else {
+                for side in [-1.0_f32, 1.0] {
+                    painter.circle_filled(centre + vec2(side * r * 0.36, -r * 0.30), 4.6, eye);
+                    painter.circle_filled(centre + vec2(side * r * 0.36, -r * 0.30), 2.2, ink);
+                }
+            }
+            // Smile.
+            let smile: Vec<egui::Pos2> = (0..=8)
+                .map(|i| {
+                    let t = i as f32 / 8.0;
+                    let angle = std::f32::consts::PI * (0.15 + 0.7 * t);
+                    centre + vec2(angle.cos() * r * 0.34, r * 0.12 + angle.sin() * r * 0.22)
+                })
+                .collect();
+            painter.add(egui::Shape::line(smile, egui::Stroke::new(1.6, eye)));
+            x += step;
+            column += 1;
+        }
+        y += step;
+        row += 1;
+    }
 }
 
 /// The strip a call keeps at the bottom of the window while the reader is
@@ -273,6 +376,7 @@ fn live(
                     palette.secondary,
                 );
             }
+            e2e_badge(ui, locale, palette);
             notes(ui, locale, call, palette);
         });
     } else {
@@ -342,11 +446,21 @@ fn corner_buttons(
         egui::pos2(corner.left() + room.left, corner.top() + room.top),
         egui::pos2(corner.right() - room.right, corner.bottom() + room.top),
     );
+    // A soft plate behind each corner button, so they read as a tidy
+    // pair at the same height whatever the doodles do behind them.
+    for x in [corner.left(), corner.right() - 36.0] {
+        ui.painter().circle_filled(
+            egui::pos2(x + 18.0, corner.center().y),
+            18.0,
+            palette.surface.gamma_multiply(0.75),
+        );
+    }
     ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             if call.phase.is_live() {
                 let back = gettext(locale, "Hide the call screen").into_owned();
-                if theme::icon_button(ui, Icon::ArrowLeft, 20.0, corner_tint, corner_hover, &back)
+                if theme::icon_button(ui, Icon::ArrowLeft, 18.0, corner_tint, corner_hover, &back)
                     .clicked()
                 {
                     app.actions.push(Action::LeaveCallSurface);
@@ -521,6 +635,7 @@ fn elapsed(started: Instant) -> String {
 /// One round control; a control that does not apply yet still reads as one.
 fn control(
     ui: &mut egui::Ui,
+    size: f32,
     icon: Icon,
     fill: Color32,
     tint: Color32,
@@ -534,7 +649,7 @@ fn control(
         } else {
             fill.gamma_multiply(0.6)
         };
-        theme::circle_button(ui, icon, CONTROL, fill, hover, tint, tooltip)
+        theme::circle_button(ui, icon, size, fill, hover, tint, tooltip)
     })
     .inner
 }
@@ -550,9 +665,10 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
     // offers it.
     let camera = call.group.is_none() || call.video;
     let buttons = if camera { 5.0 } else { 4.0 };
+    let size = control_size(ui.available_width(), buttons);
     {
         ui.spacing_mut().item_spacing.x = CONTROL_GAP;
-        let width = buttons * CONTROL + (buttons - 1.0) * CONTROL_GAP;
+        let width = buttons * size + (buttons - 1.0) * CONTROL_GAP;
         ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
 
         // The engine's own mute, which also tells the peer.
@@ -571,7 +687,7 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
                 palette.text,
             )
         };
-        let mute = control(ui, icon, fill, tint, &tip, call.phase.is_connected());
+        let mute = control(ui, size, icon, fill, tint, &tip, call.phase.is_connected());
         if mute.clicked() {
             app.actions.push(Action::SetCallMuted(!call.muted));
         }
@@ -602,7 +718,7 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
             )
         };
         if camera {
-            let toggle = control(ui, icon, fill, tint, &tip, call.phase.is_connected());
+            let toggle = control(ui, size, icon, fill, tint, &tip, call.phase.is_connected());
             if toggle.clicked() {
                 app.actions.push(Action::SetCallCamera(!call.camera_on));
             }
@@ -627,18 +743,19 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
                 palette.text,
             )
         };
-        let speaker = control(ui, icon, fill, tint, &tip, call.phase.is_connected());
+        let speaker = control(ui, size, icon, fill, tint, &tip, call.phase.is_connected());
         if speaker.clicked() {
             app.actions
                 .push(Action::SetCallSpeakerMuted(!call.speaker_muted));
         }
         device_menu(ui, app, &speaker, DeviceKind::Speaker, call, palette);
 
-        voice_effect_menu(ui, app, call, palette);
+        voice_effect_menu(ui, app, call, palette, size);
 
         let tip = gettext(locale, "Hang up");
         if control(
             ui,
+            size,
             Icon::PhoneOff,
             palette.danger,
             Color32::WHITE,
@@ -672,7 +789,13 @@ fn voice_effect_text(locale: Locale, effect: VoiceEffect) -> String {
 /// `call_audio::voice_effect`). It is lit while an effect is on, so a
 /// shifted voice is never a surprise, and it can be chosen while the
 /// call is still dialling, so the peer hears it from the first word.
-fn voice_effect_menu(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
+fn voice_effect_menu(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    call: &CallUpdate,
+    palette: &Palette,
+    size: f32,
+) {
     let locale = app.locale;
     let current = app.call_voice_effect;
     let (fill, tint) = if current == VoiceEffect::Normal {
@@ -685,7 +808,15 @@ fn voice_effect_menu(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palett
     } else {
         voice_effect_text(locale, current)
     };
-    let button = control(ui, Icon::NavSliders, fill, tint, &tip, call.phase.is_live());
+    let button = control(
+        ui,
+        size,
+        Icon::NavSliders,
+        fill,
+        tint,
+        &tip,
+        call.phase.is_live(),
+    );
     let menu = button.id.with("popup");
     let mut picked = None;
     egui::Popup::menu(&button)
@@ -873,6 +1004,7 @@ fn ringing(
             theme::medium(15.0),
             palette.secondary,
         );
+        e2e_badge(ui, app.locale, palette);
         // Who is on the group call already, by their pictures.
         let joined: Vec<&CallPerson> = who.people.iter().filter(|person| person.joined).collect();
         if !joined.is_empty() {
@@ -1360,7 +1492,7 @@ fn answer(
         Layout::top_down(Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            let response = control(ui, icon, fill, tint, label, enabled);
+            let response = control(ui, CONTROL, icon, fill, tint, label, enabled);
             theme::text(ui, label, theme::medium(13.0), palette.secondary);
             response
         },

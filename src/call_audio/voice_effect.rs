@@ -41,15 +41,18 @@ impl VoiceEffect {
         VoiceEffect::Child,
     ];
 
-    /// How far the pitch moves: about -4.3 semitones for male, +4.5 for
-    /// female and +7.6 for child. Past that the delay-line artefacts, and
-    /// the formants travelling with the pitch, stop sounding like a person.
+    /// How far the pitch moves: about -2.8 semitones for male, +3.0 for
+    /// female and +5.2 for child. The shifts stay inside the range a
+    /// real voice of that kind sits from another, because pitch and
+    /// formants travel together here: past it the result stops sounding
+    /// like a person and starts sounding like a cartoon (a female voice
+    /// at +4.5 semitones read as chipmunk, not as a soft woman's voice).
     pub fn factor(self) -> f32 {
         match self {
             VoiceEffect::Normal => 1.0,
-            VoiceEffect::Male => 0.78,
-            VoiceEffect::Female => 1.30,
-            VoiceEffect::Child => 1.55,
+            VoiceEffect::Male => 0.85,
+            VoiceEffect::Female => 1.19,
+            VoiceEffect::Child => 1.35,
         }
     }
 
@@ -184,9 +187,9 @@ impl Shifter {
     /// keeps its level; the presence ones lift only the top.
     fn tilt(&mut self, sample: f32, effect: VoiceEffect) -> f32 {
         let (coefficient, amount) = match effect {
-            VoiceEffect::Male => (0.45, -0.35),
-            VoiceEffect::Female => (0.25, 0.25),
-            VoiceEffect::Child => (0.30, 0.35),
+            VoiceEffect::Male => (0.40, -0.22),
+            VoiceEffect::Female => (0.22, 0.16),
+            VoiceEffect::Child => (0.26, 0.22),
             VoiceEffect::Normal => return sample,
         };
         self.low += coefficient * (sample - self.low);

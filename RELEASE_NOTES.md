@@ -1,6 +1,15 @@
-Yang baru di We-App v0.24.11:
+# We-App v0.24.12
 
-- PDF sekarang teksnya bisa di-highlight lalu disalin pakai Ctrl+C, langsung di halaman yang tampil kayak di HP. Kursornya juga normal lagi, nggak berubah jadi panah empat pas buka PDF
-- Zoom PDF sekarang bisa digeser sampai ke sisi kiri halaman, nggak kepotong lagi. Seret di area kosong buat geser halaman, seret di teks buat highlight
-- Di viewer PDF dan Excel sekarang ada tombol Tanya Wynnie: panelnya muncul di pinggir viewer, jadi bisa tanya soal isi dokumennya dan jawabannya tampil di samping, rapih nggak nutupin dokumen
-- Wynnie sekarang nggak lama mikirnya: model yang terakhir jawab normal dipakai terus buat pertanyaan berikutnya, baru ganti model kalau error
+## Yang baru
+- Jendela panggilan sekarang bisa dikecilin dan dilebarin bebas, dan ukurannya diingat buat panggilan berikutnya
+- Background panggilan ada doodle monster lucu di seluruh layarnya
+- Ikon fullscreen di panggilan lebih rapih, dan ada tanda terenkripsi end-to-end di layar panggilan
+- Efek suara pria, wanita, dan anak dibuat lebih natural dan lembut, nggak kayak kartun lagi
+- Edit ukuran gambar nggak lagi ikut menggeser chat yang disematkan di belakangnya
+
+## What's new
+- The call window can be resized freely and remembers its size for the next call
+- Cute monster doodles across the whole call background
+- Tidy full-screen icon and an end-to-end encrypted badge on the call screen
+- Male, female and child voice effects sound more natural and soft
+- Editing a picture no longer drags the pinned chat behind it
