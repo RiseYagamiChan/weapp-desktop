@@ -714,6 +714,32 @@ pub struct ForwardedChannel {
     pub name: Option<String>,
 }
 
+/// Admin-only metrics WhatsApp reports for one channel post. `None`
+/// means the server sent no counter, not zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelInsights {
+    pub views: Option<u64>,
+    pub forwards: Option<u64>,
+    pub responses: Option<u64>,
+    /// Reaction counts by emoji code, as the server listed them.
+    #[serde(default)]
+    pub reactions: Vec<(String, u64)>,
+}
+
+/// One official scheduled message this account created here, kept so it
+/// can be listed, edited (cancel + schedule again) and cancelled. The
+/// schedule itself lives on WhatsApp's server; this is only the handle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledMessageInfo {
+    pub chat: ChatId,
+    /// The scheduled message's own id (the unschedule target).
+    pub message: String,
+    pub reveal_key_id: String,
+    pub text: String,
+    /// Unix seconds it will be sent at.
+    pub at: i64,
+}
+
 /// Raw WhatsApp mention token and its canonical id.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MentionRef {
@@ -2449,6 +2475,14 @@ pub struct StatusViewer {
     pub name: Option<String>,
     /// Unix seconds their read receipt carries.
     pub at: i64,
+    /// How many read receipts from this viewer We-App has received
+    /// (repeats counted; views while We-App was off may be missed).
+    #[serde(default = "one_view")]
+    pub views: u32,
+}
+
+fn one_view() -> u32 {
+    1
 }
 
 impl StatusUpdate {
@@ -3387,6 +3421,36 @@ pub enum Action {
         text: String,
         media: Option<PathBuf>,
     },
+    /// Schedules a text through WhatsApp's official scheduled messages
+    /// (server-synced, not a local timer). `at` is Unix seconds.
+    ScheduleText {
+        chat: ChatId,
+        text: String,
+        at: i64,
+    },
+    /// Cancels one official scheduled message.
+    CancelScheduled {
+        chat: ChatId,
+        message: String,
+        reveal_key_id: String,
+    },
+    /// Edits one official scheduled message: cancels it and schedules
+    /// the replacement, since WhatsApp has no in-place schedule edit.
+    EditScheduled {
+        chat: ChatId,
+        message: String,
+        reveal_key_id: String,
+        text: String,
+        at: i64,
+    },
+    /// Sets or clears (`None`) the shared chat theme everyone in the
+    /// chat sees. Independent of this app's own design/theme.
+    SetChatTheme {
+        chat: ChatId,
+        scheme: Option<String>,
+    },
+    /// Clears the shared chat theme of every chat that has one here.
+    ResetAllChatThemes,
     /// Picks a photo or video for this group's status draft.
     PickGroupStatusMedia {
         chat: ChatId,

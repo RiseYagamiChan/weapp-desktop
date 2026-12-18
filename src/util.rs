@@ -140,6 +140,38 @@ fn zoned(unix_seconds: i64) -> Option<ZonedDateTime> {
     Some(timestamp.to_zoned_datetime(zone()))
 }
 
+/// Tomorrow at 09:00 in the system time zone, as Unix seconds.
+pub fn tomorrow_morning() -> i64 {
+    let date = today().tomorrow().unwrap_or_else(|_| today());
+    date.to_zoned_datetime(zone())
+        .ok()
+        .and_then(|when| when.with().hour(9).minute(0).second(0).build().ok())
+        .map(|when| when.timestamp().as_second())
+        .unwrap_or_else(|| now() + 24 * 3600)
+}
+
+/// Parses a local `YYYY-MM-DD HH:MM` (the system time zone) to Unix
+/// seconds, for the scheduled-message custom time field.
+pub fn parse_local_datetime(text: &str) -> Option<i64> {
+    let text = text.trim().replace('T', " ");
+    let (date, time) = text.split_once(' ')?;
+    let date: Date = date.parse().ok()?;
+    let time: jiff::civil::Time = time.parse().ok()?;
+    zone()
+        .to_zoned_datetime(date.to_datetime(time))
+        .ok()
+        .map(|when| when.timestamp().as_second())
+}
+
+/// A scheduled time as `day label, clock` in local time.
+pub fn schedule_label(locale: Locale, unix_seconds: i64) -> String {
+    format!(
+        "{}, {}",
+        day_label(locale, unix_seconds),
+        clock(unix_seconds)
+    )
+}
+
 /// Today's local date.
 pub fn today() -> Date {
     #[cfg(test)]

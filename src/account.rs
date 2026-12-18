@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
 use crate::model::{
-    AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, Message, PollDraft,
-    StatusUpdate, StickerPack,
+    AccountId, ChannelInsights, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, Message,
+    PollDraft, ScheduledMessageInfo, StatusUpdate, StickerPack,
 };
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
@@ -194,6 +194,12 @@ pub struct Account {
     pub communities_search: String,
     /// Subgroups whose join request is currently in flight.
     pub joining_subgroups: HashSet<ChatId>,
+    /// Official scheduled messages created here, soonest first.
+    pub scheduled: Vec<ScheduledMessageInfo>,
+    /// Shared chat theme color-scheme id by chat.
+    pub chat_themes: HashMap<ChatId, String>,
+    /// Admin channel-post metrics by (chat, message).
+    pub channel_insights: HashMap<(ChatId, String), ChannelInsights>,
 }
 
 /// A status draft as the composer holds it.
@@ -350,6 +356,9 @@ impl Account {
             selected_community: None,
             communities_search: String::new(),
             joining_subgroups: HashSet::new(),
+            scheduled: Vec::new(),
+            chat_themes: HashMap::new(),
+            channel_insights: HashMap::new(),
         }
     }
 

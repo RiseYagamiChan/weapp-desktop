@@ -2524,6 +2524,8 @@ fn long_press_preview(
         sender: Option<(String, String, Option<std::path::PathBuf>, Option<String>)>,
         text: String,
         media: Option<PreviewMedia>,
+        timestamp: i64,
+        status: crate::model::Delivery,
     }
     let auto_download = app.settings.auto_download;
     // Sender pictures first: asking for one needs the app mutably, which
@@ -2631,6 +2633,8 @@ fn long_press_preview(
                         }),
                         text,
                         media,
+                        timestamp: message.timestamp,
+                        status: message.status,
                     }
                 })
                 .collect()
@@ -2773,11 +2777,22 @@ fn long_press_preview(
                                 palette.secondary,
                             );
                         }
+                        let mut previous_day = None;
                         for message in &messages {
                             let (from_me, sender, text) =
                                 (&message.from_me, &message.sender, &message.text);
                             if text.is_empty() && message.media.is_none() {
                                 continue;
+                            }
+                            let day = crate::util::day_key(message.timestamp);
+                            if day != previous_day {
+                                previous_day = day;
+                                widgets::day_separator(
+                                    ui,
+                                    &palette,
+                                    &crate::util::day_label(locale, message.timestamp),
+                                );
+                                ui.add_space(4.0);
                             }
                             let align = if *from_me {
                                 egui::Layout::right_to_left(Align::Min)
@@ -2968,6 +2983,43 @@ fn long_press_preview(
                                                     .wrap(),
                                                 );
                                             }
+                                            // Time bottom-right like the room,
+                                            // with read ticks on own messages.
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                                    if *from_me {
+                                                        let (tick_rect, _) = ui
+                                                            .allocate_exact_size(
+                                                                Vec2::splat(15.0),
+                                                                Sense::hover(),
+                                                            );
+                                                        widgets::ticks(
+                                                            ui,
+                                                            &palette,
+                                                            tick_rect,
+                                                            super::conversation::display_delivery(
+                                                                message.status,
+                                                                true,
+                                                                chat.kind,
+                                                                app.account_receipts_off,
+                                                            ),
+                                                        );
+                                                    }
+                                                    theme::text(
+                                                        ui,
+                                                        crate::util::clock(message.timestamp),
+                                                        theme::regular(11.0),
+                                                        theme::readable_on(
+                                                            fill,
+                                                            palette.secondary,
+                                                            ink,
+                                                            4.5,
+                                                        ),
+                                                    );
+                                                },
+                                            );
                                             if let Some((
                                                 reserved,
                                                 name_line,

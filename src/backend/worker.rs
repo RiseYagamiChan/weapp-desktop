@@ -2538,6 +2538,9 @@ impl Worker {
                     | Event::ChatSharedChanged(_)
                     | Event::ChatMedia { .. }
                     | Event::Statuses(_)
+                    | Event::ScheduledMessages(_)
+                    | Event::ChatThemes(_)
+                    | Event::ChannelInsights { .. }
             )
         {
             return;
@@ -2852,6 +2855,12 @@ impl Worker {
                 self.emit_labels();
                 self.emit_communities();
                 self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
+                self.emit(Event::ScheduledMessages(
+                    self.archive.scheduled_messages().unwrap_or_default(),
+                ));
+                self.emit(Event::ChatThemes(
+                    self.archive.chat_themes().unwrap_or_default(),
+                ));
             }
             Err(error) => log::warn!("could not list chats: {error}"),
         }
@@ -5091,6 +5100,56 @@ impl Worker {
                         }
                     });
                 }
+            }
+            E::NewsletterLiveUpdate(update) => {
+                let chat = update.newsletter_jid.to_string();
+                let mut items = Vec::new();
+                for message in &update.messages {
+                    // Live counters name the post by server id; the
+                    // archive files it under history_order.
+                    let Ok(Some(row)) = self
+                        .archive
+                        .channel_message_by_server_id(&chat, message.server_id)
+                    else {
+                        continue;
+                    };
+                    let mut insights = self
+                        .archive
+                        .channel_insights(&chat)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|(id, _)| *id == row)
+                        .map(|(_, insights)| insights)
+                        .unwrap_or_default();
+                    insights.reactions = message
+                        .reactions
+                        .iter()
+                        .map(|reaction| (reaction.code.clone(), reaction.count))
+                        .collect();
+                    if message.forwards_count.is_some() {
+                        insights.forwards = message.forwards_count;
+                    }
+                    let _ = self.archive.put_channel_insights(&chat, &row, &insights);
+                    items.push((row, insights));
+                }
+                if !items.is_empty() {
+                    self.emit(Event::ChannelInsights { chat, items });
+                }
+            }
+            E::ChatThemeUpdate(update) => {
+                let chat = self.canonical_str(&update.chat.to_string());
+                let scheme = if update.clear_theme {
+                    None
+                } else {
+                    update
+                        .theme
+                        .as_ref()
+                        .and_then(|theme| theme.color_scheme_id.clone())
+                };
+                let _ = self.archive.set_chat_theme(&chat, scheme.as_deref());
+                self.emit(Event::ChatThemes(
+                    self.archive.chat_themes().unwrap_or_default(),
+                ));
             }
             E::Disconnected(disconnected) => {
                 if matches!(self.status, LinkStatus::Connected | LinkStatus::Connecting) {
@@ -8155,6 +8214,11 @@ impl Worker {
         }
         let commands = self.commands.clone();
         tokio::spawn(async move {
+            // Live reaction/forward counters for the open channel.
+            let _ = client
+                .newsletter()
+                .subscribe_live_updates(jid.clone())
+                .await;
             let fetched = tokio::time::timeout(
                 Duration::from_secs(30),
                 client
@@ -8231,6 +8295,7 @@ impl Worker {
         posts.sort_by_key(|post| (post.timestamp, post.server_id));
         let mut filed: Vec<Message> = Vec::new();
         let mut revoked_any = false;
+        let mut insights: Vec<(String, crate::model::ChannelInsights)> = Vec::new();
         self.in_one_commit(|worker| {
             for post in posts {
                 let id = post
@@ -8297,6 +8362,26 @@ impl Worker {
                     forwarded_channel: forwarded_channel_of(base),
                     thumbnail: thumbnail_of(base),
                 };
+                let post_insights = crate::model::ChannelInsights {
+                    views: post.views_count,
+                    forwards: post.forwards_count,
+                    responses: post.responses_count,
+                    reactions: post
+                        .reactions
+                        .iter()
+                        .map(|reaction| (reaction.code.clone(), reaction.count))
+                        .collect(),
+                };
+                if post_insights.views.is_some()
+                    || post_insights.forwards.is_some()
+                    || post_insights.responses.is_some()
+                    || !post_insights.reactions.is_empty()
+                {
+                    let _ = worker
+                        .archive
+                        .put_channel_insights(&chat, &id, &post_insights);
+                    insights.push((id.clone(), post_insights));
+                }
                 if worker
                     .archive
                     .insert_message(&row, Some(&proto.encode_to_vec()))
@@ -8351,6 +8436,12 @@ impl Worker {
         });
         if revoked_any {
             self.emit_chat(&chat);
+        }
+        if !insights.is_empty() {
+            self.emit(Event::ChannelInsights {
+                chat: chat.clone(),
+                items: insights,
+            });
         }
         if !filed.is_empty() {
             self.emit(Event::Messages {
@@ -8620,6 +8711,8 @@ impl Worker {
     async fn handle_command(&mut self, command: Command) {
         let destination = match &command {
             Command::SendText { chat, .. }
+            | Command::ScheduleText { chat, .. }
+            | Command::EditScheduled { chat, .. }
             | Command::SendGroupStatus { chat, .. }
             | Command::ReplyInteractive { chat, .. }
             | Command::SendVoice { chat, .. }
@@ -8820,6 +8913,52 @@ impl Worker {
             Command::SendGroupStatus { chat, text, media } => {
                 self.send_group_status(chat, text, media)
             }
+            Command::ScheduleText { chat, text, at } => self.schedule_text(chat, text, at, None),
+            Command::CancelScheduled {
+                chat,
+                message,
+                reveal_key_id,
+            } => self.cancel_scheduled(chat, message, reveal_key_id),
+            Command::EditScheduled {
+                chat,
+                message,
+                reveal_key_id,
+                text,
+                at,
+            } => self.schedule_text(chat, text, at, Some((message, reveal_key_id))),
+            Command::ScheduledSettled {
+                chat,
+                info,
+                replaced,
+                error,
+            } => self.scheduled_settled(chat, info, replaced, error),
+            Command::UnscheduledSettled {
+                chat,
+                message,
+                error,
+            } => self.unscheduled_settled(chat, message, error),
+            Command::ChannelReactFailed {
+                chat,
+                message,
+                previous,
+                error,
+            } => {
+                let me = self.me();
+                if let Ok(Some(updated)) = self
+                    .archive
+                    .set_reaction(&chat, &message, &me, true, &previous)
+                {
+                    self.emit(Event::MessageUpdated(Box::new(updated)));
+                }
+                self.emit(Event::Error(error));
+            }
+            Command::SetChatTheme { chat, scheme } => self.set_chat_theme(chat, scheme),
+            Command::ResetAllChatThemes => self.reset_all_chat_themes(),
+            Command::ChatThemeSettled {
+                chat,
+                scheme,
+                error,
+            } => self.chat_theme_settled(chat, scheme, error),
             Command::PickGroupStatusMedia { chat, token } => {
                 self.pick_group_status_media(chat, token)
             }
@@ -11707,6 +11846,233 @@ impl Worker {
         });
     }
 
+    /// Schedules a text through WhatsApp's official scheduled messages.
+    /// The sealed envelope is published to the server now; WhatsApp
+    /// itself sends it at `at`, synced with the phone. Only the handle
+    /// (message id + reveal key id) is kept here, for list/edit/cancel.
+    fn schedule_text(
+        &mut self,
+        chat: ChatId,
+        text: String,
+        at: i64,
+        replaced: Option<(String, String)>,
+    ) {
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        if at <= crate::util::now() {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Pick a time in the future").into_owned(),
+            ));
+            return;
+        }
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let message = outgoing_text(text.clone(), None, &[]);
+            let result = async {
+                let mut prepared = client
+                    .scheduled()
+                    .prepare(jid, message, at as u64)
+                    .map_err(|error| error.to_string())?;
+                let reveal_key_id = prepared.reveal_key_id().to_owned();
+                let published = prepared.publish().await.map_err(|e| e.to_string())?;
+                match published.acknowledgement {
+                    whatsapp_rust::ScheduledAcknowledgement::Accepted => {
+                        Ok(crate::model::ScheduledMessageInfo {
+                            chat: chat.clone(),
+                            message: published.send.message_id.to_string(),
+                            reveal_key_id,
+                            text: text.clone(),
+                            at,
+                        })
+                    }
+                    whatsapp_rust::ScheduledAcknowledgement::Rejected { code } => {
+                        Err(format!("WhatsApp refused the schedule ({code})"))
+                    }
+                    whatsapp_rust::ScheduledAcknowledgement::Indeterminate => Err(
+                        "WhatsApp did not confirm the schedule; check the phone before retrying"
+                            .to_owned(),
+                    ),
+                    _ => Err("WhatsApp did not confirm the schedule".to_owned()),
+                }
+            }
+            .await;
+            let (info, error) = match result {
+                Ok(info) => (Some(info), None),
+                Err(error) => (None, Some(error)),
+            };
+            let _ = commands.send(Command::ScheduledSettled {
+                chat,
+                info,
+                replaced,
+                error,
+            });
+        });
+    }
+
+    fn scheduled_settled(
+        &mut self,
+        chat: ChatId,
+        info: Option<crate::model::ScheduledMessageInfo>,
+        replaced: Option<(String, String)>,
+        error: Option<String>,
+    ) {
+        if let Some(error) = error {
+            self.emit(Event::Error(error));
+            return;
+        }
+        if let Some(info) = info {
+            let _ = self.archive.put_scheduled(&info);
+            self.emit(Event::Info(
+                crate::i18n::gettext(self.locale, "Message scheduled").into_owned(),
+            ));
+        }
+        // An edit's old schedule is cancelled only once its replacement
+        // is safely on the server, so a failed edit loses nothing.
+        if let Some((message, reveal_key_id)) = replaced {
+            self.cancel_scheduled(chat, message, reveal_key_id);
+        } else {
+            self.emit(Event::ScheduledMessages(
+                self.archive.scheduled_messages().unwrap_or_default(),
+            ));
+        }
+    }
+
+    fn cancel_scheduled(&mut self, chat: ChatId, message: String, reveal_key_id: String) {
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let error = async {
+                let target = whatsapp_rust::MessageRef::new(
+                    &jid,
+                    whatsapp_rust::MessageId::new(message.clone()).map_err(|e| e.to_string())?,
+                    None,
+                    true,
+                )
+                .map_err(|e| e.to_string())?;
+                let result = client
+                    .scheduled()
+                    .unschedule(&target, &reveal_key_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                match result.acknowledgement {
+                    whatsapp_rust::ScheduledAcknowledgement::Accepted => Ok(()),
+                    whatsapp_rust::ScheduledAcknowledgement::Rejected { code } => {
+                        Err(format!("WhatsApp refused the cancellation ({code})"))
+                    }
+                    _ => {
+                        Err("WhatsApp did not confirm the cancellation; check the phone".to_owned())
+                    }
+                }
+            }
+            .await
+            .err();
+            let _ = commands.send(Command::UnscheduledSettled {
+                chat,
+                message,
+                error,
+            });
+        });
+    }
+
+    fn unscheduled_settled(&mut self, chat: ChatId, message: String, error: Option<String>) {
+        if let Some(error) = error {
+            self.emit(Event::Error(error));
+        } else {
+            let _ = self.archive.remove_scheduled(&chat, &message);
+            self.emit(Event::Info(
+                crate::i18n::gettext(self.locale, "Scheduled message cancelled").into_owned(),
+            ));
+        }
+        self.emit(Event::ScheduledMessages(
+            self.archive.scheduled_messages().unwrap_or_default(),
+        ));
+    }
+
+    /// Sets or clears the shared chat theme everyone in the chat sees,
+    /// through WhatsApp's own `CHAT_THEME_SETTING`. This never touches
+    /// the app's own design/theme settings.
+    fn set_chat_theme(&mut self, chat: ChatId, scheme: Option<String>) {
+        if chat.ends_with("@newsletter") || chat == "status@broadcast" {
+            self.emit(Event::Error(
+                crate::i18n::gettext(
+                    self.locale,
+                    "Shared chat themes work in private chats and groups",
+                )
+                .into_owned(),
+            ));
+            return;
+        }
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let error = match &scheme {
+                Some(scheme) => client
+                    .chat_themes()
+                    .set(jid, whatsapp_rust::ChatTheme::color_scheme(scheme.clone()))
+                    .await
+                    .err()
+                    .map(|e| e.to_string()),
+                None => client
+                    .chat_themes()
+                    .clear(jid)
+                    .await
+                    .err()
+                    .map(|e| e.to_string()),
+            };
+            let _ = commands.send(Command::ChatThemeSettled {
+                chat,
+                scheme,
+                error,
+            });
+        });
+    }
+
+    fn reset_all_chat_themes(&mut self) {
+        let chats: Vec<ChatId> = self
+            .archive
+            .chat_themes()
+            .unwrap_or_default()
+            .into_keys()
+            .collect();
+        if chats.is_empty() {
+            self.emit(Event::Info(
+                crate::i18n::gettext(self.locale, "No chat has a shared theme here").into_owned(),
+            ));
+            return;
+        }
+        for chat in chats {
+            self.set_chat_theme(chat, None);
+        }
+    }
+
+    fn chat_theme_settled(&mut self, chat: ChatId, scheme: Option<String>, error: Option<String>) {
+        if let Some(error) = error {
+            self.emit(Event::Error(error));
+            return;
+        }
+        let _ = self.archive.set_chat_theme(&chat, scheme.as_deref());
+        self.emit(Event::ChatThemes(
+            self.archive.chat_themes().unwrap_or_default(),
+        ));
+        self.emit(Event::Info(
+            crate::i18n::gettext(self.locale, "Shared chat theme updated").into_owned(),
+        ));
+    }
+
     /// Posts a status only this group's members see: the status content
     /// wrapped in `groupStatusMessageV2`, sent to the group itself (not
     /// `status@broadcast`), so it never reaches contacts outside the
@@ -14525,8 +14891,50 @@ impl Worker {
             return;
         };
         let me = self.me();
+        let previous = target
+            .reactions
+            .iter()
+            .find(|reaction| reaction.from_me)
+            .map(|reaction| reaction.emoji.clone())
+            .unwrap_or_default();
         if let Ok(Some(updated)) = self.archive.set_reaction(&chat, &id, &me, true, &emoji) {
             self.emit(Event::MessageUpdated(Box::new(updated)));
+        }
+        // Channel posts react through the newsletter protocol, keyed by
+        // the post's server id — the generic encrypted-chat reaction
+        // stanza is silently dropped by the server for newsletters,
+        // which is why the button looked dead on channel messages.
+        if chat.ends_with("@newsletter") {
+            let Some(server_id) = target
+                .history_order
+                .and_then(|order| u64::try_from(order).ok())
+            else {
+                let _ = self.archive.set_reaction(&chat, &id, &me, true, &previous);
+                self.emit(Event::Error(
+                    crate::i18n::gettext(
+                        self.locale,
+                        "This channel post has no server id yet; reopen the channel and try again",
+                    )
+                    .into_owned(),
+                ));
+                return;
+            };
+            let commands = self.commands.clone();
+            tokio::spawn(async move {
+                if let Err(error) = client
+                    .newsletter()
+                    .send_reaction_raw(&jid, server_id, &emoji)
+                    .await
+                {
+                    let _ = commands.send(Command::ChannelReactFailed {
+                        chat,
+                        message: id,
+                        previous,
+                        error: error.to_string(),
+                    });
+                }
+            });
+            return;
         }
         let key = {
             let mut proto = wa::MessageKey::default();

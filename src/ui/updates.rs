@@ -1559,13 +1559,42 @@ fn viewer_panel(
                             );
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                widgets::rich_text(ui, &name, theme::medium(14.0), palette.text);
+                                ui.horizontal(|ui| {
+                                    widgets::rich_text(
+                                        ui,
+                                        &name,
+                                        theme::medium(14.0),
+                                        palette.text,
+                                    );
+                                    if viewer.views > 1 {
+                                        widgets::rich_text(
+                                            ui,
+                                            &format!("{}x", viewer.views),
+                                            theme::medium(12.0),
+                                            palette.accent,
+                                        );
+                                    }
+                                });
                                 widgets::rich_text(
                                     ui,
                                     &crate::util::chat_stamp(locale, viewer.at),
                                     theme::regular(12.0),
                                     palette.secondary,
                                 );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if theme::icon_button(
+                                    ui,
+                                    Icon::MessageCircle,
+                                    18.0,
+                                    palette.secondary,
+                                    palette.accent,
+                                    gettext(locale, "Message").as_ref(),
+                                )
+                                .clicked()
+                                {
+                                    app.actions.push(Action::OpenChat(viewer.id.clone()));
+                                }
                             });
                         });
                     }

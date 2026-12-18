@@ -214,6 +214,7 @@ CREATE TABLE IF NOT EXISTS status_viewers (
     viewer TEXT NOT NULL,
     viewer_name TEXT,
     at INTEGER NOT NULL,
+    views INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (status_id, viewer)
 );
 CREATE TABLE IF NOT EXISTS meta (
@@ -285,6 +286,24 @@ CREATE TABLE IF NOT EXISTS communities (
     description TEXT,
     participant_count INTEGER
 );
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    reveal_key_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (chat, message)
+);
+CREATE TABLE IF NOT EXISTS chat_themes (
+    chat TEXT PRIMARY KEY,
+    scheme TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channel_insights (
+    chat TEXT NOT NULL,
+    message TEXT NOT NULL,
+    insights TEXT NOT NULL,
+    PRIMARY KEY (chat, message)
+);
 CREATE TABLE IF NOT EXISTS community_subgroups (
     community_id TEXT NOT NULL,
     subgroup_id TEXT NOT NULL,
@@ -337,6 +356,7 @@ const UNREAD_MENTIONING: &str = "SELECT id, mentions, timestamp,
 
 /// Adds columns introduced after the initial schema when missing.
 const MIGRATIONS: &[(&str, &str, &str)] = &[
+    ("status_viewers", "views", "INTEGER NOT NULL DEFAULT 1"),
     ("message_removals", "account", "TEXT NOT NULL DEFAULT ''"),
     (
         "pending_message_removals",
@@ -3680,25 +3700,157 @@ impl Archive {
             return Ok(false);
         }
         self.connection.execute(
-            "INSERT INTO status_viewers (status_id, viewer, viewer_name, at)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO status_viewers (status_id, viewer, viewer_name, at, views)
+             VALUES (?1, ?2, ?3, ?4, 1)
              ON CONFLICT(status_id, viewer) DO UPDATE SET
-                viewer_name = COALESCE(excluded.viewer_name, status_viewers.viewer_name)",
+                viewer_name = COALESCE(excluded.viewer_name, status_viewers.viewer_name),
+                views = status_viewers.views + 1",
             params![id, viewer.id, viewer.name, viewer.at],
         )?;
         Ok(true)
     }
 
+    /// Official scheduled messages created here, soonest first; past
+    /// ones are forgotten (WhatsApp has sent them by then).
+    pub fn scheduled_messages(&self) -> Result<Vec<crate::model::ScheduledMessageInfo>> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or_default();
+        self.connection.execute(
+            "DELETE FROM scheduled_messages WHERE at <= ?1",
+            params![now],
+        )?;
+        let mut stmt = self.connection.prepare(
+            "SELECT chat, message, reveal_key_id, text, at FROM scheduled_messages ORDER BY at",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(crate::model::ScheduledMessageInfo {
+                chat: row.get(0)?,
+                message: row.get(1)?,
+                reveal_key_id: row.get(2)?,
+                text: row.get(3)?,
+                at: row.get(4)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn put_scheduled(&self, info: &crate::model::ScheduledMessageInfo) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO scheduled_messages (chat, message, reveal_key_id, text, at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(chat, message) DO UPDATE SET reveal_key_id = excluded.reveal_key_id,
+                text = excluded.text, at = excluded.at",
+            params![
+                info.chat,
+                info.message,
+                info.reveal_key_id,
+                info.text,
+                info.at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_scheduled(&self, chat: &str, message: &str) -> Result<()> {
+        self.connection.execute(
+            "DELETE FROM scheduled_messages WHERE chat = ?1 AND message = ?2",
+            params![chat, message],
+        )?;
+        Ok(())
+    }
+
+    pub fn chat_themes(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT chat, scheme FROM chat_themes")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.collect()
+    }
+
+    pub fn set_chat_theme(&self, chat: &str, scheme: Option<&str>) -> Result<()> {
+        match scheme {
+            Some(scheme) => {
+                self.connection.execute(
+                    "INSERT INTO chat_themes (chat, scheme) VALUES (?1, ?2)
+                     ON CONFLICT(chat) DO UPDATE SET scheme = excluded.scheme",
+                    params![chat, scheme],
+                )?;
+            }
+            None => {
+                self.connection
+                    .execute("DELETE FROM chat_themes WHERE chat = ?1", params![chat])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn put_channel_insights(
+        &self,
+        chat: &str,
+        message: &str,
+        insights: &crate::model::ChannelInsights,
+    ) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO channel_insights (chat, message, insights) VALUES (?1, ?2, ?3)
+             ON CONFLICT(chat, message) DO UPDATE SET insights = excluded.insights",
+            params![
+                chat,
+                message,
+                serde_json::to_string(insights).unwrap_or_default()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn channel_insights(
+        &self,
+        chat: &str,
+    ) -> Result<Vec<(String, crate::model::ChannelInsights)>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT message, insights FROM channel_insights WHERE chat = ?1")?;
+        let rows = stmt.query_map(params![chat], |row| {
+            let json: String = row.get(1)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                serde_json::from_str(&json).unwrap_or_default(),
+            ))
+        })?;
+        rows.collect()
+    }
+
     /// Who saw the status post `id`, earliest first.
+    /// The filed message id of a channel post by its server id
+    /// (`history_order`), for live counter updates.
+    pub fn channel_message_by_server_id(
+        &self,
+        chat: &str,
+        server_id: u64,
+    ) -> Result<Option<String>> {
+        let mut stmt = self
+            .connection
+            .prepare("SELECT id FROM messages WHERE chat = ?1 AND history_order = ?2 LIMIT 1")?;
+        let mut rows = stmt.query(params![chat, server_id as i64])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
     pub fn status_viewers(&self, id: &str) -> Result<Vec<StatusViewer>> {
         let mut statement = self.connection.prepare(
-            "SELECT viewer, viewer_name, at FROM status_viewers WHERE status_id = ?1 ORDER BY at, viewer",
+            "SELECT viewer, viewer_name, at, views FROM status_viewers WHERE status_id = ?1 ORDER BY at, viewer",
         )?;
         let rows = statement.query_map(params![id], |row| {
             Ok(StatusViewer {
                 id: row.get(0)?,
                 name: saved_name(row.get(1)?),
                 at: row.get(2)?,
+                views: row.get::<_, i64>(3)?.max(1) as u32,
             })
         })?;
         rows.collect()
@@ -3707,7 +3859,7 @@ impl Archive {
     /// Every status post's viewers, by post id.
     fn all_status_viewers(&self) -> Result<std::collections::HashMap<String, Vec<StatusViewer>>> {
         let mut statement = self.connection.prepare(
-            "SELECT status_id, viewer, viewer_name, at FROM status_viewers ORDER BY at, viewer",
+            "SELECT status_id, viewer, viewer_name, at, views FROM status_viewers ORDER BY at, viewer",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
@@ -3716,6 +3868,7 @@ impl Archive {
                     id: row.get(1)?,
                     name: saved_name(row.get(2)?),
                     at: row.get(3)?,
+                    views: row.get::<_, i64>(4)?.max(1) as u32,
                 },
             ))
         })?;
@@ -7973,6 +8126,7 @@ pub(crate) mod tests {
             id: "1@s.whatsapp.net".into(),
             name: None,
             at: 1_700_000_100,
+            views: 1,
         };
         assert!(archive.add_status_viewer("mine", &ada).expect("filed"));
         // The same person again, now named: one entry, first time kept.
@@ -7988,6 +8142,7 @@ pub(crate) mod tests {
         assert_eq!(stored.viewers.len(), 1);
         assert_eq!(stored.viewers[0].name.as_deref(), Some("Ada"));
         assert_eq!(stored.viewers[0].at, 1_700_000_100);
+        assert_eq!(stored.viewers[0].views, 2);
         assert_eq!(archive.statuses().expect("read")[0].viewers.len(), 1);
         archive.remove_status("mine").expect("removed");
         assert!(archive.status_viewers("mine").expect("read").is_empty());

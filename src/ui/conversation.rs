@@ -1840,6 +1840,11 @@ struct ComposerTranslate {
     chat: Option<ChatId>,
     range: (usize, usize),
     original: String,
+    /// The highlight as last seen, kept while the language dropdown
+    /// takes focus (which clears the TextEdit selection): without it
+    /// clicking the dropdown made the whole strip vanish before a
+    /// language could be picked (Wynne, image caption, 2026-12-19).
+    saved: Option<(ChatId, usize, usize, String)>,
 }
 
 fn composer_translate_id() -> egui::Id {
@@ -1944,12 +1949,55 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
         wrap_composer(app, ui, id, marker);
     }
     poll_composer_translate(app, ui, id);
-    // Only while a selection exists, as on WhatsApp Web.
-    let selected = egui::TextEdit::load_state(ui.ctx(), id)
+    // Only while a selection exists, as on WhatsApp Web — or while the
+    // saved highlight still stands in the composer, so picking a
+    // translate language does not lose it.
+    let live_range = egui::TextEdit::load_state(ui.ctx(), id)
         .and_then(|state| state.cursor.char_range())
-        .is_some_and(|range| range.primary.index != range.secondary.index);
-    if !selected {
+        .filter(|range| range.primary.index != range.secondary.index)
+        .map(|range| {
+            let (a, b) = (range.primary.index.0, range.secondary.index.0);
+            (a.min(b), a.max(b))
+        });
+    {
+        let ctx = ui.ctx().clone();
+        let mut state = ctx
+            .data(|data| data.get_temp::<ComposerTranslate>(composer_translate_id()))
+            .unwrap_or_default();
+        if let (Some((start, end)), Some(chat)) = (live_range, app.open_chat.clone()) {
+            let text: String = app.composer.chars().skip(start).take(end - start).collect();
+            if !text.is_empty() {
+                state.saved = Some((chat, start, end, text));
+                ctx.data_mut(|data| data.insert_temp(composer_translate_id(), state));
+            }
+        }
+    }
+    let saved_range = {
+        let state = ui
+            .ctx()
+            .data(|data| data.get_temp::<ComposerTranslate>(composer_translate_id()))
+            .unwrap_or_default();
+        state.saved.and_then(|(chat, start, end, text)| {
+            let chars: Vec<char> = app.composer.chars().collect();
+            (app.open_chat.as_ref() == Some(&chat)
+                && end <= chars.len()
+                && chars[start..end].iter().collect::<String>() == text)
+                .then_some((start, end))
+        })
+    };
+    if live_range.is_none() && saved_range.is_none() {
         return;
+    }
+    if ui.input(|input| input.key_pressed(Key::Escape)) {
+        let ctx = ui.ctx().clone();
+        let mut state = ctx
+            .data(|data| data.get_temp::<ComposerTranslate>(composer_translate_id()))
+            .unwrap_or_default();
+        state.saved = None;
+        ctx.data_mut(|data| data.insert_temp(composer_translate_id(), state));
+        if live_range.is_none() {
+            return;
+        }
     }
     // (label, hint, kind) — kind: wrap marker, or line prefix style.
     // Tidy and comfortably reachable, not oversized.
@@ -2046,10 +2094,12 @@ fn format_strip(app: &mut App, ui: &mut egui::Ui, id: egui::Id) {
         {
             let range = egui::TextEdit::load_state(&ctx, id)
                 .and_then(|edit| edit.cursor.char_range())
+                .filter(|range| range.primary.index != range.secondary.index)
                 .map(|range| {
                     let (a, b) = (range.primary.index.0, range.secondary.index.0);
                     (a.min(b), a.max(b))
-                });
+                })
+                .or(saved_range);
             if let Some((start, end)) = range {
                 let selected: String = app.composer.chars().skip(start).take(end - start).collect();
                 if !selected.trim().is_empty() {
@@ -3168,11 +3218,15 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }
                 // View-once text, beside send like the phone's
                 // long-press on the send button.
-                if app.editing.is_none() && app.pending.is_empty() {
+                if app.editing.is_none()
+                    && app.pending.is_empty()
+                    && !app.composer.trim().is_empty()
+                    && !chat.is_channel()
+                {
                     let clock = last_line(ui, line, |ui| {
                         theme::circle_button(
                             ui,
-                            Icon::EyeOff,
+                            Icon::ViewOnce,
                             button_width,
                             palette.surface,
                             palette.surface_hover,
@@ -3198,7 +3252,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 if widgets::menu_item(
                                     ui,
                                     &palette,
-                                    Some(Icon::EyeOff),
+                                    Some(Icon::ViewOnce),
                                     &label,
                                 ) {
                                     let text = std::mem::take(&mut app.composer);
@@ -3218,9 +3272,98 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                 let _ = widgets::menu_item(
                                     ui,
                                     &palette,
-                                    Some(Icon::EyeOff),
+                                    Some(Icon::ViewOnce),
                                     &label,
                                 );
+                            }
+                        });
+                }
+                // Official scheduled messages for this chat: a clock
+                // button listing them, with edit and cancel.
+                let scheduled_here: Vec<crate::model::ScheduledMessageInfo> = app
+                    .scheduled
+                    .iter()
+                    .filter(|item| item.chat == chat.id)
+                    .cloned()
+                    .collect();
+                if !scheduled_here.is_empty() {
+                    let clock = last_line(ui, line, |ui| {
+                        theme::circle_button(
+                            ui,
+                            Icon::Clock,
+                            button_width,
+                            palette.accent,
+                            palette.accent_hover,
+                            palette.on_accent,
+                            crate::i18n::gettext(app.locale, "Scheduled messages").as_ref(),
+                        )
+                    });
+                    egui::Popup::menu(&clock)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .width(320.0)
+                        .frame(widgets::menu_frame(&palette))
+                        .show(|ui| {
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(app.locale, "Scheduled messages"),
+                                theme::semibold(13.0),
+                                palette.text,
+                            );
+                            for item in &scheduled_here {
+                                ui.separator();
+                                theme::text(
+                                    ui,
+                                    &item.text,
+                                    theme::regular(13.0),
+                                    palette.text,
+                                );
+                                theme::text(
+                                    ui,
+                                    &crate::util::schedule_label(app.locale, item.at),
+                                    theme::regular(11.0),
+                                    palette.dim,
+                                );
+                                ui.horizontal(|ui| {
+                                    let edit_id = egui::Id::unique(("sched-edit", &item.message));
+                                    let mut draft: String = ui
+                                        .ctx()
+                                        .data(|data| data.get_temp(edit_id))
+                                        .unwrap_or_else(|| item.text.clone());
+                                    if ui
+                                        .add(
+                                            egui::TextEdit::singleline(&mut draft)
+                                                .desired_width(170.0),
+                                        )
+                                        .changed()
+                                    {
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(edit_id, draft.clone())
+                                        });
+                                    }
+                                    if ui
+                                        .button(crate::i18n::gettext(app.locale, "Save"))
+                                        .clicked()
+                                        && !draft.trim().is_empty()
+                                    {
+                                        app.actions.push(Action::EditScheduled {
+                                            chat: chat.id.clone(),
+                                            message: item.message.clone(),
+                                            reveal_key_id: item.reveal_key_id.clone(),
+                                            text: draft.trim().to_owned(),
+                                            at: item.at,
+                                        });
+                                    }
+                                    if ui
+                                        .button(crate::i18n::gettext(app.locale, "Cancel"))
+                                        .clicked()
+                                    {
+                                        app.actions.push(Action::CancelScheduled {
+                                            chat: chat.id.clone(),
+                                            message: item.message.clone(),
+                                            reveal_key_id: item.reveal_key_id.clone(),
+                                        });
+                                    }
+                                });
                             }
                         });
                 }
@@ -3255,7 +3398,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     } else {
                         Icon::Send
                     };
-                    if theme::circle_button(
+                    let send = theme::circle_button(
                         ui,
                         icon_kind,
                         button_width,
@@ -3264,10 +3407,95 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         icon,
                         crate::i18n::gettext(app.locale, "Send").as_ref(),
                     )
-                        .tab_stop(Stop::Send)
-                        .clicked()
-                    {
+                    .tab_stop(Stop::Send);
+                    if send.clicked() {
                         send_click = true;
+                    }
+                    // Right-click send: WhatsApp's official scheduled
+                    // messages, in the system time zone.
+                    if app.editing.is_none()
+                        && app.pending.is_empty()
+                        && !app.composer.trim().is_empty()
+                        && !chat.is_channel()
+                    {
+                        egui::Popup::context_menu(&send)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .width(280.0)
+                            .frame(widgets::menu_frame(&palette))
+                            .show(|ui| {
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(app.locale, "Schedule message"),
+                                    theme::semibold(13.0),
+                                    palette.text,
+                                );
+                                let now = crate::util::now();
+                                let presets: [(&str, i64); 4] = [
+                                    ("In 10 minutes", now + 10 * 60),
+                                    ("In 1 hour", now + 3600),
+                                    ("In 3 hours", now + 3 * 3600),
+                                    ("Tomorrow 09:00", crate::util::tomorrow_morning()),
+                                ];
+                                for (label, at) in presets {
+                                    let label = crate::i18n::gettext(app.locale, label);
+                                    if widgets::menu_item(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Clock),
+                                        &label,
+                                    ) {
+                                        let text = std::mem::take(&mut app.composer);
+                                        app.actions.push(Action::ScheduleText {
+                                            chat: chat.id.clone(),
+                                            text,
+                                            at,
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                                ui.separator();
+                                let custom_id = egui::Id::unique("sched-custom");
+                                let mut custom: String = ui
+                                    .ctx()
+                                    .data(|data| data.get_temp(custom_id))
+                                    .unwrap_or_default();
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(
+                                        app.locale,
+                                        "Custom (YYYY-MM-DD HH:MM)",
+                                    ),
+                                    theme::regular(11.0),
+                                    palette.dim,
+                                );
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut custom)
+                                            .desired_width(180.0),
+                                    )
+                                    .changed()
+                                {
+                                    ui.ctx().data_mut(|data| {
+                                        data.insert_temp(custom_id, custom.clone())
+                                    });
+                                }
+                                if ui
+                                    .button(crate::i18n::gettext(app.locale, "Schedule"))
+                                    .clicked()
+                                {
+                                    if let Some(at) =
+                                        crate::util::parse_local_datetime(&custom)
+                                    {
+                                        let text = std::mem::take(&mut app.composer);
+                                        app.actions.push(Action::ScheduleText {
+                                            chat: chat.id.clone(),
+                                            text,
+                                            at,
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                            });
                     }
                 });
                 }
@@ -3599,6 +3827,21 @@ struct GeminiPanel {
         >,
     >,
     answer: Option<Result<String, crate::gemini::Error>>,
+    /// Photo/video this panel asks about: message id, downloaded path
+    /// when it has one, mime, and whether it is a video (sampled frames).
+    media: Option<(String, Option<std::path::PathBuf>, String, bool)>,
+    waiting_media: Option<
+        std::sync::Arc<
+            std::sync::Mutex<
+                Option<
+                    std::sync::mpsc::Receiver<
+                        Result<crate::gemini::MediaAnswer, crate::gemini::Error>,
+                    >,
+                >,
+            >,
+        >,
+    >,
+    media_answer: Option<Result<crate::gemini::MediaAnswer, crate::gemini::Error>>,
     focus_question: bool,
     /// Where Translate lands; the source language is detected by
     /// itself, as Google Translate does.
@@ -3615,6 +3858,9 @@ impl GeminiPanel {
             pending_prompt: Some(prompt),
             waiting: None,
             answer: None,
+            media: None,
+            waiting_media: None,
+            media_answer: None,
             focus_question: false,
             translate_target: target,
         }
@@ -3628,13 +3874,29 @@ impl GeminiPanel {
             pending_prompt: None,
             waiting: None,
             answer: None,
+            media: None,
+            waiting_media: None,
+            media_answer: None,
             focus_question: true,
             translate_target: target,
         }
     }
 
     fn loading(&self) -> bool {
-        self.waiting.is_some() || self.pending_prompt.is_some()
+        self.waiting.is_some() || self.waiting_media.is_some() || self.pending_prompt.is_some()
+    }
+
+    fn asking_media(
+        chat: ChatId,
+        message_id: String,
+        path: Option<std::path::PathBuf>,
+        mime: String,
+        video: bool,
+        target: &'static str,
+    ) -> Self {
+        let mut panel = Self::asking(chat, None, target);
+        panel.media = Some((message_id, path, mime, video));
+        panel
     }
 }
 
@@ -3724,6 +3986,7 @@ pub(crate) fn gemini_error_said(
             gettext(locale, "Wynnie sent a response We-App could not read.").into_owned(),
             None,
         ),
+        Error::LocalMedia(message) => (message.clone(), None),
     }
 }
 
@@ -3757,6 +4020,39 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
             }
             _ => ctx.request_repaint_after(Duration::from_millis(250)),
         }
+    }
+    if let Some(waiting) = &panel.waiting_media {
+        let received = waiting
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match received {
+            Some(Ok(answer)) => {
+                panel.media_answer = Some(answer);
+                panel.waiting_media = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                panel.media_answer = Some(Err(crate::gemini::Error::Network));
+                panel.waiting_media = None;
+            }
+            _ => ctx.request_repaint_after(Duration::from_millis(250)),
+        }
+    }
+    // A media panel opened before its download landed picks the path
+    // up from the conversation once it arrives.
+    if let Some((message_id, path, mime, _)) = &mut panel.media
+        && path.is_none()
+        && let Some(message) = app.conversations.get(&panel.chat).and_then(|conversation| {
+            conversation
+                .messages
+                .iter()
+                .find(|message| &message.id == message_id)
+        })
+        && let Some(media) = message.content.effective().media()
+    {
+        *path = media.path.clone();
+        *mime = media.mime.clone();
     }
     // Send a waiting prompt once a key exists. The key is read here, at
     // the click's frame, and handed to the thread; it is never stored
@@ -3923,11 +4219,32 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                     .clicked()
                     || (ask_by_enter && can_ask)
                 {
-                    panel.pending_prompt = Some(crate::gemini::ask_prompt(
-                        &panel.question,
-                        panel.message.as_deref(),
-                    ));
-                    panel.answer = None;
+                    if let Some((_, path, mime, video)) = panel.media.clone() {
+                        panel.media_answer = None;
+                        panel.answer = None;
+                        match (app.settings.effective_gemini_key(), path) {
+                            (Some(key), Some(path)) => {
+                                let prompt = panel.question.clone();
+                                let edit = !video && crate::gemini::wants_image_edit(&prompt);
+                                let receiver = wynnie_media_request(
+                                    key, prompt, path, mime, video, edit, ctx.clone(),
+                                );
+                                panel.waiting_media = Some(std::sync::Arc::new(
+                                    std::sync::Mutex::new(Some(receiver)),
+                                ));
+                            }
+                            (Some(_), None) => {
+                                panel.media_answer = Some(Err(crate::gemini::Error::Empty));
+                            }
+                            (None, _) => {}
+                        }
+                    } else {
+                        panel.pending_prompt = Some(crate::gemini::ask_prompt(
+                            &panel.question,
+                            panel.message.as_deref(),
+                        ));
+                        panel.answer = None;
+                    }
                 }
                 if let Some(message) = panel.message.clone()
                     && ui
@@ -4015,6 +4332,142 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                 }
             }
+            if panel.media.is_some() {
+                ui.add_space(6.0);
+                theme::paragraph(
+                    ui,
+                    crate::i18n::gettext(
+                        locale,
+                        "Ask anything about this photo or video, or tell Wynnie to edit it — for example read the text (OCR), make it clearer, or turn it into anime. The photo or video frames are sent to Google only when you click Ask.",
+                    ),
+                    theme::regular(11.5),
+                    palette.secondary,
+                );
+            }
+            if let Some(answer) = &panel.media_answer.clone() {
+                ui.add_space(10.0);
+                widgets::menu_separator(ui, &palette);
+                ui.add_space(8.0);
+                match answer {
+                    Ok(answer) => {
+                        if let Some((mime, bytes)) = &answer.image {
+                            if let Ok(image) = image::load_from_memory(bytes) {
+                                let rgba = image.to_rgba8();
+                                let (w, h) = rgba.dimensions();
+                                let texture = ctx.load_texture(
+                                    "wynnie-edited",
+                                    egui::ColorImage::from_rgba_unmultiplied(
+                                        [w as usize, h as usize],
+                                        rgba.as_raw(),
+                                    ),
+                                    egui::TextureOptions::LINEAR,
+                                );
+                                let shown_w = width.min(340.0);
+                                let shown_h = shown_w * h as f32 / w.max(1) as f32;
+                                ui.image((texture.id(), vec2(shown_w, shown_h.min(340.0))));
+                                ui.add_space(8.0);
+                                let mut discard = false;
+                                ui.horizontal(|ui| {
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Send),
+                                        &crate::i18n::gettext(locale, "Send to chat"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        app.stage(crate::app::Pending::Picture {
+                                            width: w as usize,
+                                            height: h as usize,
+                                            rgba: std::sync::Arc::new(rgba.as_raw().clone()),
+                                            texture: None,
+                                        });
+                                        close = true;
+                                    }
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Download),
+                                        &crate::i18n::gettext(locale, "Save"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        let ext = if mime.contains("jpeg") {
+                                            "jpg"
+                                        } else if mime.contains("webp") {
+                                            "webp"
+                                        } else {
+                                            "png"
+                                        };
+                                        let dir = app.account().dirs.media_cache_dir().join("edited");
+                                        let _ = std::fs::create_dir_all(&dir);
+                                        let path = dir.join(format!(
+                                            "wynnie-{}.{ext}",
+                                            crate::util::now()
+                                        ));
+                                        if std::fs::write(&path, bytes).is_ok() {
+                                            app.actions.push(Action::SaveAttachmentAs {
+                                                path,
+                                                name: format!("wynnie-edit.{ext}"),
+                                            });
+                                        }
+                                    }
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Trash),
+                                        &crate::i18n::gettext(locale, "Delete"),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        discard = true;
+                                    }
+                                });
+                                if discard {
+                                    panel.media_answer = None;
+                                }
+                            }
+                        }
+                        if !answer.text.is_empty() {
+                            egui::ScrollArea::vertical()
+                                .id_salt("gemini-media-answer")
+                                .max_height(220.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    super::wynnie_doc::answer_text(ui, &palette, &answer.text);
+                                });
+                            ui.add_space(8.0);
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Copy),
+                                &crate::i18n::gettext(locale, "Copy"),
+                                false,
+                            )
+                            .clicked()
+                            {
+                                app.actions.push(Action::CopyText(answer.text.clone()));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let (said, server_words) = gemini_error_said(locale, error);
+                        theme::paragraph(ui, said, theme::regular(13.0), palette.danger);
+                        if let Some(server_words) = server_words {
+                            ui.add_space(4.0);
+                            theme::paragraph(
+                                ui,
+                                server_words,
+                                theme::regular(12.0),
+                                palette.secondary,
+                            );
+                        }
+                    }
+                }
+            }
             ui.add_space(10.0);
             theme::paragraph(
                 ui,
@@ -4033,6 +4486,115 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
     } else {
         ctx.data_mut(|data| data.insert_temp(gemini_panel_id(), panel));
     }
+}
+
+/// Builds the Wynnie media request off the UI thread: a photo is
+/// downscaled/re-encoded, a video becomes sampled frames (ffmpeg when
+/// present, else its first frame through the poster decoder path is
+/// unavailable here, so a clear error). Nothing is sent until Ask.
+fn wynnie_media_request(
+    key: String,
+    prompt: String,
+    path: std::path::PathBuf,
+    mime: String,
+    video: bool,
+    edit: bool,
+    ctx: egui::Context,
+) -> std::sync::mpsc::Receiver<Result<crate::gemini::MediaAnswer, crate::gemini::Error>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let images = (|| -> Option<Vec<(String, Vec<u8>)>> {
+            if video {
+                // Sample up to 6 frames spread over the video.
+                let probe = std::process::Command::new("ffprobe")
+                    .args([
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "format=duration",
+                        "-of",
+                        "csv=p=0",
+                    ])
+                    .arg(&path)
+                    .output()
+                    .ok()?;
+                let duration: f64 = String::from_utf8_lossy(&probe.stdout)
+                    .trim()
+                    .parse()
+                    .unwrap_or(0.0);
+                let mut frames = Vec::new();
+                let count = 6usize;
+                for index in 0..count {
+                    let at = if duration > 1.0 {
+                        duration * (index as f64 + 0.5) / count as f64
+                    } else {
+                        0.0
+                    };
+                    let out = std::process::Command::new("ffmpeg")
+                        .args(["-v", "error", "-ss", &format!("{at:.2}"), "-i"])
+                        .arg(&path)
+                        .args([
+                            "-frames:v",
+                            "1",
+                            "-vf",
+                            "scale='min(1024,iw)':-2",
+                            "-f",
+                            "image2pipe",
+                            "-vcodec",
+                            "mjpeg",
+                            "-",
+                        ])
+                        .output()
+                        .ok()?;
+                    if out.status.success() && !out.stdout.is_empty() {
+                        frames.push(("image/jpeg".to_owned(), out.stdout));
+                    }
+                    if duration <= 1.0 {
+                        break;
+                    }
+                }
+                (!frames.is_empty()).then_some(frames)
+            } else {
+                let bytes = std::fs::read(&path).ok()?;
+                if bytes.len() > 20 * 1024 * 1024 {
+                    return None;
+                }
+                // Downscale big photos so the request stays reasonable;
+                // undecodable formats go as they are.
+                match image::load_from_memory(&bytes) {
+                    Ok(image) if image.width().max(image.height()) > 2048 => {
+                        let small = image.thumbnail(2048, 2048);
+                        let mut out = std::io::Cursor::new(Vec::new());
+                        small.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+                        Some(vec![("image/jpeg".to_owned(), out.into_inner())])
+                    }
+                    _ => Some(vec![(mime, bytes)]),
+                }
+            }
+        })();
+        let answer = match images {
+            Some(images) => {
+                let prompt = if video {
+                    format!("These are sampled frames from a video, in order. {prompt}")
+                } else {
+                    prompt
+                };
+                // ask_media spawns its own thread; block on it here so
+                // this helper owns the whole request.
+                let inner = crate::gemini::ask_media(key, prompt, images, edit, ctx.clone());
+                inner.recv().unwrap_or(Err(crate::gemini::Error::Network))
+            }
+            None => Err(crate::gemini::Error::LocalMedia(if video {
+                "Wynnie could not read frames from this video here. Video questions need ffmpeg installed on this computer; photos work without it.".to_owned()
+            } else {
+                "Wynnie could not read this photo here (missing, unreadable, or over 20 MB)."
+                    .to_owned()
+            })),
+        };
+        let _ = sender.send(answer);
+        ctx.request_repaint();
+    });
+    receiver
 }
 
 fn gemini_question_id() -> egui::Id {
@@ -4397,6 +4959,9 @@ struct View<'a> {
     pins: Option<&'a HashSet<String>>,
     /// Active pins of this chat, for the notices in the transcript.
     pin_notices: &'a [crate::archive::Pinned],
+    /// Admin channel-post metrics for this chat, by message id.
+    channel_insights:
+        Option<&'a std::collections::HashMap<(ChatId, String), crate::model::ChannelInsights>>,
     reaction: Option<&'a str>,
     /// The reaction picker was opened from the message's context menu.
     reaction_menu: bool,
@@ -4884,6 +5449,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // reader is attached, like the rows' labels, once the list's node exists.
     let list_label =
         || crate::a11y::messages_list_label(app.locale, &app.chat_title(chat), chat.is_group());
+    let mut palette = palette;
+    // A shared chat theme tints this chat's bubbles/background here too,
+    // independent of the app's own design/theme.
+    if let Some(scheme) = app.chat_themes.get(&chat.id) {
+        if let Some(color) = shared_theme_color(scheme) {
+            palette.bubble_out = color;
+            palette.accent = color;
+            palette.chat = color.gamma_multiply(if palette.dark { 0.18 } else { 0.12 });
+        }
+    }
     let view = View {
         palette,
         locale: app.locale,
@@ -4914,6 +5489,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .chat_pins
             .get(&chat.id)
             .map_or(&[][..], |rows| rows.as_slice()),
+        channel_insights: Some(&app.channel_insights),
         reaction: app
             .reaction_target
             .as_ref()
@@ -7210,7 +7786,14 @@ fn bubble(
                 Vec::new()
             };
             let mut below = Vec::new();
-            for member in members.iter().filter(|member| !member.reactions.is_empty()) {
+            for member in members.iter().filter(|member| {
+                !member.reactions.is_empty()
+                    || (view.chat.is_channel()
+                        && view
+                            .channel_insights
+                            .and_then(|all| all.get(&(view.chat.id.clone(), member.id.clone())))
+                            .is_some_and(|insights| !insights.reactions.is_empty()))
+            }) {
                 match tiles.iter().find(|(_, tile)| *tile == member.id) {
                     Some((tile, _)) => {
                         let mut on_tile = ui.new_child(
@@ -9906,16 +10489,41 @@ fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mu
     let palette = view.palette;
     let groups = reaction_groups(message);
     let mine = message.reactions.iter().any(|reaction| reaction.from_me);
-    let label = format!(
-        "{} {}",
-        groups
-            .iter()
-            .take(3)
-            .map(|(emoji, _)| *emoji)
-            .collect::<Vec<_>>()
-            .join(" "),
-        message.reactions.len()
-    );
+    // Channel posts carry aggregate counts from the server, not a
+    // per-person list: the pill shows those counts, with our own
+    // reaction (kept locally) marking the pill.
+    let channel_counts: Vec<(String, u64)> = if view.chat.is_channel() {
+        view.channel_insights
+            .and_then(|all| all.get(&(view.chat.id.clone(), message.id.clone())))
+            .map(|insights| insights.reactions.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let label = if channel_counts.is_empty() {
+        format!(
+            "{} {}",
+            groups
+                .iter()
+                .take(3)
+                .map(|(emoji, _)| *emoji)
+                .collect::<Vec<_>>()
+                .join(" "),
+            message.reactions.len()
+        )
+    } else {
+        let total: u64 = channel_counts.iter().map(|(_, count)| count).sum();
+        format!(
+            "{} {}",
+            channel_counts
+                .iter()
+                .take(3)
+                .map(|(emoji, _)| emoji.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+            total
+        )
+    };
     let line = widgets::line(ui, &label, theme::regular(13.0), palette.text, 200.0, 1);
     let (_, rect) = ui.allocate_space(line.size() + vec2(12.0, 6.0));
     ui.ctx()
@@ -10294,6 +10902,7 @@ pub(crate) fn list_menu(
         starred: marks.starred.then_some(&stars),
         pins: app.pins.get(&message.chat),
         pin_notices: &[],
+        channel_insights: None,
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
@@ -10453,6 +11062,33 @@ fn context_menu(
         });
 }
 
+/// The bubble color a shared-theme scheme id names, when known.
+fn shared_theme_color(scheme: &str) -> Option<egui::Color32> {
+    let name = scheme.split('@').next().unwrap_or(scheme).to_lowercase();
+    let rgb = if name.contains("blue") {
+        (37, 99, 235)
+    } else if name.contains("green") {
+        (22, 163, 74)
+    } else if name.contains("pink") || name.contains("rose") {
+        (219, 39, 119)
+    } else if name.contains("purple") || name.contains("violet") {
+        (124, 58, 237)
+    } else if name.contains("orange") {
+        (234, 88, 12)
+    } else if name.contains("red") {
+        (220, 38, 38)
+    } else if name.contains("teal") {
+        (13, 148, 136)
+    } else if name.contains("brown") {
+        (146, 64, 14)
+    } else if name.contains("gray") || name.contains("grey") || name.contains("black") {
+        (75, 85, 99)
+    } else {
+        return None;
+    };
+    Some(egui::Color32::from_rgb(rgb.0, rgb.1, rgb.2))
+}
+
 fn context_menu_items(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -10465,6 +11101,51 @@ fn context_menu_items(
     if let Content::Call { group, .. } = message.content {
         call_menu(ui, view, &message.id, group, actions);
         return;
+    }
+    // Channel admins see the post's insights at the top of its menu:
+    // views, reactions, forwards and responses, as WhatsApp reports.
+    if view.chat.is_channel() && view.chat.admin {
+        if let Some(insights) = view
+            .channel_insights
+            .and_then(|all| all.get(&(chat.clone(), message.id.clone())))
+        {
+            theme::text(
+                ui,
+                crate::i18n::gettext(view.locale, "Post insights"),
+                theme::semibold(13.0),
+                palette.text,
+            );
+            let line = |ui: &mut egui::Ui, label: &'static str, value: Option<u64>| {
+                let value = value.map_or_else(
+                    || crate::i18n::gettext(view.locale, "Not reported").into_owned(),
+                    |value| value.to_string(),
+                );
+                theme::text(
+                    ui,
+                    &format!("{}: {}", crate::i18n::gettext(view.locale, label), value),
+                    theme::regular(12.5),
+                    palette.secondary,
+                );
+            };
+            line(ui, "Views", insights.views);
+            line(ui, "Forwards", insights.forwards);
+            line(ui, "Responses", insights.responses);
+            if insights.reactions.is_empty() {
+                line(ui, "Reactions", None);
+            } else {
+                let total: u64 = insights.reactions.iter().map(|(_, count)| count).sum();
+                line(ui, "Reactions", Some(total));
+                for (code, count) in &insights.reactions {
+                    theme::text(
+                        ui,
+                        &format!("  {code} {count}"),
+                        theme::regular(12.5),
+                        palette.secondary,
+                    );
+                }
+            }
+            ui.separator();
+        }
     }
     let mine = own_reaction(message);
     ui.allocate_ui_with_layout(
@@ -10797,6 +11478,44 @@ fn context_menu_items(
                 );
             }
         }
+    }
+    // Photo/video: one Tanya Wynnie entry, free prompt (OCR, edit,
+    // ask anything). View-once/revoked-kept media is excluded: it is
+    // not handed to Google.
+    if !matches!(origin, MenuOrigin::List)
+        && !message.content.is_view_once_kept()
+        && !message.content.is_revoked_kept()
+        && let Some((path, mime, video)) = match message.content.effective() {
+            Content::Image { media, .. } => Some((media.path.clone(), media.mime.clone(), false)),
+            Content::Video { media, .. } => Some((media.path.clone(), media.mime.clone(), true)),
+            _ => None,
+        }
+        && widgets::menu_item(
+            ui,
+            &palette,
+            Some(Icon::MessageCircle),
+            &crate::i18n::gettext(view.locale, "Ask Wynnie"),
+        )
+    {
+        if path.is_none() {
+            actions.push(Action::Download {
+                manual: true,
+                card: None,
+                chat: chat.clone(),
+                message: message.id.clone(),
+            });
+        }
+        open_gemini_panel(
+            ui.ctx(),
+            GeminiPanel::asking_media(
+                chat.clone(),
+                message.id.clone(),
+                path,
+                mime,
+                video,
+                gemini_default_target(view.locale),
+            ),
+        );
     }
     // This message's own link, Telegram style: pasted into any chat here,
     // clicking it opens this chat at this message. It names the chat and
@@ -13504,6 +14223,54 @@ fn rich_body(
         {
             continue;
         }
+        // Email addresses: a left click offers Salin / Buka email in a
+        // small menu, like phone numbers offer Message / Copy number.
+        if let Some(address) = url.strip_prefix("mailto:") {
+            for (row, bounds) in
+                crate::bidi::char_bounds_by_row(&laid.galley, range.start, range.end)
+            {
+                let link = ui
+                    .interact(
+                        bounds.translate(origin.to_vec2()).expand(2.0),
+                        bubble_id(&view.chat.id, &message.id).with((
+                            "email-link",
+                            range.start,
+                            range.end,
+                            row,
+                        )),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                link.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), address)
+                });
+                theme::reveal_focus(&link);
+                egui::Popup::menu(&link)
+                    .id(link.id.with("popup"))
+                    .width(190.0)
+                    .frame(widgets::menu_frame(&view.palette))
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                    .show(|ui| {
+                        if widgets::menu_item(
+                            ui,
+                            &view.palette,
+                            Some(Icon::Copy),
+                            &crate::i18n::gettext(view.locale, "Copy"),
+                        ) {
+                            actions.push(Action::CopyText(address.to_owned()));
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            &view.palette,
+                            Some(Icon::ExternalLink),
+                            &crate::i18n::gettext(view.locale, "Open email"),
+                        ) {
+                            actions.push(Action::OpenUrl(url.clone()));
+                        }
+                    });
+            }
+            continue;
+        }
         let Some(phone) = url.strip_prefix("tel:") else {
             continue;
         };
@@ -13592,7 +14359,11 @@ fn rich_body(
         && let Some(url) = link_at_pos(&laid, origin, pos)
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        if !url.starts_with("tel:") && response.clicked() && !long_press_fired(ui, view, message) {
+        if !url.starts_with("tel:")
+            && !url.starts_with("mailto:")
+            && response.clicked()
+            && !long_press_fired(ui, view, message)
+        {
             actions.push(Action::OpenUrl(url.to_owned()));
         }
     }
@@ -17910,6 +18681,7 @@ END:VCARD"
             starred: None,
             pins: None,
             pin_notices: &[],
+            channel_insights: None,
         };
         check(&view);
     }

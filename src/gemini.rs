@@ -60,6 +60,9 @@ pub enum Error {
     Empty,
     /// The reply was not the shape the API documents.
     BadResponse,
+    /// The media could not be prepared locally (e.g. no ffmpeg to
+    /// sample video frames, or the file is too large/unreadable).
+    LocalMedia(String),
 }
 
 /// Who Wynnie is, sent as the system instruction on every request so
@@ -236,7 +239,7 @@ fn retryable(error: &Error) -> bool {
     match error {
         Error::Network => true,
         Error::Http { status, .. } => matches!(status, 404 | 408 | 429 | 500 | 502 | 503 | 504),
-        Error::Blocked | Error::Empty | Error::BadResponse => false,
+        Error::Blocked | Error::Empty | Error::BadResponse | Error::LocalMedia(_) => false,
     }
 }
 
@@ -428,6 +431,210 @@ pub fn ask(key: String, prompt: String, ctx: egui::Context) -> Receiver<Result<S
     receiver
 }
 
+/// One media answer: words, and an edited picture when Wynnie made one.
+#[derive(Clone, Debug)]
+pub struct MediaAnswer {
+    pub text: String,
+    pub image: Option<(String, Vec<u8>)>,
+}
+
+const IMAGE_MODEL: &str = "gemini-2.5-flash-image";
+
+fn media_request_body(prompt: &str, images: &[(String, Vec<u8>)], edit: bool) -> serde_json::Value {
+    use base64::Engine as _;
+    let mut parts = vec![serde_json::json!({ "text": capped(prompt) })];
+    for (mime, bytes) in images {
+        parts.push(serde_json::json!({
+            "inlineData": {
+                "mimeType": mime,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }
+        }));
+    }
+    let mut body = serde_json::json!({
+        "systemInstruction": { "parts": [{ "text": PERSONA }] },
+        "contents": [{ "parts": parts }],
+    });
+    if edit {
+        body["generationConfig"] = serde_json::json!({
+            "responseModalities": ["TEXT", "IMAGE"]
+        });
+    }
+    body
+}
+
+fn parse_media_response(status: u16, body: &str) -> Result<MediaAnswer, Error> {
+    use base64::Engine as _;
+    // Reuse the text parser's error handling by checking image parts
+    // first; a reply with only a picture is a fine edit answer.
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|_| {
+        if (200..300).contains(&status) {
+            Error::BadResponse
+        } else {
+            Error::Http {
+                status,
+                message: None,
+            }
+        }
+    })?;
+    if value.get("error").is_some() || !(200..300).contains(&status) {
+        return parse_response(status, body).map(|text| MediaAnswer { text, image: None });
+    }
+    let parts = value
+        .get("candidates")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|candidates| candidates.first())
+        .and_then(|candidate| candidate.get("content"))
+        .and_then(|content| content.get("parts"))
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut text = String::new();
+    let mut image = None;
+    for part in &parts {
+        if let Some(words) = part.get("text").and_then(serde_json::Value::as_str) {
+            text.push_str(words);
+        }
+        let inline = part.get("inlineData").or_else(|| part.get("inline_data"));
+        if let Some(inline) = inline
+            && let Some(data) = inline.get("data").and_then(serde_json::Value::as_str)
+            && let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data)
+            && !bytes.is_empty()
+        {
+            let mime = inline
+                .get("mimeType")
+                .or_else(|| inline.get("mime_type"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("image/png")
+                .to_owned();
+            image = Some((mime, bytes));
+        }
+    }
+    if image.is_some() || !text.trim().is_empty() {
+        return Ok(MediaAnswer {
+            text: text.trim().to_owned(),
+            image,
+        });
+    }
+    parse_response(status, body).map(|text| MediaAnswer { text, image: None })
+}
+
+/// Whether a free prompt asks Wynnie to change the picture itself
+/// (edit/enhance/anime/…) rather than answer about it (OCR/ask).
+pub fn wants_image_edit(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    [
+        "edit",
+        "anime",
+        "ubah",
+        "jadikan",
+        "jadi ",
+        "lebih jelas",
+        "perjelas",
+        "enhance",
+        "sharpen",
+        "hapus latar",
+        "ganti latar",
+        "remove background",
+        "kartun",
+        "cartoon",
+        "lukisan",
+        "painting",
+        "stiker",
+        "sticker",
+        "warnai",
+        "colorize",
+        "perbaiki foto",
+        "fix this photo",
+        "make it",
+        "turn it",
+        "convert",
+        "sketsa",
+        "sketch",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+        && !lower.contains("ocr")
+        && !lower.contains("baca teks")
+        && !lower.contains("salin teks")
+}
+
+fn ask_media_blocking(
+    key: &str,
+    prompt: &str,
+    images: &[(String, Vec<u8>)],
+    edit: bool,
+) -> Result<MediaAnswer, Error> {
+    crate::proxy::https_ready();
+    let mut builder = reqwest::blocking::Client::builder()
+        .user_agent(concat!("We-App/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(120));
+    if let Some(proxy) = crate::proxy::reqwest_proxy() {
+        builder = builder.proxy(proxy);
+    }
+    let client = builder.build().map_err(|_| Error::Network)?;
+    let body = serde_json::to_string(&media_request_body(prompt, images, edit))
+        .map_err(|_| Error::BadResponse)?;
+    let models: Vec<&str> = if edit {
+        vec![IMAGE_MODEL]
+    } else {
+        MODELS.to_vec()
+    };
+    let mut last = Error::Network;
+    for round in 0..2 {
+        if round > 0 {
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        for model in &models {
+            let answer = client
+                .post(format!("{ENDPOINT}/{model}:generateContent"))
+                .header("x-goog-api-key", key.trim())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone())
+                .send()
+                .map_err(|_| Error::Network)
+                .and_then(|response| {
+                    let status = response.status().as_u16();
+                    response
+                        .text()
+                        .map_err(|_| Error::Network)
+                        .and_then(|body| parse_media_response(status, &body))
+                });
+            match answer {
+                Ok(answer) => {
+                    if edit && answer.image.is_none() {
+                        // The edit model answered with words only: say
+                        // so honestly instead of pretending an edit.
+                        return Ok(answer);
+                    }
+                    return Ok(answer);
+                }
+                Err(error) if retryable(&error) => last = error,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Asks Wynnie about (or to edit) pictures on a thread of its own.
+/// Images are (mime, bytes); a video arrives as sampled frames.
+pub fn ask_media(
+    key: String,
+    prompt: String,
+    images: Vec<(String, Vec<u8>)>,
+    edit: bool,
+    ctx: egui::Context,
+) -> Receiver<Result<MediaAnswer, Error>> {
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        let answer = ask_media_blocking(&key, &prompt, &images, edit);
+        let _ = sender.send(answer);
+        ctx.request_repaint();
+    });
+    receiver
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,6 +777,25 @@ mod tests {
         assert!(prompt.contains("Document: Leger.pdf"));
         assert!(prompt.contains("Abdul 1204"));
         assert!(prompt.ends_with("Question: Siapa total tertinggi?"));
+    }
+
+    #[test]
+    fn media_body_carries_image_parts_and_edit_modalities() {
+        let body = media_request_body(
+            "baca teksnya",
+            &[("image/jpeg".into(), vec![1, 2, 3])],
+            true,
+        );
+        assert_eq!(
+            body["contents"][0]["parts"][1]["inlineData"]["mimeType"],
+            "image/jpeg"
+        );
+        assert_eq!(
+            body["generationConfig"]["responseModalities"],
+            serde_json::json!(["TEXT", "IMAGE"])
+        );
+        assert!(wants_image_edit("jadikan anime"));
+        assert!(!wants_image_edit("OCR baca teks di foto ini"));
     }
 
     #[test]

@@ -393,7 +393,12 @@ fn corner_buttons(
     } else {
         (palette.secondary, palette.text)
     };
-    let corner = Rect::from_min_size(area.min, vec2(area.width(), 40.0));
+    // Mepet pinggir: the buttons sit at the window's own top corners
+    // (8px inset), not inside the padded content area.
+    let corner = Rect::from_min_size(
+        egui::pos2(area.left() - PADDING + 8.0, area.top() - PADDING + 8.0),
+        vec2(area.width() + 2.0 * PADDING - 16.0, 40.0),
+    );
     // Clear of the caption buttons ZapFast draws over the window's corners.
     let room = super::caption_room(ui.ctx(), corner, 120.0);
     let corner = Rect::from_min_max(

@@ -678,6 +678,7 @@ impl Worker {
             name: self.contact_name(&viewer),
             id: viewer,
             at: receipt.timestamp.as_secs(),
+            views: 1,
         };
         let mut filed = false;
         for id in &receipt.message_ids {

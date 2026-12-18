@@ -750,6 +750,64 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     }
     ui.add_space(4.0);
     actions(app, ui, shown, mine, editable);
+    // Shared chat theme: WhatsApp's per-chat theme everyone sees,
+    // independent of this app's own design/theme.
+    if shown.has_chat && !shown.channel && !shown.left {
+        ui.add_space(8.0);
+        theme::text(
+            ui,
+            crate::i18n::gettext(app.locale, "Shared chat theme"),
+            theme::semibold(13.0),
+            palette.text,
+        );
+        theme::text(
+            ui,
+            crate::i18n::gettext(
+                app.locale,
+                "Everyone in this chat sees it. It does not change this app's theme.",
+            ),
+            theme::regular(11.5),
+            palette.dim,
+        );
+        let current = app.chat_themes.get(id).cloned();
+        let schemes: [(&str, &str); 6] = [
+            ("Default-Blue@Minimal", "Blue"),
+            ("Default-Green@Minimal", "Green"),
+            ("Royal-Purple@Tonal", "Purple"),
+            ("Rose-Pink@Tonal", "Pink"),
+            ("Sunset-Orange@Tonal", "Orange"),
+            ("Teal@Minimal", "Teal"),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            for (scheme, label) in schemes {
+                let label = crate::i18n::gettext(app.locale, label);
+                let chosen = current.as_deref() == Some(scheme);
+                if ui.selectable_label(chosen, label.as_ref()).clicked() && !chosen {
+                    app.actions.push(Action::SetChatTheme {
+                        chat: id.to_owned(),
+                        scheme: Some(scheme.to_owned()),
+                    });
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .button(crate::i18n::gettext(app.locale, "Reset this chat"))
+                .clicked()
+            {
+                app.actions.push(Action::SetChatTheme {
+                    chat: id.to_owned(),
+                    scheme: None,
+                });
+            }
+            if ui
+                .button(crate::i18n::gettext(app.locale, "Reset all chats"))
+                .clicked()
+            {
+                app.actions.push(Action::ResetAllChatThemes);
+            }
+        });
+    }
     if shown.group && shown.has_chat && !shown.left {
         ui.add_space(8.0);
         group_status_section(app, ui, id);
@@ -2760,6 +2818,65 @@ fn group_description_field(app: &App, ui: &mut egui::Ui, draft: &mut String) -> 
     if ui.memory(|memory| memory.focused().is_none()) {
         field.inner.request_focus();
     }
+    // Rich description toolbar: WhatsApp markers around the selection
+    // (or the whole draft), lists as line prefixes, links as typed.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (label, hint, marker) in [
+            ("B", "Bold", "*"),
+            ("I", "Italic", "_"),
+            ("S", "Strikethrough", "~"),
+            ("\u{2022}", "Bulleted list", "- "),
+            ("1.", "Numbered list", "1. "),
+        ] {
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(label)
+                            .font(theme::regular(13.5))
+                            .color(palette.text),
+                    )
+                    .fill(palette.surface)
+                    .corner_radius(8)
+                    .min_size(egui::vec2(32.0, 28.0)),
+                )
+                .on_hover_text(crate::i18n::gettext(app.locale, hint))
+                .clicked()
+            {
+                let range = egui::TextEdit::load_state(ui.ctx(), group_description_field_id())
+                    .and_then(|state| state.cursor.char_range())
+                    .map(|range| {
+                        let (a, b) = (range.primary.index.0, range.secondary.index.0);
+                        (a.min(b), a.max(b))
+                    })
+                    .filter(|(a, b)| a != b)
+                    .unwrap_or((0, draft.chars().count()));
+                let chars: Vec<char> = draft.chars().collect();
+                let (start, end) = (range.0.min(chars.len()), range.1.min(chars.len()));
+                let selected: String = chars[start..end].iter().collect();
+                let replacement = if marker.ends_with(' ') {
+                    selected
+                        .lines()
+                        .enumerate()
+                        .map(|(index, line)| {
+                            if marker == "1. " {
+                                format!("{}. {line}", index + 1)
+                            } else {
+                                format!("{marker}{line}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    format!("{marker}{selected}{marker}")
+                };
+                let mut next: String = chars[..start].iter().collect();
+                next.push_str(&replacement);
+                next.extend(&chars[end..]);
+                *draft = next;
+            }
+        }
+    });
     let mut outcome = None;
     ui.horizontal(|ui| {
         if theme::icon_button(

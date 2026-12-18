@@ -5743,6 +5743,14 @@ impl App {
                 }
             }
             Event::Info(message) => self.toast(message),
+            Event::ScheduledMessages(items) => self.scheduled = items,
+            Event::ChatThemes(themes) => self.chat_themes = themes,
+            Event::ChannelInsights { chat, items } => {
+                for (message, insights) in items {
+                    self.channel_insights
+                        .insert((chat.clone(), message), insights);
+                }
+            }
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
@@ -9011,6 +9019,48 @@ impl App {
             } => {
                 self.send_text(chat, text, quoting, view_once);
                 self.reply_to = None;
+            }
+            Action::ScheduleText { chat, text, at } => {
+                let text = text.trim().to_owned();
+                if !text.is_empty() {
+                    if self.composer.trim() == text {
+                        self.composer.clear();
+                        self.store_draft(&chat, "");
+                    }
+                    self.backend.send(Command::ScheduleText { chat, text, at });
+                }
+            }
+            Action::CancelScheduled {
+                chat,
+                message,
+                reveal_key_id,
+            } => {
+                self.backend.send(Command::CancelScheduled {
+                    chat,
+                    message,
+                    reveal_key_id,
+                });
+            }
+            Action::EditScheduled {
+                chat,
+                message,
+                reveal_key_id,
+                text,
+                at,
+            } => {
+                self.backend.send(Command::EditScheduled {
+                    chat,
+                    message,
+                    reveal_key_id,
+                    text,
+                    at,
+                });
+            }
+            Action::SetChatTheme { chat, scheme } => {
+                self.backend.send(Command::SetChatTheme { chat, scheme });
+            }
+            Action::ResetAllChatThemes => {
+                self.backend.send(Command::ResetAllChatThemes);
             }
             Action::PickGroupStatusMedia { chat } => {
                 self.group_status_pick_token += 1;

@@ -234,6 +234,56 @@ pub enum Command {
         text: String,
         media: Option<PathBuf>,
     },
+    ScheduleText {
+        chat: ChatId,
+        text: String,
+        at: i64,
+    },
+    CancelScheduled {
+        chat: ChatId,
+        message: String,
+        reveal_key_id: String,
+    },
+    EditScheduled {
+        chat: ChatId,
+        message: String,
+        reveal_key_id: String,
+        text: String,
+        at: i64,
+    },
+    /// Internal: a schedule attempt settled.
+    ScheduledSettled {
+        chat: ChatId,
+        info: Option<crate::model::ScheduledMessageInfo>,
+        /// The replaced schedule of an edit, removed once the new one lands.
+        replaced: Option<(String, String)>,
+        error: Option<String>,
+    },
+    /// Internal: an unschedule attempt settled.
+    UnscheduledSettled {
+        chat: ChatId,
+        message: String,
+        error: Option<String>,
+    },
+    /// Internal: a channel reaction WhatsApp refused; roll the local
+    /// optimistic reaction back to `previous`.
+    ChannelReactFailed {
+        chat: ChatId,
+        message: String,
+        previous: String,
+        error: String,
+    },
+    SetChatTheme {
+        chat: ChatId,
+        scheme: Option<String>,
+    },
+    ResetAllChatThemes,
+    /// Internal: a shared-theme change settled.
+    ChatThemeSettled {
+        chat: ChatId,
+        scheme: Option<String>,
+        error: Option<String>,
+    },
     /// Picks a photo or video for a group status with the desktop picker;
     /// `token` comes back with the answer, so a late pick cannot fill a
     /// newer draft, and `chat` names the group it was picked for.
@@ -1904,6 +1954,15 @@ pub enum Event {
     },
     /// Informational toast message.
     Info(String),
+    /// This account's official scheduled messages created here.
+    ScheduledMessages(Vec<crate::model::ScheduledMessageInfo>),
+    /// Shared chat themes by chat, as last set or received.
+    ChatThemes(std::collections::HashMap<ChatId, String>),
+    /// Admin channel-post metrics for one channel, by message id.
+    ChannelInsights {
+        chat: ChatId,
+        items: Vec<(String, crate::model::ChannelInsights)>,
+    },
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
     /// A newer release than this build exists.
