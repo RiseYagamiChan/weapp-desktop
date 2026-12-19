@@ -576,7 +576,10 @@ const SEARCHED_TEXT: &str = "search_key(
     coalesce(json_extract(content, '$.file_name'), '') || char(10) ||
     coalesce(json_extract(content, '$.question'), '') || char(10) ||
     coalesce(json_extract(content, '$.display_name'), '') || char(10) ||
-    coalesce(json_extract(content, '$.name'), '')
+    coalesce(json_extract(content, '$.name'), '') || char(10) ||
+    coalesce(json_extract(content, '$.original.text'), '') || char(10) ||
+    coalesce(json_extract(content, '$.original.caption'), '') || char(10) ||
+    coalesce(json_extract(content, '$.original.question'), '')
 )";
 
 /// The SQL function that folds text as [`crate::util::search_key`] does, so

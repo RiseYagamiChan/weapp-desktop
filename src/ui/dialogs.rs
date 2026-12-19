@@ -68,6 +68,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .min((width - 48.0).max(1.0))
                 }
                 Dialog::CreatePoll(_) => 420.0,
+                Dialog::AnswerChannelQuestion { .. } => 420.0,
                 Dialog::SendLocation(_) => 420.0,
                 Dialog::PollResults { .. }
                 | Dialog::InteractiveList { .. }
@@ -83,6 +84,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.spacing_mut().item_spacing.y = 8.0;
             match dialog {
                 Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
+                Dialog::AnswerChannelQuestion {
+                    chat,
+                    message,
+                    question,
+                } => answer_channel_question(app, ui, &chat, &message, &question),
                 Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
                 Dialog::PollResults { chat, message } => {
                     super::polls::results(app, ui, &chat, &message)
@@ -1923,6 +1929,77 @@ fn confirm_leave_group(app: &mut App, ui: &mut egui::Ui, id: &str) {
             .clicked()
             {
                 app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
+}
+
+/// Writes a response to a channel question post. The question's own
+/// words sit above the field, quoted, and the note under it says who
+/// sees the response, as on the phone.
+fn answer_channel_question(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chat: &str,
+    message: &str,
+    question: &str,
+) {
+    let palette = app.palette;
+    title(
+        ui,
+        app,
+        &crate::i18n::gettext(app.locale, "Respond to question"),
+    );
+    if !question.trim().is_empty() {
+        theme::paragraph(ui, question, theme::regular(13.5), palette.secondary);
+        ui.add_space(4.0);
+    }
+    let id = egui::Id::unique("channel-question-response");
+    let hint = crate::i18n::gettext(app.locale, "Write your response");
+    let field = ui.add_enabled_ui(!app.channel_question_sending, |ui| {
+        ui.add(
+            egui::TextEdit::multiline(&mut app.channel_question_draft)
+                .id(id)
+                .hint_text(hint)
+                .font(theme::regular(14.0))
+                .text_color(palette.text)
+                .desired_width(f32::INFINITY)
+                .desired_rows(4),
+        )
+    });
+    if !field.inner.has_focus() && app.channel_question_draft.is_empty() {
+        field.inner.request_focus();
+    }
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            app.locale,
+            "Only the channel's admins can see your response.",
+        ),
+        theme::regular(12.5),
+        palette.dim,
+    );
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let ready = !app.channel_question_draft.trim().is_empty()
+                && !app.channel_question_sending
+                && app.link.is_connected();
+            let label = if app.channel_question_sending {
+                crate::i18n::gettext(app.locale, "Sending…")
+            } else {
+                crate::i18n::gettext(app.locale, "Send response")
+            };
+            if ui
+                .add_enabled_ui(ready, |ui| theme::pill_button(ui, &palette, &label, true))
+                .inner
+                .clicked()
+            {
+                app.actions.push(Action::AnswerChannelQuestion {
+                    chat: chat.into(),
+                    message: message.into(),
+                    text: app.channel_question_draft.clone(),
+                });
             }
         });
     });

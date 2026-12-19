@@ -102,6 +102,10 @@ pub struct Account {
     /// What the location dialog has to read, cleared when it opens.
     pub location_draft: String,
     pub poll_creating: bool,
+    /// What the channel question response dialog has written.
+    pub channel_question_draft: String,
+    /// A channel question response is on its way.
+    pub channel_question_sending: bool,
     pub poll_voting: HashSet<(ChatId, String)>,
     pub contact_edit: Option<(String, String)>,
     pub new_contact_phone: String,
@@ -302,6 +306,8 @@ impl Account {
             poll_draft: Default::default(),
             location_draft: String::new(),
             poll_creating: false,
+            channel_question_draft: String::new(),
+            channel_question_sending: false,
             poll_voting: HashSet::new(),
             contact_edit: None,
             new_contact_phone: String::new(),

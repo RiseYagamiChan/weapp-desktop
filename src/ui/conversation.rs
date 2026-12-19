@@ -5238,7 +5238,7 @@ fn estimated_height(message: &Message, width: f32, new_day: bool, notices: usize
             .as_deref()
             .map_or(0.0, |caption| text_rows(caption) * 19.0)
     };
-    let body = match &message.content {
+    let body = match message.content.effective() {
         Content::Text { text, preview } => {
             text_rows(text) * 19.0 + if preview.is_some() { 60.0 } else { 0.0 }
         }
@@ -5264,7 +5264,14 @@ fn estimated_height(message: &Message, width: f32, new_day: bool, notices: usize
     // Bubble padding, the sender line, and the row spacing, plus the date
     // chip above the first message of a day, and any pin notice this row
     // carries.
-    40.0 + body + if new_day { 36.0 } else { 0.0 } + notices as f32 * PIN_NOTICE_HEIGHT
+    // A channel question carries its full-width Respond button under
+    // the post, inside the bubble.
+    let respond = if message.content.is_channel_question() && !message.from_me {
+        44.0
+    } else {
+        0.0
+    };
+    40.0 + body + respond + if new_day { 36.0 } else { 0.0 } + notices as f32 * PIN_NOTICE_HEIGHT
 }
 
 /// The pins the transcript places, oldest first. `chat_pins` hands them over
@@ -8507,7 +8514,7 @@ fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Ma
 /// link's card, or a file's row.
 fn opens_with_box(message: &Message) -> bool {
     message.quoted.is_some()
-        || match &message.content {
+        || match message.content.effective() {
             Content::Text { preview, .. } => preview.is_some(),
             Content::Document { .. } => true,
             Content::Video { note, .. } => !note && message.thumbnail.is_none(),
@@ -8843,7 +8850,10 @@ fn bubble_frame(
         } else {
             footer(ui, view, last, slot, starred, pinned, actions);
         }
-        if matches!(message.content, Content::Poll { .. }) {
+        if message.content.is_channel_question() && view.chat.is_channel() && !message.from_me {
+            channel_question_button(ui, view, message, settled.unwrap_or(cap), actions);
+        }
+        if matches!(message.content.effective(), Content::Poll { .. }) {
             super::polls::results_button(
                 ui,
                 &palette,
@@ -9499,7 +9509,8 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
         return Some(CARD_WIDTH.min(cap));
     }
     let card = message.quoted.is_some()
-        || match &message.content {
+        || message.content.is_channel_question()
+        || match message.content.effective() {
             Content::Text { preview, .. } => preview.is_some(),
             Content::Document { .. } | Content::Audio { .. } | Content::Poll { .. } => true,
             Content::Interactive { card, .. } => card.is_some(),
@@ -9550,7 +9561,7 @@ fn media_bubble_width(message: &Message, cap: f32) -> Option<f32> {
 /// Widest wrapped text row, including footer space on the last line.
 fn natural_text_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) -> Option<f32> {
     let palette = view.palette;
-    let text = match &message.content {
+    let text = match message.content.effective() {
         Content::Text { text, .. } | Content::Interactive { text, .. } => text,
         Content::Image {
             caption: Some(caption),
@@ -10102,6 +10113,73 @@ fn forwarded_channel_header(
     }
     if response.clicked() {
         open_forwarded_channel(view.locale, channel, actions);
+    }
+}
+
+/// The full-width "Respond" button under a channel question post, as
+/// on the phone: a divider across the bubble and the label centred
+/// under it. Opens the response dialog; the response itself goes to
+/// the channel's admins only.
+fn channel_question_button(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    width: f32,
+    actions: &mut Vec<Action>,
+) {
+    let palette = view.palette;
+    let label = crate::i18n::gettext(view.locale, "Respond").into_owned();
+    let spacing = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 44.0), Sense::hover());
+    let row_rect = Rect::from_min_max(rect.min - vec2(10.0, 0.0), rect.max + vec2(10.0, 5.0));
+    let response = ui
+        .interact(
+            row_rect,
+            bubble_id(&message.chat, &message.id).with("channel-question-respond"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    theme::reveal_focus(&response);
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            bubble_id(&message.chat, &message.id).with("channel-question-respond-rect"),
+            row_rect,
+        )
+    });
+    if ui.is_rect_visible(rect) {
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(
+                row_rect,
+                CornerRadius {
+                    sw: 10,
+                    se: 10,
+                    ..CornerRadius::ZERO
+                },
+                palette.text.gamma_multiply(0.04),
+            );
+        }
+        ui.painter().hline(
+            row_rect.x_range(),
+            rect.top(),
+            Stroke::new(1.0, palette.secondary.gamma_multiply(0.2)),
+        );
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            &label,
+            theme::medium(14.0),
+            palette.link,
+        );
+    }
+    ui.spacing_mut().item_spacing.y = spacing;
+    if response.clicked() {
+        actions.push(Action::ShowDialog(Dialog::AnswerChannelQuestion {
+            chat: message.chat.clone(),
+            message: message.id.clone(),
+            question: message.content.summary(),
+        }));
     }
 }
 
@@ -12599,6 +12677,13 @@ fn content(
         });
         return rect;
     }
+    // A channel question draws its post; the Respond button is added
+    // by the bubble under the footer, full-width like the phone's.
+    if let Content::ChannelQuestion { original } = &message.content {
+        let mut post = message.clone();
+        post.content = (**original).clone();
+        return content(ui, view, &post, width, reserve, actions);
+    }
     // Anti view-once: draw the kept original, then the small marker.
     if let Content::ViewOnceKept { original } = &message.content {
         let mut kept = message.clone();
@@ -12617,7 +12702,7 @@ fn content(
         return rect;
     }
     // Add non-text messages to cross-message transcript copies.
-    let has_body = match &message.content {
+    let has_body = match message.content.effective() {
         Content::Text { .. } => true,
         // Image-only cards and carousels without a body draw no text.
         Content::Interactive { card, .. } => card.as_ref().is_none_or(|card| {
@@ -13163,6 +13248,11 @@ fn content(
             None
         }
         Content::ViewOnceKept { .. } => None,
+        Content::ChannelQuestion { .. } => {
+            // Drawn by the early return at the top of `content`, which
+            // renders the question post itself.
+            None
+        }
     }
 }
 

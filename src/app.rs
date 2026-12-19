@@ -5112,6 +5112,33 @@ impl App {
                     self.toast_error(crate::blocking::localize_error(self.locale, error));
                 }
             }
+            Event::ChannelQuestionAnswered {
+                chat,
+                message,
+                error,
+            } => {
+                self.channel_question_sending = false;
+                if let Some(error) = error {
+                    // The dialog stays open with the draft, so the
+                    // response can be sent again.
+                    self.toast_error(crate::blocking::localize_error(self.locale, error));
+                } else {
+                    if live
+                        && matches!(
+                            &self.dialog,
+                            Some(Dialog::AnswerChannelQuestion {
+                                chat: open_chat,
+                                message: open_message,
+                                ..
+                            }) if *open_chat == chat && *open_message == message
+                        )
+                    {
+                        self.dialog = None;
+                        self.channel_question_draft.clear();
+                    }
+                    self.toast(crate::i18n::gettext(self.locale, "Response sent").into_owned());
+                }
+            }
             Event::ChatExportProgress { request, counts } => {
                 if self
                     .chat_export
@@ -6207,6 +6234,8 @@ impl App {
                 self.interactive_sending.clear();
                 self.poll_creating = false;
                 self.poll_draft = Default::default();
+                self.channel_question_sending = false;
+                self.channel_question_draft.clear();
                 self.notifications.clear_account(&account);
                 self.notification_toasts.clear_account(&account);
                 self.chats.clear();
@@ -9166,6 +9195,20 @@ impl App {
                     });
                 }
             }
+            Action::AnswerChannelQuestion {
+                chat,
+                message,
+                text,
+            } => {
+                if !self.channel_question_sending && !text.trim().is_empty() {
+                    self.channel_question_sending = true;
+                    self.backend.send(Command::AnswerChannelQuestion {
+                        chat,
+                        message,
+                        text,
+                    });
+                }
+            }
             Action::Composing { chat, composing } => {
                 if composing {
                     self.note_keystroke();
@@ -10803,6 +10846,11 @@ impl App {
                 self.mention_start = None;
                 if matches!(&dialog, Dialog::CreatePoll(_)) && !self.poll_creating {
                     self.poll_draft = Default::default();
+                }
+                if matches!(&dialog, Dialog::AnswerChannelQuestion { .. })
+                    && !self.channel_question_sending
+                {
+                    self.channel_question_draft.clear();
                 }
                 if matches!(&dialog, Dialog::SendLocation(_)) {
                     self.location_draft.clear();

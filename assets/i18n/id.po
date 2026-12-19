@@ -760,6 +760,36 @@ msgstr "Beri reaksi"
 msgid "Reply"
 msgstr "Balas"
 
+msgid "Respond"
+msgstr "Tanggapi"
+
+msgid "Respond to question"
+msgstr "Tanggapi pertanyaan"
+
+msgid "Write your response"
+msgstr "Tulis tanggapanmu"
+
+msgid "Only the channel's admins can see your response."
+msgstr "Hanya admin saluran yang bisa melihat tanggapanmu."
+
+msgid "Send response"
+msgstr "Kirim tanggapan"
+
+msgid "Response sent"
+msgstr "Tanggapan terkirim"
+
+msgid "Could not send your response. Please try again."
+msgstr "Tanggapanmu belum terkirim. Coba lagi ya."
+
+msgid "Write a response first."
+msgstr "Tulis tanggapannya dulu ya."
+
+msgid "This question is no longer in the archive"
+msgstr "Pertanyaan ini sudah nggak ada di arsip"
+
+msgid "This post is not a question."
+msgstr "Postingan ini bukan pertanyaan."
+
 #: src/ui/conversation.rs:4790 src/ui/conversation.rs:7024
 #: src/ui/conversation.rs:7403 src/ui/dialogs.rs:791 src/ui/dialogs.rs:810
 #: src/ui/image_preview.rs:419

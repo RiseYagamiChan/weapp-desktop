@@ -7240,6 +7240,76 @@ impl Worker {
 
     /// Parses a protocol quote, preserving its source chat separately from the containing conversation.
     fn quoted_of(&self, base: &wa::Message) -> Option<Quoted> {
+        // A follower's response to a channel question is keyed to the
+        // question; show it quoted to the question's own words, read
+        // back from the archive where the question post is filed.
+        if let Some(key) = base
+            .question_response_message
+            .as_option()
+            .and_then(|response| response.key.as_option())
+            && let Some(id) = key.id.clone().filter(|id| !id.is_empty())
+        {
+            let chat = key
+                .remote_jid
+                .as_deref()
+                .map(|chat| self.canonical_str(chat));
+            let question = chat
+                .as_deref()
+                .and_then(|chat| self.archive.message(chat, &id).ok().flatten());
+            let (sender, summary, labelled) = match &question {
+                Some(question) => (
+                    question.sender.clone(),
+                    question.content.summary(),
+                    Some(question.content.labelled()),
+                ),
+                None => (chat.clone().unwrap_or_default(), String::new(), None),
+            };
+            return Some(Quoted {
+                labelled,
+                chat,
+                sender_name: self.name_for(&sender),
+                id,
+                sender,
+                summary: self.pn_tokens(&summary),
+                mentions: Vec::new(),
+            });
+        }
+        // An admin's reply to a response quotes the response (and the
+        // question behind it) in its context, not in `quoted_message`.
+        if let Some(quoted) =
+            context_of(base).and_then(|context| context.question_reply_quoted_message.as_option())
+        {
+            let summary = [
+                quoted.quoted_response.as_option(),
+                quoted.quoted_question.as_option(),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(|message| classify(message).map(|content| content.summary()))
+            .unwrap_or_default();
+            if !summary.is_empty() {
+                let context = context_of(base);
+                let sender = context
+                    .and_then(|context| context.participant.as_deref())
+                    .map(|participant| self.canonical_str(participant))
+                    .unwrap_or_default();
+                return Some(Quoted {
+                    labelled: Some(false),
+                    chat: context
+                        .and_then(|context| context.remote_jid.as_deref())
+                        .map(|chat| self.canonical_str(chat)),
+                    sender_name: self.name_for(&sender),
+                    id: context
+                        .and_then(|context| context.stanza_id.clone())
+                        .filter(|id| !id.is_empty())
+                        .or_else(|| quoted.server_question_id.map(|id| id.to_string()))
+                        .unwrap_or_default(),
+                    sender,
+                    summary: self.pn_tokens(&summary),
+                    mentions: Vec::new(),
+                });
+            }
+        }
         let context = context_of(base)?;
         let id = context.stanza_id.clone().filter(|id| !id.is_empty())?;
         let sender = context
@@ -8943,6 +9013,20 @@ impl Worker {
                 message,
                 choices,
             } => self.vote_poll(chat, message, choices),
+            Command::AnswerChannelQuestion {
+                chat,
+                message,
+                text,
+            } => self.answer_channel_question(chat, message, text),
+            Command::ChannelQuestionAnswered {
+                chat,
+                message,
+                error,
+            } => self.emit(Event::ChannelQuestionAnswered {
+                chat,
+                message,
+                error,
+            }),
             Command::PollVoted {
                 chat,
                 message,
@@ -15123,6 +15207,76 @@ impl Worker {
         });
     }
 
+    /// Sends a follower's response to a channel question post, as a
+    /// `questionResponseMessage` keyed to the question through the
+    /// newsletter plaintext send path. The response is not a post and
+    /// is not filed in the transcript: only the channel's admins see
+    /// it, grouped under the question on their phones. The library's
+    /// stanza classifier has no case for this body and would call it
+    /// `media`, which the server drops without a mediatype, so the
+    /// type is pinned to `text` through the documented override.
+    fn answer_channel_question(&mut self, chat: ChatId, message: String, text: String) {
+        let text = text.trim().to_owned();
+        let refused = |worker: &Self, error: String| {
+            worker.emit(Event::ChannelQuestionAnswered {
+                chat: chat.clone(),
+                message: message.clone(),
+                error: Some(error),
+            });
+        };
+        if text.is_empty() || !chat.ends_with("@newsletter") {
+            refused(
+                self,
+                crate::i18n::gettext(self.locale, "Write a response first.").into_owned(),
+            );
+            return;
+        }
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            refused(
+                self,
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            );
+            return;
+        };
+        let Ok(Some(target)) = self.archive.message(&chat, &message) else {
+            refused(
+                self,
+                crate::i18n::gettext(self.locale, "This question is no longer in the archive")
+                    .into_owned(),
+            );
+            return;
+        };
+        if !target.content.is_channel_question() {
+            refused(
+                self,
+                crate::i18n::gettext(self.locale, "This post is not a question.").into_owned(),
+            );
+            return;
+        }
+        let proto = channel_question_response(&chat, &target, &text);
+        let id = client.generate_message_id();
+        let commands = self.commands.clone();
+        let locale = self.locale;
+        tokio::spawn(async move {
+            let options = SendOptions::default()
+                .with_message_id(id)
+                .with_stanza_type_override(whatsapp_rust::StanzaType::Text);
+            let error = client
+                .send(whatsapp_rust::SendRequest::new(&jid, proto).with_options(options))
+                .await
+                .err()
+                .map(|_| {
+                    crate::i18n::gettext(locale, "Could not send your response. Please try again.")
+                        .into_owned()
+                });
+            let _ = commands.send(Command::ChannelQuestionAnswered {
+                chat,
+                message,
+                error,
+            });
+        });
+    }
+
     /// Pins or unpins one message for everyone in the chat.
     /// `duration_secs` 0 is WhatsApp's permanent pin; 24h/7d/30d go
     /// through the library's typed durations, permanent is sent as the
@@ -15942,6 +16096,16 @@ fn context_of(base: &wa::Message) -> Option<&wa::ContextInfo> {
     if let Some(inner) = bot_replies::invoked(base) {
         return context_of(inner);
     }
+    // A channel question post and an admin's reply to a response wrap
+    // the post that carries the context.
+    for wrapper in [&base.question_message, &base.question_reply_message] {
+        if let Some(inner) = wrapper
+            .as_option()
+            .and_then(|wrapper| wrapper.message.as_option())
+        {
+            return context_of(inner);
+        }
+    }
     if let Some(inner) = bot_replies::forwarded(base) {
         return context_of(inner);
     }
@@ -16044,6 +16208,14 @@ fn forwarded_channel_of(base: &wa::Message) -> Option<crate::model::ForwardedCha
 
 /// Extracts the attachment or link-preview thumbnail.
 fn thumbnail_of(base: &wa::Message) -> Option<Vec<u8>> {
+    for wrapper in [&base.question_message, &base.question_reply_message] {
+        if let Some(inner) = wrapper
+            .as_option()
+            .and_then(|wrapper| wrapper.message.as_option())
+        {
+            return thumbnail_of(inner);
+        }
+    }
     let bytes = if let Some(image) = base.image_message.as_option() {
         image.jpeg_thumbnail.clone()
     } else if let Some(video) = base
@@ -16287,6 +16459,33 @@ fn classify(message: &wa::Message) -> Option<Content> {
 fn classify_base(base: &wa::Message) -> Option<Content> {
     if let Some(inner) = bot_replies::invoked(base) {
         return classify_base(inner);
+    }
+    // A channel question post wraps the post itself; keep the wrapper
+    // as the marker the Respond button hangs on, whatever the post is.
+    if let Some(inner) = base
+        .question_message
+        .as_option()
+        .and_then(|wrapper| wrapper.message.as_option())
+    {
+        return classify_base(inner).map(|original| Content::ChannelQuestion {
+            original: Box::new(original),
+        });
+    }
+    // An admin's reply to a follower's response wraps the reply post;
+    // the response it quotes rides in its context info (see
+    // `quoted_of`), so the post itself classifies as its inner content.
+    if let Some(inner) = base
+        .question_reply_message
+        .as_option()
+        .and_then(|wrapper| wrapper.message.as_option())
+    {
+        return classify_base(inner);
+    }
+    // A follower's response to a channel question: plain words, keyed
+    // to the question. Admins see these grouped under the question;
+    // filed here they show quoted to it.
+    if let Some(response) = base.question_response_message.as_option() {
+        return non_empty(&response.text).map(Content::text);
     }
     if let Some(inner) = bot_replies::forwarded(base) {
         return classify_base(inner);
@@ -16580,6 +16779,22 @@ fn group_status_inner(message: &wa::Message) -> Option<&wa::Message> {
         .group_status_message_v2
         .as_option()
         .and_then(|wrapper| wrapper.message.as_option())
+}
+
+/// Builds a follower's response to a channel question post: a
+/// `questionResponseMessage` whose key names the question, as the
+/// phone sends it to the channel.
+fn channel_question_response(chat: &str, question: &Message, text: &str) -> wa::Message {
+    let mut key = wa::MessageKey::default();
+    key.remote_jid = Some(chat.to_owned());
+    key.from_me = Some(question.from_me);
+    key.id = Some(question.id.clone());
+    let mut response = wa::message::QuestionResponseMessage::default();
+    response.key = MessageField::some(key);
+    response.text = Some(text.to_owned());
+    let mut message = wa::Message::default();
+    message.question_response_message = MessageField::some(response);
+    message
 }
 
 /// Wraps status content — a text, image or video message — as a group
@@ -20002,6 +20217,75 @@ mod tests {
         }
         assert_eq!(thumbnail_of(&image), Some(vec![0xff, 0xd8]));
         assert_eq!(classify(&wa::Message::default()), None);
+    }
+
+    #[test]
+    fn channel_questions_responses_and_replies_classify_and_quote() {
+        let wrap = |inner: wa::Message, reply: bool| {
+            let mut wrapper = wa::message::FutureProofMessage::default();
+            wrapper.message = MessageField::some(inner);
+            let mut proto = wa::Message::default();
+            if reply {
+                proto.question_reply_message = MessageField::some(wrapper);
+            } else {
+                proto.question_message = MessageField::some(wrapper);
+            }
+            proto
+        };
+        // The question post keeps its words and gains the marker the
+        // Respond button hangs on.
+        let question = wrap(wa::Message::text("Kapan rilis?"), false);
+        let content = classify(&question).expect("question content");
+        assert!(content.is_channel_question());
+        assert_eq!(content.summary(), "Kapan rilis?");
+        assert_eq!(content.effective(), &Content::text("Kapan rilis?"));
+
+        // A follower's response is plain words keyed to the question,
+        // and shows quoted to the question's own words.
+        let channel = "120363000000000001@newsletter";
+        let (worker, _events, _inbox, _wa) = super::receipt_tests::worker();
+        worker.archive.ensure_chat(channel, "Fixture").unwrap();
+        let mut post = super::receipt_tests::own_message("Q1", 100);
+        post.chat = channel.into();
+        post.sender = channel.into();
+        post.from_me = false;
+        post.content = content;
+        worker.archive.insert_message(&post, None).unwrap();
+        let response = channel_question_response(channel, &post, "Besok pagi");
+        let decoded = wa::Message::decode_from_slice(&response.encode_to_vec()).unwrap();
+        assert_eq!(classify(&decoded), Some(Content::text("Besok pagi")));
+        let key = decoded
+            .question_response_message
+            .as_option()
+            .and_then(|response| response.key.as_option())
+            .expect("response key");
+        assert_eq!(key.remote_jid.as_deref(), Some(channel));
+        assert_eq!(key.id.as_deref(), Some("Q1"));
+        assert_eq!(key.from_me, Some(false));
+        let quoted = worker.quoted_of(&decoded).expect("response quote");
+        assert_eq!(quoted.id, "Q1");
+        assert_eq!(quoted.summary, "Kapan rilis?");
+
+        // An admin's reply post classifies as its inner words and
+        // quotes the follower's response from its context.
+        let mut context = wa::ContextInfo::default();
+        context.question_reply_quoted_message = MessageField::some({
+            let mut quoted = wa::context_info::QuestionReplyQuotedMessage::default();
+            quoted.server_question_id = Some(42);
+            quoted.quoted_question = MessageField::some(question);
+            quoted.quoted_response = MessageField::some(decoded);
+            quoted
+        });
+        let mut reply_text = wa::message::ExtendedTextMessage::default();
+        reply_text.text = Some("Siap, besok pagi ya".into());
+        reply_text.context_info = MessageField::some(context);
+        let mut inner = wa::Message::default();
+        inner.extended_text_message = MessageField::some(reply_text);
+        let reply = wrap(inner, true);
+        assert_eq!(classify(&reply), Some(Content::text("Siap, besok pagi ya")));
+        let quoted = worker.quoted_of(&reply).expect("reply quote");
+        assert_eq!(quoted.summary, "Besok pagi");
+        assert_eq!(quoted.id, "42");
     }
 
     #[test]

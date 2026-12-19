@@ -205,6 +205,18 @@ pub enum Command {
         message: String,
         choices: Vec<usize>,
     },
+    /// Sends a follower's response to a channel question post.
+    AnswerChannelQuestion {
+        chat: ChatId,
+        message: String,
+        text: String,
+    },
+    /// A channel question response finished sending.
+    ChannelQuestionAnswered {
+        chat: ChatId,
+        message: String,
+        error: Option<String>,
+    },
     PollVoted {
         chat: ChatId,
         message: String,
@@ -1564,6 +1576,13 @@ pub enum Event {
         limit: usize,
     },
     PollVoted {
+        chat: ChatId,
+        message: String,
+        error: Option<String>,
+    },
+    /// A channel question response finished sending; `error` is why it
+    /// did not, when it did not.
+    ChannelQuestionAnswered {
         chat: ChatId,
         message: String,
         error: Option<String>,

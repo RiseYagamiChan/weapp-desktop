@@ -1035,6 +1035,14 @@ pub enum Content {
     ViewOnceKept {
         original: Box<Content>,
     },
+    /// A channel question post (`questionMessage`): the post itself, drawn
+    /// as its original content with a full-width Respond button under it,
+    /// as on the phone. Followers answer with a `questionResponseMessage`,
+    /// which only the channel's admins see.
+    #[serde(rename = "channel_question")]
+    ChannelQuestion {
+        original: Box<Content>,
+    },
     /// A disappearing-message timer change, drawn as a centred system row
     /// rather than a bubble. The message's `from_me` and `sender` say who
     /// changed it.
@@ -1483,9 +1491,9 @@ impl Content {
     /// The content to show: a kept retracted message shows its original.
     pub fn effective(&self) -> &Content {
         match self {
-            Self::RevokedKept { original } | Self::ViewOnceKept { original } => {
-                original.effective()
-            }
+            Self::RevokedKept { original }
+            | Self::ViewOnceKept { original }
+            | Self::ChannelQuestion { original } => original.effective(),
             other => other,
         }
     }
@@ -1499,6 +1507,11 @@ impl Content {
     pub fn is_view_once_kept(&self) -> bool {
         matches!(self, Self::ViewOnceKept { .. })
             || matches!(self, Self::RevokedKept { original } if original.is_view_once_kept())
+    }
+
+    /// Whether this is a channel question post followers can respond to.
+    pub fn is_channel_question(&self) -> bool {
+        matches!(self, Self::ChannelQuestion { .. })
     }
 
     /// The first line of the text the archive search looks at that contains
@@ -1725,7 +1738,9 @@ impl Content {
                     .unwrap_or_else(|| "Disappearing messages changed".to_owned())
             }
             Self::Revoked => "This message was deleted".to_owned(),
-            Self::RevokedKept { original } | Self::ViewOnceKept { original } => original.summary(),
+            Self::RevokedKept { original }
+            | Self::ViewOnceKept { original }
+            | Self::ChannelQuestion { original } => original.summary(),
             Self::Unsupported { what } => format!("Unsupported message ({what})"),
             Self::PhoneOnly {
                 live_location: true,
@@ -1858,7 +1873,10 @@ impl Content {
     /// from the raw protobuf: the main attachment, a motion photo's clip, an
     /// audio sticker's sound and each carousel card's image.
     pub fn keep_local_paths(&mut self, old: &Content) {
-        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+        if let Self::RevokedKept { original }
+        | Self::ViewOnceKept { original }
+        | Self::ChannelQuestion { original } = self
+        {
             original.keep_local_paths(old.effective());
             return;
         }
@@ -1896,7 +1914,10 @@ impl Content {
     /// downloaded where this copy has none: the attachment, a motion photo's
     /// clip, and each carousel card's image. A file this copy has stays.
     pub fn fill_local_paths(&mut self, other: &Content) {
-        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+        if let Self::RevokedKept { original }
+        | Self::ViewOnceKept { original }
+        | Self::ChannelQuestion { original } = self
+        {
             original.fill_local_paths(other.effective());
             return;
         }
@@ -1942,7 +1963,10 @@ impl Content {
     /// carousel card's picture. Files elsewhere, such as a chosen download
     /// folder, are kept.
     pub fn forget_files_in(&mut self, dir: &std::path::Path) {
-        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+        if let Self::RevokedKept { original }
+        | Self::ViewOnceKept { original }
+        | Self::ChannelQuestion { original } = self
+        {
             original.forget_files_in(dir);
             return;
         }
@@ -1978,7 +2002,10 @@ impl Content {
     }
 
     pub fn media_mut(&mut self) -> Option<&mut Media> {
-        if let Self::RevokedKept { original } | Self::ViewOnceKept { original } = self {
+        if let Self::RevokedKept { original }
+        | Self::ViewOnceKept { original }
+        | Self::ChannelQuestion { original } = self
+        {
             return original.media_mut();
         }
         match self {
@@ -3085,6 +3112,13 @@ pub enum Dialog {
         chat: ChatId,
         message: String,
     },
+    /// Writes a response to a channel question post. `question` is the
+    /// post's own words, shown above the field.
+    AnswerChannelQuestion {
+        chat: ChatId,
+        message: String,
+        question: String,
+    },
     InteractiveList {
         chat: ChatId,
         message: String,
@@ -3486,6 +3520,13 @@ pub enum Action {
         chat: ChatId,
         message: String,
         choices: Vec<usize>,
+    },
+    /// Sends a follower's response to a channel question post. The
+    /// response is not a channel post: only the channel's admins see it.
+    AnswerChannelQuestion {
+        chat: ChatId,
+        message: String,
+        text: String,
     },
     /// Updates our typing state in a chat.
     Composing {
