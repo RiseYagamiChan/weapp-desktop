@@ -222,6 +222,18 @@ impl Worker {
         {
             self.call = None;
         }
+        // A live-phase ghost (its end stanza was missed, or the link dropped
+        // under it) must not refuse every following call forever: only an
+        // incoming ring had a lapse before, so a stuck Dialing/Connecting
+        // auto-rejected all incoming offers indefinitely.
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.stale(std::time::Instant::now()))
+        {
+            log::warn!("[CALL] letting a stale call go so a new one can ring");
+            self.call = None;
+        }
         if self.call.is_some() {
             log::warn!("[CALL] refusing a new call: one is already up");
             return true;
@@ -476,7 +488,15 @@ impl Worker {
         }
     }
 
-    pub(super) async fn answer_call(&mut self) {
+    pub(super) async fn answer_call(&mut self, generation: u64) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.generation() != generation)
+        {
+            log::info!("[CALL] ignoring a stale answer generation={generation}");
+            return;
+        }
         // A second Accept that arrived while the first was being answered finds the offer already
         // spent. The call it names is the one just picked up, so it is not ours to fail.
         if self
@@ -541,7 +561,17 @@ impl Worker {
         }
     }
 
-    pub(super) async fn decline_call(&mut self) {
+    pub(super) async fn decline_call(&mut self, generation: u64) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.generation() != generation)
+        {
+            // A decline for an earlier call must never reject the call now
+            // ringing: commands and signaling race on separate channels.
+            log::info!("[CALL] ignoring a stale decline generation={generation}");
+            return;
+        }
         let Some(client) = self.client.clone() else {
             return;
         };
@@ -549,8 +579,10 @@ impl Worker {
             Some(runtime) => match runtime.call.decline(&client).await {
                 Ok(()) => Some(runtime.call.update()),
                 Err(error) => {
+                    // The window already dismissed it; leaving the runtime
+                    // ringing would auto-reject every following call.
                     log::error!("[CALL] could not decline the call: {error}");
-                    return;
+                    Some(runtime.call.abandon_local())
                 }
             },
             None => None,
@@ -558,6 +590,18 @@ impl Worker {
         if let Some(update) = update {
             self.emit_call(update);
         }
+    }
+
+    pub(super) async fn hangup_call_generation(&mut self, generation: u64) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| runtime.call.generation() != generation)
+        {
+            log::info!("[CALL] ignoring a stale hangup generation={generation}");
+            return;
+        }
+        self.hangup_call().await;
     }
 
     pub(super) async fn hangup_call(&mut self) {
@@ -1788,8 +1832,9 @@ mod tests {
     async fn a_second_answer_leaves_the_answered_call_up() {
         let (mut worker, events, _, _) = super::super::receipt_tests::worker();
         let call = Call::test_answered(crate::calls::test_offers::GROUP);
+        let generation = call.generation();
         worker.call = Some(CallRuntime::new(call, None));
-        worker.answer_call().await;
+        worker.answer_call(generation).await;
         let call = &worker.call.as_ref().expect("the call is still here").call;
         assert_eq!(call.phase(), calls::CallPhase::Accepted);
         let events: Vec<Event> = events.try_iter().collect();

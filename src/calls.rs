@@ -3436,6 +3436,28 @@ impl Call {
 
     /// Whether a call ringing here has rung longer than [`RING_LIMIT`]: the stanza that ended it
     /// never arrived, lost to a dropped connection or a missed event, and it is over all the same.
+    /// Whether a live-phase call has sat unanswered/unconnected far past
+    /// any real ring or negotiation: its end stanza was missed, so it is a
+    /// ghost holding the slot. An Active call is never stale.
+    pub fn stale(&self, now: std::time::Instant) -> bool {
+        let limit = match self.phase {
+            CallPhase::Dialing | CallPhase::Ringing | CallPhase::Incoming => RING_LIMIT,
+            CallPhase::Connecting | CallPhase::Accepted => Duration::from_secs(60),
+            _ => return false,
+        };
+        now.saturating_duration_since(self.rang) > limit
+    }
+
+    /// Ends the call locally when declining it on the wire failed: the
+    /// window already dismissed it, and a ringing runtime left behind
+    /// would auto-reject every following call.
+    pub fn abandon_local(&mut self) -> CallUpdate {
+        self.cleanup();
+        self.phase = CallPhase::Ended;
+        self.outcome = Some(CallOutcome::Declined);
+        self.update()
+    }
+
     pub fn ring_lapsed(&self, now: std::time::Instant) -> bool {
         self.phase == CallPhase::Incoming && now.saturating_duration_since(self.rang) > RING_LIMIT
     }

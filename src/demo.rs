@@ -29633,7 +29633,7 @@ mod call_surface_tests {
         let hang_ups = |commands: Vec<crate::backend::Command>| {
             commands
                 .into_iter()
-                .filter(|command| matches!(command, crate::backend::Command::HangupCall))
+                .filter(|command| matches!(command, crate::backend::Command::HangupCall { .. }))
                 .count()
         };
         assert_eq!(
@@ -29671,7 +29671,8 @@ mod call_surface_tests {
                 .iter()
                 .any(|command| matches!(
                     command,
-                    crate::backend::Command::AnswerCall | crate::backend::Command::DeclineCall
+                    crate::backend::Command::AnswerCall { .. }
+                        | crate::backend::Command::DeclineCall { .. }
                 )),
             "escape neither answers nor declines"
         );

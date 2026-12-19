@@ -1,9 +1,7 @@
-# We-App v0.24.19
+# We-App v0.24.20
 
 ## Yang baru
-- Telepon baru tidak lagi tertolak otomatis gara-gara telepon sebelumnya yang sudah selesai masih menahan tempatnya
-- Popup update sekarang menampilkan daftar "Yang baru" yang sebenarnya: catatan rilis dicoba dari tiga sumber file yang sama, jadi satu unduhan gagal tidak lagi membuat popup generik
+- Telepon dua arah tidak lagi tertolak otomatis: menelepon akun kedua sendiri tidak lagi ditolak oleh aplikasi sendiri, perintah tolak/angkat/tutup yang basi tidak bisa membunuh telepon berikutnya, dan telepon yang nyangkut tidak lagi menahan tempatnya selamanya
 
 ## What's new
-- A new call is no longer auto-rejected because a previous, finished call still held the call slot
-- The update popup now shows the real "What's new" list: release notes are tried from three sources of the same file, so one failed fetch no longer leaves the popup generic
+- Calls both ways are no longer auto-rejected: calling your own second account is not declined by the app itself, a stale decline/answer/hangup cannot kill the next call, and a stuck call no longer holds the slot forever

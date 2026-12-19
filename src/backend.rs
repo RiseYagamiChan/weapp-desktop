@@ -672,11 +672,17 @@ pub enum Command {
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     /// Answers the ringing incoming call with the real `<accept>`.
-    AnswerCall,
+    AnswerCall {
+        generation: u64,
+    },
     /// Declines the ringing incoming call with the real `<reject>`.
-    DeclineCall,
+    DeclineCall {
+        generation: u64,
+    },
     /// Ends the current call.
-    HangupCall,
+    HangupCall {
+        generation: u64,
+    },
     /// Mutes or unmutes the current call's microphone through the engine.
     SetCallMuted(bool),
     /// Silences the call's speaker here, or lets it play again; the peer is not told.

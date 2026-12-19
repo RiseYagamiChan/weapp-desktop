@@ -278,6 +278,34 @@ impl App {
     ///
     /// A finished call keeps its surface for a moment so the outcome can be
     /// read, then goes; the backend has already released the media.
+    /// Whether an incoming update on another account is the other side of
+    /// the outgoing call already on screen: we called that account, or it
+    /// is calling the account we called from. Identities are compared in
+    /// both phone-number and privacy-id form.
+    fn is_own_counterpart(&self, update: &CallUpdate) -> bool {
+        let Some(current) = &self.call else {
+            return false;
+        };
+        if current.direction != crate::model::CallDirection::Outgoing {
+            return false;
+        }
+        let identities = |account: &crate::account::Account| {
+            [account.me.clone(), account.me_lid.clone()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        let incoming_account = self.account();
+        let call_account = self
+            .call_account
+            .as_ref()
+            .and_then(|id| self.accounts.iter().find(|account| &account.id == id));
+        // Incoming caller is the account placing the outgoing call, or the
+        // outgoing call's peer is the account now ringing.
+        call_account.is_some_and(|account| identities(account).contains(&update.chat))
+            || identities(incoming_account).contains(&current.chat)
+    }
+
     pub(super) fn handle_call_update(&mut self, update: CallUpdate) {
         let account = self.account().id.clone();
         let other_account = self
@@ -287,8 +315,18 @@ impl App {
         if other_account && self.call_live() {
             // One call at a time: an offer to another account while a call is
             // up is declined there, and its later updates are not this call's.
-            if update.phase == CallPhase::Incoming {
-                self.backend.send(Command::DeclineCall);
+            // Except the other side of our own outgoing call: calling our
+            // second account (or it calling the first) rings that account in
+            // this same window, and declining it rejects our own call at
+            // once ("Ditolak"). Leave it ringing for the phone instead.
+            if update.phase == CallPhase::Incoming && !self.is_own_counterpart(&update) {
+                log::info!(
+                    "[CALL] declining another account's offer generation={}",
+                    update.generation
+                );
+                self.backend.send(Command::DeclineCall {
+                    generation: update.generation,
+                });
             }
             return;
         }
@@ -724,15 +762,25 @@ impl App {
                     && self.call_answering != Some(call.generation)
                 {
                     self.call_answering = Some(call.generation);
-                    self.send_call_command(Command::AnswerCall);
+                    self.send_call_command(Command::AnswerCall {
+                        generation: call.generation,
+                    });
                 }
             }
             Action::DeclineCall => {
-                self.send_call_command(Command::DeclineCall);
+                if let Some(call) = &self.call {
+                    self.send_call_command(Command::DeclineCall {
+                        generation: call.generation,
+                    });
+                }
                 self.dismiss_call();
             }
             Action::HangupCall => {
-                self.send_call_command(Command::HangupCall);
+                if let Some(call) = &self.call {
+                    self.send_call_command(Command::HangupCall {
+                        generation: call.generation,
+                    });
+                }
                 self.dismiss_call();
             }
             Action::SetCallMuted(muted) => self.send_call_command(Command::SetCallMuted(muted)),
@@ -932,14 +980,14 @@ mod tests {
         assert!(
             !sent(&mut commands)
                 .iter()
-                .any(|command| matches!(command, Command::HangupCall)),
+                .any(|command| matches!(command, Command::HangupCall { .. })),
             "none of that hangs up"
         );
         app.apply(Action::HangupCall, &ctx);
         assert!(
             sent(&mut commands)
                 .iter()
-                .any(|command| matches!(command, Command::HangupCall)),
+                .any(|command| matches!(command, Command::HangupCall { .. })),
             "the hang-up button does"
         );
     }
@@ -1061,7 +1109,7 @@ mod tests {
         assert!(
             !sent
                 .iter()
-                .any(|command| matches!(command, Command::DeclineCall)),
+                .any(|command| matches!(command, Command::DeclineCall { .. })),
             "nothing is declined: {sent:?}"
         );
         let said =
@@ -1182,7 +1230,7 @@ mod tests {
         let answers = |commands: Vec<Command>| {
             commands
                 .into_iter()
-                .filter(|command| matches!(command, Command::AnswerCall))
+                .filter(|command| matches!(command, Command::AnswerCall { .. }))
                 .count()
         };
         app.handle_call_update(update(1, CallPhase::Incoming));
@@ -1228,7 +1276,7 @@ mod tests {
                 .filter(|command| {
                     matches!(
                         command,
-                        Command::AnswerCall
+                        Command::AnswerCall { .. }
                             | Command::SetCallMuted(_)
                             | Command::SetCallSpeakerMuted(_)
                     )
@@ -1242,11 +1290,36 @@ mod tests {
         assert!(matches!(
             calls(sent(&mut second)).as_slice(),
             [
-                Command::AnswerCall,
+                Command::AnswerCall { .. },
                 Command::SetCallMuted(true),
                 Command::SetCallSpeakerMuted(true)
             ]
         ));
+    }
+
+    #[test]
+    fn our_own_other_account_ringing_is_not_declined() {
+        // Calling our second account rings it in this same window; declining
+        // that offer rejected our own outgoing call at once ("Ditolak").
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut first) = app(directory.path());
+        let mut second = second_account(&mut app);
+        app.accounts[0].me = Some("15550002222@s.whatsapp.net".into());
+        app.accounts[1].me = Some(ADA.to_owned());
+        let mut outgoing = update(1, CallPhase::Dialing);
+        outgoing.direction = CallDirection::Outgoing;
+        app.handle_call_update(outgoing);
+        app.active = 1;
+        let mut incoming = update(2, CallPhase::Incoming);
+        incoming.chat = "15550002222@s.whatsapp.net".into();
+        app.handle_call_update(incoming);
+        app.active = 0;
+        assert!(
+            sent(&mut second).is_empty(),
+            "the other side of our own call is left ringing"
+        );
+        assert!(sent(&mut first).is_empty());
+        assert_eq!(app.call.as_ref().map(|call| call.generation), Some(1));
     }
 
     #[test]
@@ -1261,7 +1334,7 @@ mod tests {
         app.active = 0;
         assert!(matches!(
             sent(&mut second).as_slice(),
-            [Command::DeclineCall]
+            [Command::DeclineCall { generation: 2 }]
         ));
         assert_eq!(app.call.as_ref().map(|call| call.generation), Some(1));
         assert_eq!(app.call_account, Some(AccountId::first()));
@@ -1442,7 +1515,7 @@ mod tests {
         assert!(
             sent(&mut commands)
                 .iter()
-                .any(|command| matches!(command, Command::HangupCall)),
+                .any(|command| matches!(command, Command::HangupCall { .. })),
             "and to end it if the offer already went"
         );
         assert!(app.call.is_none(), "the screen goes at once");
@@ -1549,7 +1622,7 @@ mod tests {
         assert!(
             sent(&mut commands)
                 .iter()
-                .any(|command| matches!(command, Command::DeclineCall))
+                .any(|command| matches!(command, Command::DeclineCall { .. }))
         );
         assert!(app.call.is_none());
         assert_eq!(app.call_tone(), None);

@@ -322,7 +322,7 @@ pub fn respond(app: &mut App) {
                 update_call(app, |call| call.speaker_muted = muted);
             }
             Command::SetCallCamera(on) => update_call(app, |call| call.camera_on = on),
-            Command::AnswerCall => update_call(app, |call| {
+            Command::AnswerCall { .. } => update_call(app, |call| {
                 call.phase = crate::calls::CallPhase::Active;
                 call.started = Some(std::time::Instant::now());
                 call.remote_video = call.video;
