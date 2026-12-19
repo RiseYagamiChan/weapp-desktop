@@ -12177,6 +12177,24 @@ fn long_press_fired(ui: &egui::Ui, view: &View<'_>, message: &Message) -> bool {
         .is_some_and(|fired| now - fired < 1.5)
 }
 
+/// Returns the mentioned token under `pos` inside laid-out message text.
+fn mention_at_pos(laid: &markup::Text, origin: egui::Pos2, pos: egui::Pos2) -> Option<&str> {
+    if laid.mention_ranges.is_empty()
+        || !laid
+            .galley
+            .rows
+            .iter()
+            .any(|row| Rect::from_min_size(origin + row.pos.to_vec2(), row.row.size).contains(pos))
+    {
+        return None;
+    }
+    let cursor = laid.galley.cursor_from_pos(pos - origin);
+    laid.mention_ranges
+        .iter()
+        .find(|(range, _)| range.contains(&cursor.index.0))
+        .map(|(_, user)| user.as_str())
+}
+
 /// Returns the monospace text under `pos` inside laid-out message text
 /// at `origin`, with its character range.
 fn mono_at_pos(
@@ -14472,6 +14490,21 @@ fn rich_body(
             && !long_press_fired(ui, view, message)
         {
             actions.push(Action::OpenUrl(url.to_owned()));
+        }
+    }
+    // A tagged @mention opens that person's chat, as on the phone.
+    if !view.selecting
+        && let Some(pos) = response.hover_pos()
+        && let Some(user) = mention_at_pos(&laid, origin, pos)
+        && let Some(target) = message
+            .mentions
+            .iter()
+            .find(|mention| mention.user == user)
+            .map(|mention| mention.id.clone())
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if response.clicked() && !long_press_fired(ui, view, message) {
+            actions.push(Action::OpenChat(target));
         }
     }
     // Monospace is a code, an OTP, an account number: a tap copies it,

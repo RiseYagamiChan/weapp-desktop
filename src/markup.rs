@@ -37,6 +37,8 @@ pub struct Text {
     placements: Vec<String>,
     /// Character ranges linked to web addresses.
     pub links: Vec<(Range<usize>, String)>,
+    /// Character ranges of `@mentions`, with the mentioned token.
+    pub mention_ranges: Vec<(Range<usize>, String)>,
     /// Character ranges set in monospace, with the text a tap copies.
     pub monos: Vec<(Range<usize>, String)>,
     /// Whether the message is emoji-only and should use a larger size.
@@ -76,6 +78,8 @@ struct Span {
     mono: bool,
     link: Option<String>,
     mention: bool,
+    /// The mentioned person's token, for a tap that opens their chat.
+    mention_user: Option<String>,
     /// Paints a quoted line's bar and indent.
     quote: bool,
     /// A quote bar or list marker at a line's start: the wrapped rows of
@@ -104,6 +108,7 @@ pub fn layout(
         galley,
         placements: prepared.placements.clone(),
         links: prepared.links.clone(),
+        mention_ranges: prepared.mention_ranges.clone(),
         monos: prepared.monos.clone(),
         big: prepared.big,
         accessible_text: prepared.accessible_text.clone(),
@@ -115,6 +120,7 @@ struct Prepared {
     job: LayoutJob,
     placements: Vec<String>,
     links: Vec<(Range<usize>, String)>,
+    mention_ranges: Vec<(Range<usize>, String)>,
     monos: Vec<(Range<usize>, String)>,
     big: bool,
     accessible_text: String,
@@ -198,6 +204,7 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
     let mut job = LayoutJob::default();
     let mut placements = Vec::new();
     let mut links = Vec::new();
+    let mut mention_ranges = Vec::new();
     let mut monos = Vec::new();
     let mut characters = 0;
     // Each paragraph's start in the job text and the width of its quote
@@ -253,6 +260,9 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
         if let Some(url) = span.link {
             links.push((before..after, url));
         }
+        if let Some(user) = span.mention_user {
+            mention_ranges.push((before..after, user));
+        }
         if span.mono && !span.text.trim().is_empty() {
             // The span's own text, not the galley's: emoji inside code
             // are placeholder glyphs there, and a copy takes the real
@@ -273,6 +283,7 @@ fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Pr
         job,
         placements,
         links,
+        mention_ranges,
         monos,
         big,
         accessible_text: plain(text, mentions),
@@ -1081,6 +1092,8 @@ fn link_and_mention(span: Span, mentions: &[Mention]) -> Vec<Span> {
                 out.push(Span {
                     text: format!("@{}", mention.name),
                     mention: true,
+                    mention_user: (mention.user != crate::mentions::ALL_USER)
+                        .then(|| mention.user.clone()),
                     bold: span.bold,
                     italic: span.italic,
                     strike: span.strike,
