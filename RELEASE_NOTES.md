@@ -1,21 +1,16 @@
-# We-App v0.24.16
+# We-App v0.24.17
 
 ## Yang baru
-- Jumlah penonton Status saya sekarang dihitung per orang: satu orang yang lihat beberapa statusmu terhitung satu penonton, bukan dijumlah per postingan
-- Laporan "sudah dilihat" yang datang sebelum postingannya tersimpan di We-App sekarang ditampung dulu, nggak dibuang, jadi penontonnya tetap kehitung
-- Penonton yang tercatat sekali pakai ID tersembunyi dan sekali pakai nomor sekarang digabung jadi satu baris, hitungan lihatnya dijumlah
-- Tanggal dan jam pesan terjadwal sekarang formatnya sama di semua tempat: DD-MM-YYYY | HH:MM, termasuk daftar jadwal, pilihan preset, dan notifikasi terkirimnya
-- Jadwal custom sekarang pakai kalender mini + pemilih jam, nggak perlu ketik tanggal manual lagi
-- Jumlah pengikut saluran yang tampil 0 (termasuk saluran sendiri) sekarang dibaca ulang dari server dengan format angka yang benar
-- Tombol tanggapi (reaksi) di postingan saluran sekarang selalu kelihatan di tiap postingan, nggak perlu hover dulu
-- Tema chat bersama sekarang tampil sebagai swatch visual: kartu warna tema, pilihan latar (doodle, warna polos, wallpaper katalog), dan bisa upload gambar latar sendiri; tombol reset tetap ada
+- Voice changer di telepon lebih stabil dan delay-nya jauh berkurang: antrean audio yang menumpuk pas jaringan tersendat sekarang dibuang yang paling lama, jadi suara nggak tertinggal ratusan milidetik selama telepon
+- Suara wanita lebih natural mendekati karakter cerah yang dipilih: deteksi nada lebih halus, perpindahan suara bergetar/tidak bergetar lebih lembut, nggak gampang buzz atau chipmunk
+- Telepon secara umum lebih stabil: antrean mikrofon dan speaker diperkecil dan dibersihkan otomatis setelah lonjakan jaringan, jadi putus-putus dan suara tertinggal berkurang
+
+- Volume telepon lebih rata, nggak naik-turun: peredam bising diperkuat dan pengatur volume dibuat lebih lembut dan lambat
+- Suara asli nggak bocor lagi di voice changer wanita, yang terdengar satu suara saja
 
 ## What's new
-- My status viewer total now counts unique people across your live posts, not a per-post sum
-- Status view receipts arriving before the post is filed locally are held and applied when it lands, instead of being dropped
-- A viewer filed under both their privacy id and their number merges into one row with view counts summed
-- Scheduled message date/time now reads DD-MM-YYYY | HH:MM everywhere: list, presets, and the scheduled confirmation
-- Custom scheduling now uses a mini calendar plus a time picker instead of typing a date
-- Channel follower counts that showed 0 (including your own channel) are now re-read from the server in the numeric form it sends
-- The react button on channel posts is now always visible on every post, no hover needed
-- Shared chat themes are now visual swatches: theme color cards, background choices (doodle, solid colors, catalog wallpapers), and a custom uploaded background image; reset buttons remain
+- Call voice changer is steadier with far less delay: audio queues that pile up during a network hiccup now shed their oldest frames instead of staying hundreds of milliseconds behind for the whole call
+- Female voice is more natural, closer to the chosen bright character: smoother pitch detection, gentler voiced/unvoiced crossfade, less buzz and chipmunk
+- Call volume is steadier, no surging up and down: stronger noise suppression and a gentler, slower level control
+- The original voice no longer leaks through the female voice changer; only one voice is heard
+- Calls in general are steadier: microphone and speaker queues are smaller and catch up automatically after network bursts, reducing dropouts and lagging audio

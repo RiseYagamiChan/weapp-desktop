@@ -104,7 +104,7 @@ pub fn set_current(effect: VoiceEffect) {
 /// The crossfade window, in samples at [`super::RATE`]: 32 ms, long enough
 /// to hold a few periods of a low voice, short enough that the delay it
 /// adds (about half of it) stays well inside a call's own latency.
-const WINDOW: usize = 512;
+const WINDOW: usize = 384;
 /// The circular buffer: several windows, so a tap a whole window behind
 /// the write head never reads a sample being overwritten.
 const BUFFER: usize = 4096;
@@ -139,6 +139,9 @@ pub struct Shifter {
     emitted: u64,
     f0: f32,
     voiced: f32,
+    voiced_target: f32,
+    spacing: f64,
+    detect_tick: u8,
     chest: f32,
 }
 
@@ -152,7 +155,7 @@ const FEMALE_TARGET_HZ: f32 = 225.0;
 const FEMALE_FORMANT: f64 = 1.17;
 /// Female path delay, samples at 16 kHz (20 ms): room for a grain and
 /// its pitch mark either side of the centre.
-const FEMALE_DELAY: u64 = 320;
+const FEMALE_DELAY: u64 = 256;
 /// The female accumulator's ring; far longer than a grain.
 const ACC: usize = 4096;
 
@@ -180,6 +183,9 @@ impl Shifter {
             emitted: 0,
             f0: 150.0,
             voiced: 0.0,
+            voiced_target: 0.0,
+            spacing: 71.0,
+            detect_tick: 0,
             chest: 0.0,
         }
     }
@@ -197,6 +203,7 @@ impl Shifter {
             self.history_base = self.emitted;
             self.next_grain = self.emitted as f64;
             self.voiced = 0.0;
+            self.voiced_target = 0.0;
             self.last = effect;
         }
         if effect == VoiceEffect::Female {
@@ -248,17 +255,22 @@ impl Shifter {
             self.write = (self.write + 1) % BUFFER;
             self.history.push_back(*sample);
         }
-        self.detect_pitch();
+        self.detect_tick = self.detect_tick.wrapping_add(1);
+        if self.detect_tick % 3 == 1 {
+            self.detect_pitch();
+        }
         let rate = super::RATE as f64;
         let target = (f64::from(FEMALE_TARGET_HZ))
             .clamp(f64::from(self.f0) * 1.05, f64::from(self.f0) * 1.7);
-        let spacing = rate / target;
+        // Smooth spacing so pitch updates do not step the grain grid.
+        self.spacing += (rate / target - self.spacing) * 0.25;
+        let spacing = self.spacing;
         let half = spacing.ceil() as i64;
         let end = self.emitted + samples.len() as u64;
         while self.next_grain < (end + half as u64) as f64 {
             let centre_out = self.next_grain.round() as i64;
             let mut centre_in = centre_out - FEMALE_DELAY as i64;
-            if self.voiced > 0.5 {
+            if self.voiced_target > 0.5 {
                 // Centre the grain on the nearest pitch mark (the
                 // glottal peak) so overlapping grains add in phase.
                 let period = (rate / f64::from(self.f0)) as i64;
@@ -291,17 +303,30 @@ impl Shifter {
             let weight = self.acc_weight[slot];
             let delayed = self.at(n - FEMALE_DELAY as i64);
             let psola = if weight > 0.15 {
-                self.acc[slot] / weight
+                self.acc[slot] / weight.max(0.35)
             } else {
                 delayed
             };
             self.acc[slot] = 0.0;
             self.acc_weight[slot] = 0.0;
-            let mixed = delayed + (psola - delayed) * self.voiced;
+            self.voiced += (self.voiced_target - self.voiced) * 0.004;
+            // Unvoiced parts crossfade to a delay-line shift, not the
+            // plain delayed voice: the original leaked through here and
+            // the peer heard two voices at once.
+            let step = (1.0 - FEMALE_FORMANT) / WINDOW as f64;
+            self.phase = (self.phase + step).rem_euclid(1.0);
+            let mut shifted = 0.0;
+            for tap in 0..2 {
+                let place = (self.phase + 0.5 * tap as f64).rem_euclid(1.0);
+                let weight = (std::f64::consts::PI * place).sin().powi(2) as f32;
+                shifted += weight * self.read(64.0 + place * WINDOW as f64);
+            }
+            let _ = delayed;
+            let mixed = shifted + (psola - shifted) * self.voiced;
             // Cut the chest rumble a man's voice carries and a woman's
             // mostly does not, then the usual presence tilt.
             self.chest += 0.047 * (mixed - self.chest);
-            let cut = mixed - 0.7 * self.chest;
+            let cut = mixed - 0.55 * self.chest;
             *sample = self.tilt(cut, VoiceEffect::Female).clamp(-1.0, 1.0);
             self.emitted += 1;
         }
@@ -338,15 +363,16 @@ impl Shifter {
     /// the target; unvoiced blocks only fade the voicing out.
     fn detect_pitch(&mut self) {
         let rate = super::RATE as usize;
-        let window = 640.min(self.history.len());
+        let window = 512.min(self.history.len());
         if window < rate / 50 {
             return;
         }
         let start = self.history.len() - window;
-        let frame: Vec<f32> = self.history.iter().skip(start).copied().collect();
+        let contiguous = self.history.make_contiguous();
+        let frame = &contiguous[start..];
         let energy: f32 = frame.iter().map(|s| s * s).sum();
         if energy / window as f32 <= 1e-6 {
-            self.voiced *= 0.7;
+            self.voiced_target *= 0.7;
             return;
         }
         let (min_lag, max_lag) = (rate / 320, rate / 65);
@@ -356,7 +382,8 @@ impl Shifter {
             for i in 0..window - lag {
                 sum += frame[i] * frame[i + lag];
             }
-            let score = sum / energy;
+            let overlap: f32 = frame[..window - lag].iter().map(|s| s * s).sum();
+            let score = if overlap > 0.0 { sum / overlap } else { 0.0 };
             if score > best.1 {
                 best = (lag, score);
             }
@@ -369,9 +396,9 @@ impl Shifter {
             if (0.6..=1.7).contains(&ratio) {
                 self.f0 += (found - self.f0) * 0.35;
             }
-            self.voiced += (1.0 - self.voiced) * 0.4;
+            self.voiced_target += (1.0 - self.voiced_target) * 0.4;
         } else {
-            self.voiced *= 0.7;
+            self.voiced_target *= 0.7;
         }
     }
 
@@ -395,7 +422,7 @@ impl Shifter {
     fn tilt(&mut self, sample: f32, effect: VoiceEffect) -> f32 {
         let (coefficient, amount) = match effect {
             VoiceEffect::Male => (0.40, -0.22),
-            VoiceEffect::Female => (0.22, 0.16),
+            VoiceEffect::Female => (0.22, 0.10),
             VoiceEffect::Child => (0.26, 0.22),
             VoiceEffect::Normal => return sample,
         };

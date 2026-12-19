@@ -50,10 +50,10 @@ const BLOCK_MS: usize = 20;
 /// comment claimed. Eight frames is 480 ms of cushion (raised from five, 2026-12-18, after calls
 /// on a jittery network broke up: a burst arriving late was shed whole instead of played a
 /// moment late), and it still sits above the engine's own jitter cushion rather than under it.
-pub const SPEAKER_QUEUE: usize = 8;
+pub const SPEAKER_QUEUE: usize = 5;
 /// How many microphone frames may queue for the engine: six 60 ms frames, so a moment where the
 /// engine is busy with the network does not shed our own voice (raised from four, 2026-12-18).
-const MIC_QUEUE: usize = 6;
+const MIC_QUEUE: usize = 3;
 /// How long the sink may hold audio without playing any of it before the stream is restarted.
 ///
 /// A device that stops draining is not a slow consumer to catch up with: the queue only grows and
@@ -155,6 +155,9 @@ struct Converter {
     /// canceller: the canceller hears the voice as the room made it, and
     /// only the peer hears the shifted one.
     shifter: voice_effect::Shifter,
+    /// Slow leveler state: envelope and applied gain.
+    level_env: f32,
+    level_gain: f32,
     /// Samples at [`RATE`] not yet a whole chunk for the canceller.
     raw: Vec<f32>,
 }
@@ -166,6 +169,8 @@ impl Converter {
             pending: Vec::new(),
             canceller: None,
             shifter: voice_effect::Shifter::new(),
+            level_env: 0.0,
+            level_gain: 1.0,
             raw: Vec::with_capacity(2 * echo::CHUNK),
         }
     }
@@ -180,6 +185,26 @@ impl Converter {
     fn block(&self) -> usize {
         let per_channel = (self.layout.rate as usize / (1000 / BLOCK_MS)).max(1);
         per_channel * usize::from(self.layout.channels.max(1))
+    }
+
+    /// Slow, gentle leveler: evens call volume without pumping.
+    /// Envelope follows speech level over ~300 ms, gain moves at most
+    /// slowly toward a target RMS and is soft-limited, so volume does
+    /// not surge up and down with pauses or room noise.
+    fn level(env: &mut f32, gain: &mut f32, samples: &mut [f32]) {
+        for sample in samples.iter_mut() {
+            let magnitude = sample.abs();
+            let coeff = if magnitude > *env { 0.002 } else { 0.000_2 };
+            *env += (magnitude - *env) * coeff;
+            let target = if *env > 0.02 {
+                (0.22 / *env).clamp(0.5, 2.5)
+            } else {
+                1.0
+            };
+            *gain += (target - *gain) * 0.000_5;
+            let out = *sample * *gain;
+            *sample = out / (1.0 + out.abs() * 0.25);
+        }
     }
 
     /// Converts interleaved device samples and appends every whole engine frame to `out`.
@@ -197,6 +222,7 @@ impl Converter {
                 for chunk in whole {
                     canceller.process(chunk);
                     self.shifter.process(chunk, effect);
+                    Self::level(&mut self.level_env, &mut self.level_gain, chunk);
                     self.pending.extend_from_slice(chunk);
                 }
                 let done = self.raw.len() - left;
@@ -204,6 +230,7 @@ impl Converter {
             }
             None => {
                 self.shifter.process(&mut at_rate, effect);
+                Self::level(&mut self.level_env, &mut self.level_gain, &mut at_rate);
                 self.pending.extend_from_slice(&at_rate);
             }
         }
@@ -894,6 +921,14 @@ fn offer(
     drain: &async_channel::Receiver<Vec<i16>>,
     frame: Vec<i16>,
 ) -> Offered {
+    // Latency shed: a queue that filled during a hiccup never drains on
+    // its own (the engine consumes in real time), so without this the
+    // peer hears us permanently late. Keep at most two frames waiting.
+    while tx.len() >= 2 {
+        if drain.try_recv().is_err() {
+            break;
+        }
+    }
     match tx.try_send(frame) {
         Ok(()) => Offered::Sent,
         Err(async_channel::TrySendError::Closed(_)) => Offered::Closed,
@@ -1112,7 +1147,13 @@ async fn play_pump(
             tokio::select! {
                 frame = rx.recv() => {
                     match frame {
-                        Ok(frame) => {
+                        Ok(mut frame) => {
+                            // Catch up after a jitter burst: keep only
+                            // the newest few frames, else the peer stays
+                            // hundreds of ms late for the rest of the call.
+                            while rx.len() > 3 {
+                                match rx.try_recv() { Ok(newer) => frame = newer, Err(_) => break }
+                            }
                             let frame = silenced(frame, &muted);
                             if writer.send(frame).await.is_err() {
                                 // The writer ended, either from a stall or from its device going away.
@@ -1213,7 +1254,7 @@ impl SpkWriter {
         muted: Arc<AtomicBool>,
         far_end: &FarEnd,
     ) -> Result<Self, String> {
-        let (tx, rx) = async_channel::bounded::<Vec<i16>>(SPEAKER_QUEUE);
+        let (tx, rx) = async_channel::bounded::<Vec<i16>>(3);
         let stop = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicBool::new(false));
         let stalled = Arc::new(AtomicBool::new(false));

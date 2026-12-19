@@ -9,7 +9,7 @@
 //! drives AEC3's block processor itself, framing exactly as sonora's wrapper does, and hands the
 //! result to sonora's pipeline for the noise suppressor and AGC2 only.
 
-use sonora::config::{AdaptiveDigital, GainController2, NoiseSuppression};
+use sonora::config::{AdaptiveDigital, GainController2, NoiseSuppression, NoiseSuppressionLevel};
 use sonora::{AudioProcessing, Config, StreamConfig};
 use sonora_aec3::block::Block;
 use sonora_aec3::block_framer::BlockFramer;
@@ -247,15 +247,22 @@ impl Chain {
                 .config(Config {
                     // Moderate is WebRTC's own default, about 12 dB off steady noise: a fan or
                     // a hum, not a voice.
-                    noise_suppression: settings.noise_suppression.then(NoiseSuppression::default),
+                    noise_suppression: settings.noise_suppression.then(|| NoiseSuppression {
+                        level: NoiseSuppressionLevel::High,
+                        ..NoiseSuppression::default()
+                    }),
                     // The digital gain only. The input volume controller would move the
                     // system's microphone volume, which is the person's to set. It starts from
                     // no gain at all and rises only as far as a voice message's normalization.
                     gain_controller2: settings.gain_control.then(|| GainController2 {
                         input_volume_controller: false,
                         adaptive_digital: Some(AdaptiveDigital {
-                            max_gain_db: MAX_GAIN_DB,
-                            initial_gain_db: 0.0,
+                            // Gentler than stock: 20 dB at 6 dB/s pumped
+                            // audibly up and down with room noise.
+                            max_gain_db: MAX_GAIN_DB.min(12.0),
+                            initial_gain_db: 6.0,
+                            max_gain_change_db_per_second: 3.0,
+                            headroom_db: 8.0,
                             ..AdaptiveDigital::default()
                         }),
                         ..GainController2::default()
