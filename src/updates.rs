@@ -283,7 +283,10 @@ pub struct Updater {
 pub fn updater() -> anyhow::Result<Updater> {
     crate::proxy::https_ready();
     let mut builder = reqwest::blocking::Client::builder()
-        .user_agent(concat!("We-App/", env!("CARGO_PKG_VERSION")));
+        .user_agent(concat!("We-App/", env!("CARGO_PKG_VERSION")))
+        // No total timeout: the asset is ~78 MB on a slow line,
+        // and a dropped body resumes instead of failing.
+        .connect_timeout(Duration::from_secs(15));
     if let Some(proxy) = crate::proxy::reqwest_proxy() {
         builder = builder.proxy(proxy);
     }
@@ -461,6 +464,14 @@ impl Updater {
     /// Downloads the release's executable beside the running one,
     /// reporting progress. The file is checked to be a Windows
     /// executable of a plausible size before it counts as ready.
+    ///
+    /// One dropped connection used to fail the whole 78 MB download
+    /// with an EOF body error, and clicking again restarted from
+    /// zero into the same drop (Wynne, 0.24.24 -> 0.24.25, internet
+    /// fine). So the download resumes: bytes already on disk stay,
+    /// each retry asks GitHub for the rest with a Range request, and
+    /// a partial file left by a failed download is picked up by the
+    /// next click instead of thrown away.
     pub fn download(
         &self,
         release: &Release,
@@ -473,29 +484,61 @@ impl Updater {
             "https://github.com/{REPO}/releases/download/v{}/{ASSET}",
             release.version
         );
-        let mut response = self.client.get(&url).send()?.error_for_status()?;
-        let total = response.content_length().unwrap_or(0);
         let folder = installation
             .executable
             .parent()
             .ok_or_else(|| anyhow::anyhow!("We-App cannot find its folder."))?;
         let downloaded = folder.join(format!(".We-App-{}.exe", release.version));
-        let mut file = std::fs::File::create(&downloaded)?;
-        let mut received = 0u64;
-        let mut buffer = [0u8; 64 * 1024];
-        loop {
-            let read = response.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            use std::io::Write;
-            file.write_all(&buffer[..read])?;
-            received += read as u64;
-            progress(received, total);
+        // A leftover partial that is not an executable at all is
+        // not worth resuming.
+        if downloaded.exists() && !starts_with_mz(&downloaded) {
+            let _ = std::fs::remove_file(&downloaded);
         }
-        drop(file);
-        let head = std::fs::read(&downloaded).unwrap_or_default();
-        if received < 1_000_000 || !head.starts_with(b"MZ") {
+        let mut received = std::fs::metadata(&downloaded)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        let mut total = 0u64;
+        let mut last_error: Option<anyhow::Error> = None;
+        for attempt in 0..DOWNLOAD_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(download_backoff(attempt));
+            }
+            match self.download_once(&url, &downloaded, &mut received, &mut total, &mut progress) {
+                Ok(()) => {
+                    last_error = None;
+                    break;
+                }
+                Err(error) => {
+                    log::info!(
+                        "update download attempt {} stopped at {received} bytes: {error}",
+                        attempt + 1
+                    );
+                    // A refused request (no such asset, forbidden)
+                    // fails the same way every retry; only dropped
+                    // or busy answers are worth resuming.
+                    let refused = error
+                        .downcast_ref::<reqwest::Error>()
+                        .and_then(|error| error.status())
+                        .is_some_and(|status| {
+                            status.is_client_error()
+                                && !matches!(
+                                    status,
+                                    reqwest::StatusCode::REQUEST_TIMEOUT
+                                        | reqwest::StatusCode::TOO_MANY_REQUESTS
+                                )
+                        });
+                    last_error = Some(error);
+                    if refused {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(error) = last_error {
+            // The partial file stays: the next click resumes it.
+            return Err(error);
+        }
+        if received < 1_000_000 || !starts_with_mz(&downloaded) {
             let _ = std::fs::remove_file(&downloaded);
             anyhow::bail!("The downloaded update is not a We-App executable. Try again.");
         }
@@ -505,6 +548,87 @@ impl Updater {
             version: release.version.clone(),
             downloaded,
         })
+    }
+
+    /// One download attempt, resuming from `received` bytes already
+    /// in `downloaded`. Returns Ok only when the whole asset is on
+    /// disk; a short or dropped body is an error the caller retries
+    /// from where this attempt stopped.
+    fn download_once(
+        &self,
+        url: &str,
+        downloaded: &std::path::Path,
+        received: &mut u64,
+        total: &mut u64,
+        progress: &mut impl FnMut(u64, u64),
+    ) -> anyhow::Result<()> {
+        use std::io::Write;
+        let mut request = self.client.get(url);
+        if *received > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={received}-"));
+        }
+        let response = request.send()?;
+        let status = response.status();
+        if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && *received > 0 {
+            // The partial is already the whole file (or longer than
+            // the asset now is): trust it only when its size is the
+            // size the server names.
+            if let Some(named) = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(content_range_total)
+            {
+                *total = named;
+                if *received == named {
+                    return Ok(());
+                }
+            }
+            let _ = std::fs::remove_file(downloaded);
+            *received = 0;
+            anyhow::bail!("The partial update did not match the release. Starting over.");
+        }
+        let mut response = response.error_for_status()?;
+        let append = *received > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT;
+        if append {
+            if let Some(named) = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(content_range_total)
+            {
+                *total = named;
+            } else if let Some(rest) = response.content_length() {
+                *total = *received + rest;
+            }
+        } else {
+            // A fresh answer (or a server that ignored the Range):
+            // start the file over with what this answer carries.
+            *received = 0;
+            *total = response.content_length().unwrap_or(0);
+        }
+        let mut file = if append {
+            std::fs::OpenOptions::new().append(true).open(downloaded)?
+        } else {
+            std::fs::File::create(downloaded)?
+        };
+        progress(*received, *total);
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = response.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            file.write_all(&buffer[..read])?;
+            *received += read as u64;
+            progress(*received, *total);
+        }
+        file.flush()?;
+        drop(file);
+        if *total > 0 && *received != *total {
+            anyhow::bail!("The update download stopped at {received} of {total} bytes. Retrying.");
+        }
+        Ok(())
     }
 
     /// Hands the swap to a helper that waits for this process to exit,
@@ -569,6 +693,32 @@ impl Updater {
             )
         }
     }
+}
+
+/// How many times one click tries to finish the download, resuming
+/// each time, before it reports failure (and keeps the partial).
+const DOWNLOAD_ATTEMPTS: u32 = 10;
+
+/// The pause before retry `attempt` (1-based): a breath that grows,
+/// capped, so a flaky connection is not hammered.
+fn download_backoff(attempt: u32) -> Duration {
+    Duration::from_millis((800u64 << attempt.min(4)).min(8_000))
+}
+
+/// The whole asset's size from a `Content-Range` answer
+/// (`bytes 100-199/1234`, or `bytes */1234` when the range was
+/// refused). `None` when the server does not name a total.
+fn content_range_total(value: &str) -> Option<u64> {
+    value.rsplit('/').next()?.trim().parse().ok()
+}
+
+/// Whether a file starts with the Windows executable mark, read
+/// from its first two bytes only — never the whole download.
+fn starts_with_mz(path: &std::path::Path) -> bool {
+    let mut head = [0u8; 2];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok_and(|()| &head == b"MZ")
 }
 
 #[cfg(test)]
@@ -663,6 +813,20 @@ mod tests {
         assert!(notes_from_fetched(fetched, "0.24.2").is_empty());
         assert!(notes_from_fetched("Yang baru:\n\n- Satu\n", "0.24.1").is_empty());
         assert!(notes_from_fetched("", "0.24.1").is_empty());
+    }
+
+    #[test]
+    fn a_dropped_download_resumes_instead_of_restarting() {
+        // The total a Range answer names, both shapes GitHub's
+        // asset host sends.
+        assert_eq!(content_range_total("bytes 100-199/1234"), Some(1234));
+        assert_eq!(content_range_total("bytes */1234"), Some(1234));
+        assert_eq!(content_range_total("bytes 100-199/*"), None);
+        assert_eq!(content_range_total("nonsense"), None);
+        // Retries breathe, and the pause is capped.
+        assert!(download_backoff(1) >= Duration::from_millis(800));
+        assert!(download_backoff(9) <= Duration::from_secs(8));
+        assert!(DOWNLOAD_ATTEMPTS > 1);
     }
 
     #[test]

@@ -1,9 +1,9 @@
-# We-App v0.24.25
+# We-App v0.24.26
 
 ## Yang baru
-- Tema chat bersama sekarang beneran berubah buat semua orang di chat, bukan cuma di kamu: ID tema/latarnya diganti ke ID katalog WhatsApp yang asli
-
-- Jumlah pengikut saluran nggak nol lagi, diambil langsung per saluran kalau daftarnya nggak ngasih angka
+- Wynnie AI sekarang pakai model Gemini 2.5 Flash sebagai model utama, model cadangan hanya dipakai kalau model utama lagi error
+- Download update di dalam aplikasi nggak gagal EOF lagi: kalau koneksi putus di tengah, download-nya lanjut dari byte terakhir, bukan ngulang dari nol
 
 ## What's new
-- Shared chat themes now really change for everyone in the chat, not just you: theme/background IDs switched to real WhatsApp catalog IDs
+- Wynnie AI now runs on Gemini 2.5 Flash as its main model, with the fallback model used only when the main one errors
+- In-app update downloads no longer fail with an EOF error: a dropped connection resumes from the last byte instead of restarting from zero

@@ -10,32 +10,13 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-/// The models a request may use. `latest` aliases, so a model Google
-/// retires (as it did `gemini-2.0-flash`, shut down 2026-06-01) never
-/// breaks Wynnie again: an alias always points at the current release.
-/// The Flash alias is also the busiest model Google serves — it answers
-/// 503 "high demand" while the quieter Flash-Lite alias still answers.
-///
-/// Wynne's rule (2026-12-18): once a model answers normally, keep using
-/// that same model for every following request; only switch when it
-/// errors. Retrying the busy model twice before falling through made
-/// every click wait through the same failure, which read as Wynnie
-/// thinking forever. So the model that last answered is remembered for
-/// the session and tried first, one try per model, and a switch happens
-/// only on a retryable error.
-const MODELS: &[&str] = &["gemini-flash-latest", "gemini-flash-lite-latest"];
-/// Which model last answered, remembered for the session so following
-/// requests go straight to the one that works.
-static PREFERRED_MODEL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// The order one request tries the models in: the one that last
-/// answered first, then the rest.
-fn model_order(preferred: usize) -> Vec<usize> {
-    let first = preferred.min(MODELS.len() - 1);
-    let mut order = vec![first];
-    order.extend((0..MODELS.len()).filter(|at| *at != first));
-    order
-}
+/// The models a request may use, in order. Wynne's rule
+/// (2026-12-20): Wynnie runs on Gemini 2.5 Flash, so every request
+/// tries `gemini-2.5-flash` first. The quieter Flash-Lite alias is
+/// only a fallback for when 2.5 Flash errors retryably (busy, rate
+/// limited, unreachable) — it never becomes the model following
+/// requests start from.
+const MODELS: &[&str] = &["gemini-2.5-flash", "gemini-flash-lite-latest"];
 const ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 /// Longest text handed to Gemini in one request. A chat message past
 /// this is cut, so one huge paste cannot run up a huge bill on the
@@ -254,12 +235,10 @@ fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
     let client = builder.build().map_err(|_| Error::Network)?;
     let body = serde_json::to_string(&request_body(prompt)).map_err(|_| Error::BadResponse)?;
     let mut last = Error::Network;
-    // One try per model per round, starting from the model that last
-    // answered: a busy model is left at once for the quieter one
-    // instead of being retried first, and whichever answers becomes
-    // the model every following request starts from. A second round
-    // only happens when every model failed retryably.
-    let preferred = PREFERRED_MODEL.load(std::sync::atomic::Ordering::Relaxed);
+    // One try per model per round, Gemini 2.5 Flash first every
+    // request: a busy primary is left at once for the quieter
+    // fallback instead of being retried first. A second round only
+    // happens when every model failed retryably.
     for round in 0..2 {
         if round > 0 {
             // A breath before the second round: the 503 is Google
@@ -267,8 +246,7 @@ fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
             // them helps nobody.
             std::thread::sleep(Duration::from_millis(800));
         }
-        for at in model_order(preferred) {
-            let model = MODELS[at];
+        for model in MODELS {
             let answer = client
                 .post(format!("{ENDPOINT}/{model}:generateContent"))
                 .header("x-goog-api-key", key.trim())
@@ -284,10 +262,7 @@ fn ask_blocking(key: &str, prompt: &str) -> Result<String, Error> {
                         .and_then(|body| parse_response(status, &body))
                 });
             match answer {
-                Ok(text) => {
-                    PREFERRED_MODEL.store(at, std::sync::atomic::Ordering::Relaxed);
-                    return Ok(text);
-                }
+                Ok(text) => return Ok(text),
                 Err(error) if retryable(&error) => last = error,
                 Err(error) => return Err(error),
             }
@@ -743,7 +718,7 @@ mod tests {
             message: Some("API key not valid".into()),
         }));
         assert!(!retryable(&Error::Blocked));
-        assert_eq!(MODELS[0], "gemini-flash-latest");
+        assert_eq!(MODELS[0], "gemini-2.5-flash");
         assert!(MODELS.len() > 1, "a fallback model must exist");
     }
 
@@ -764,11 +739,11 @@ mod tests {
     }
 
     #[test]
-    fn the_model_that_answered_is_tried_first() {
-        // Wynne's rule: stick with the normal one, switch only on error.
-        assert_eq!(model_order(0), vec![0, 1]);
-        assert_eq!(model_order(1), vec![1, 0]);
-        assert_eq!(model_order(99), vec![1, 0]);
+    fn wynnie_runs_on_gemini_2_5_flash_first() {
+        // Wynne's rule: Gemini 2.5 Flash is the model, the rest is
+        // fallback only when it errors.
+        assert_eq!(MODELS.first(), Some(&"gemini-2.5-flash"));
+        assert_eq!(MODELS.get(1), Some(&"gemini-flash-lite-latest"));
     }
 
     #[test]
