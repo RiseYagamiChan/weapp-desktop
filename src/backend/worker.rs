@@ -5097,8 +5097,14 @@ impl Worker {
                                                 &channel["thread_metadata"]["subscribers_count"];
                                             let count = raw
                                                 .as_u64()
+                                                .or_else(|| raw.as_f64().map(|n| n as u64))
                                                 .or_else(|| {
                                                     raw.as_str().and_then(|text| text.parse().ok())
+                                                })
+                                                .or_else(|| {
+                                                    raw["count"].as_u64().or_else(|| {
+                                                        raw["count"].as_f64().map(|n| n as u64)
+                                                    })
                                                 })
                                                 .unwrap_or(0);
                                             if count > 0
@@ -5107,6 +5113,73 @@ impl Worker {
                                             {
                                                 entry.1 = count;
                                             }
+                                        }
+                                    }
+                                }
+                                // Still-zero channels: fetch each one raw;
+                                // the subscribed-list shape may omit the
+                                // count for owned channels.
+                                for (jid, count) in followers.iter_mut() {
+                                    if *count > 0 {
+                                        continue;
+                                    }
+                                    let request = whatsapp_rust::MexRequest::new_raw(
+                                        whatsapp_rust::MexDoc {
+                                            name: "WAWebMexFetchNewsletterJobQuery",
+                                            id: "27456920720571478",
+                                        },
+                                        &[
+                                            "input",
+                                            "fetch_viewer_metadata",
+                                            "fetch_full_image",
+                                            "fetch_creation_time",
+                                            "fetch_pinned_messages",
+                                            "fetch_status_metadata",
+                                            "fetch_wamo_sub",
+                                        ],
+                                        serde_json::json!({
+                                            "input": {"key": jid, "type": "JID", "view_role": "GUEST"},
+                                            "fetch_viewer_metadata": true,
+                                            "fetch_full_image": true,
+                                            "fetch_creation_time": true,
+                                            "fetch_pinned_messages": false,
+                                            "fetch_status_metadata": false,
+                                            "fetch_wamo_sub": false
+                                        }),
+                                    );
+                                    if let Ok(response) = followed.mex().execute(request).await
+                                        && let Some(data) = response.data.as_ref()
+                                    {
+                                        fn find_count(v: &serde_json::Value) -> Option<u64> {
+                                            match v {
+                                                serde_json::Value::Object(map) => {
+                                                    if let Some(raw) = map.get("subscribers_count")
+                                                    {
+                                                        if let Some(n) = raw
+                                                            .as_u64()
+                                                            .or_else(|| {
+                                                                raw.as_f64().map(|n| n as u64)
+                                                            })
+                                                            .or_else(|| {
+                                                                raw.as_str()
+                                                                    .and_then(|t| t.parse().ok())
+                                                            })
+                                                        {
+                                                            if n > 0 {
+                                                                return Some(n);
+                                                            }
+                                                        }
+                                                    }
+                                                    map.values().find_map(find_count)
+                                                }
+                                                serde_json::Value::Array(items) => {
+                                                    items.iter().find_map(find_count)
+                                                }
+                                                _ => None,
+                                            }
+                                        }
+                                        if let Some(n) = find_count(data) {
+                                            *count = n;
                                         }
                                     }
                                 }
@@ -10918,7 +10991,9 @@ impl Worker {
                     let Ok(Some(known)) = self.archive.chat(&chat) else {
                         continue;
                     };
-                    if known.channel_followers != Some(count)
+                    // A 0 from a list parse must not erase a known count.
+                    if count > 0
+                        && known.channel_followers != Some(count)
                         && self.archive.set_channel_followers(&chat, count).is_ok()
                     {
                         self.emit_chat(&chat);
