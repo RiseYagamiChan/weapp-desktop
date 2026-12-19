@@ -248,7 +248,7 @@ impl Chain {
                     // Moderate is WebRTC's own default, about 12 dB off steady noise: a fan or
                     // a hum, not a voice.
                     noise_suppression: settings.noise_suppression.then(|| NoiseSuppression {
-                        level: NoiseSuppressionLevel::High,
+                        level: NoiseSuppressionLevel::Moderate,
                         ..NoiseSuppression::default()
                     }),
                     // The digital gain only. The input volume controller would move the

@@ -117,6 +117,24 @@ impl Microphone {
         self.input.device_id()
     }
 
+    /// Captured samples still waiting in the ring.
+    pub fn backlog(&self) -> usize {
+        self.ring.slots()
+    }
+    /// Drops the oldest captured samples beyond `keep`, so a reader that
+    /// fell behind (a processing hiccup) does not stay seconds late for
+    /// the rest of the call: the ring holds two seconds and nothing
+    /// else ever shed it. Returns how many were dropped.
+    pub fn shed_backlog(&mut self, keep: usize) -> usize {
+        let mut dropped = 0;
+        while self.ring.slots() > keep {
+            if self.ring.pop().is_err() {
+                break;
+            }
+            dropped += 1;
+        }
+        dropped
+    }
     /// Whether the microphone stopped recording what its reader expects: it could not be opened
     /// again, reopened in another format, or reported a fatal error. Drop it and open another.
     pub fn failed(&mut self) -> bool {

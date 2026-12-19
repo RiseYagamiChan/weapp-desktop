@@ -148,14 +148,14 @@ pub struct Shifter {
 /// Female target pitch: the bright young character Wynne chose
 /// (sample median about 229 Hz), aimed a touch under it so a voice
 /// already near it is not pushed past.
-const FEMALE_TARGET_HZ: f32 = 225.0;
+const FEMALE_TARGET_HZ: f32 = 229.0;
 /// How far female formants move, separately from pitch: a woman's
 /// vocal tract is about 15-20% shorter, so its resonances sit that
 /// much higher.
-const FEMALE_FORMANT: f64 = 1.17;
+const FEMALE_FORMANT: f64 = 1.19;
 /// Female path delay, samples at 16 kHz (20 ms): room for a grain and
 /// its pitch mark either side of the centre.
-const FEMALE_DELAY: u64 = 256;
+const FEMALE_DELAY: u64 = 192;
 /// The female accumulator's ring; far longer than a grain.
 const ACC: usize = 4096;
 
@@ -309,7 +309,12 @@ impl Shifter {
             };
             self.acc[slot] = 0.0;
             self.acc_weight[slot] = 0.0;
-            self.voiced += (self.voiced_target - self.voiced) * 0.004;
+            let rate = if self.voiced_target > self.voiced {
+                0.02
+            } else {
+                0.0015
+            };
+            self.voiced += (self.voiced_target - self.voiced) * rate;
             // Unvoiced parts crossfade to a delay-line shift, not the
             // plain delayed voice: the original leaked through here and
             // the peer heard two voices at once.
@@ -326,7 +331,7 @@ impl Shifter {
             // Cut the chest rumble a man's voice carries and a woman's
             // mostly does not, then the usual presence tilt.
             self.chest += 0.047 * (mixed - self.chest);
-            let cut = mixed - 0.55 * self.chest;
+            let cut = mixed - 0.7 * self.chest;
             *sample = self.tilt(cut, VoiceEffect::Female).clamp(-1.0, 1.0);
             self.emitted += 1;
         }
@@ -372,17 +377,23 @@ impl Shifter {
         let frame = &contiguous[start..];
         let energy: f32 = frame.iter().map(|s| s * s).sum();
         if energy / window as f32 <= 1e-6 {
-            self.voiced_target *= 0.7;
+            self.voiced_target *= 0.88;
             return;
         }
         let (min_lag, max_lag) = (rate / 320, rate / 65);
+        // Prefix energy once: recomputing the overlap energy per lag
+        // doubled this detector's work on the microphone thread.
+        let mut prefix = [0.0_f32; 513];
+        for i in 0..window {
+            prefix[i + 1] = prefix[i] + frame[i] * frame[i];
+        }
         let mut best = (0usize, 0.0_f32);
         for lag in min_lag..=max_lag.min(window / 2) {
             let mut sum = 0.0_f32;
             for i in 0..window - lag {
                 sum += frame[i] * frame[i + lag];
             }
-            let overlap: f32 = frame[..window - lag].iter().map(|s| s * s).sum();
+            let overlap = prefix[window - lag];
             let score = if overlap > 0.0 { sum / overlap } else { 0.0 };
             if score > best.1 {
                 best = (lag, score);
@@ -398,7 +409,7 @@ impl Shifter {
             }
             self.voiced_target += (1.0 - self.voiced_target) * 0.4;
         } else {
-            self.voiced_target *= 0.7;
+            self.voiced_target *= 0.88;
         }
     }
 
@@ -422,7 +433,7 @@ impl Shifter {
     fn tilt(&mut self, sample: f32, effect: VoiceEffect) -> f32 {
         let (coefficient, amount) = match effect {
             VoiceEffect::Male => (0.40, -0.22),
-            VoiceEffect::Female => (0.22, 0.10),
+            VoiceEffect::Female => (0.22, 0.16),
             VoiceEffect::Child => (0.26, 0.22),
             VoiceEffect::Normal => return sample,
         };
@@ -566,5 +577,32 @@ mod tests {
                 "{effect:?} ran away"
             );
         }
+    }
+
+    #[test]
+    fn female_voice_has_no_dropout_gaps() {
+        // Harmonic voice-like tone with syllable gaps; every 30 ms
+        // window inside a syllable must carry audible energy (no
+        // choppy gating), and total delay is bounded by design.
+        let rate = super::super::RATE as f32;
+        let mut input = vec![0.0f32; (rate * 2.0) as usize];
+        for (i, s) in input.iter_mut().enumerate() {
+            let t = i as f32 / rate;
+            if (t % 0.4) < 0.3 {
+                *s = 0.35 * (2.0 * std::f32::consts::PI * 140.0 * t).sin()
+                    + 0.18 * (2.0 * std::f32::consts::PI * 280.0 * t).sin()
+                    + 0.09 * (2.0 * std::f32::consts::PI * 420.0 * t).sin();
+            }
+        }
+        let out = shifted(&input, VoiceEffect::Female);
+        let win = (rate * 0.03) as usize;
+        for (w, chunk) in out.chunks(win).enumerate() {
+            let t = w as f32 * 0.03;
+            if t > 0.2 && (t % 0.4) > 0.05 && (t % 0.4) < 0.25 {
+                let rms = (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt();
+                assert!(rms > 0.02, "dropout at {t}s rms {rms}");
+            }
+        }
+        assert!(FEMALE_DELAY as f32 / rate < 0.02, "female delay over 20ms");
     }
 }

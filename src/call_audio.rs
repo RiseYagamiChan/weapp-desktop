@@ -38,7 +38,7 @@ pub const RATE: u32 = 16_000;
 pub const FRAME_SAMPLES: usize = 960;
 /// Device audio is converted a block at a time, so a device that only delivers a little at once
 /// still makes progress and the remainder is carried rather than padded.
-const BLOCK_MS: usize = 20;
+const BLOCK_MS: usize = 10;
 /// How many frames the engine may queue for the speaker before it sheds them.
 ///
 /// The engine writes one 20 ms slice every 20 ms and drops the frame when this channel is full, so
@@ -50,10 +50,10 @@ const BLOCK_MS: usize = 20;
 /// comment claimed. Eight frames is 480 ms of cushion (raised from five, 2026-12-18, after calls
 /// on a jittery network broke up: a burst arriving late was shed whole instead of played a
 /// moment late), and it still sits above the engine's own jitter cushion rather than under it.
-pub const SPEAKER_QUEUE: usize = 5;
+pub const SPEAKER_QUEUE: usize = 3;
 /// How many microphone frames may queue for the engine: six 60 ms frames, so a moment where the
 /// engine is busy with the network does not shed our own voice (raised from four, 2026-12-18).
-const MIC_QUEUE: usize = 3;
+const MIC_QUEUE: usize = 2;
 /// How long the sink may hold audio without playing any of it before the stream is restarted.
 ///
 /// A device that stops draining is not a slow consumer to catch up with: the queue only grows and
@@ -662,6 +662,7 @@ impl AudioInput {
         let opens = Arc::new(AtomicUsize::new(0));
         tokio::spawn(mic_pump(
             out,
+            rx.clone(),
             swaps,
             fell,
             target.clone(),
@@ -693,6 +694,7 @@ impl AudioInput {
 
 async fn mic_pump(
     out: async_channel::Sender<Vec<i16>>,
+    drain: async_channel::Receiver<Vec<i16>>,
     swaps: async_channel::Receiver<Option<String>>,
     fell: async_channel::Sender<()>,
     initial: Option<String>,
@@ -732,9 +734,14 @@ async fn mic_pump(
                 frame = reader.frames.recv() => {
                     match frame {
                         Ok(frame) => {
-                            if out.send(frame).await.is_err() {
-                                // The engine dropped its port: the call is over.
-                                return;
+                            // Shed this queue too: it had no shedding, so a
+                            // busy engine parked the pump and our voice
+                            // queued behind it. Keep at most one waiting.
+                            while out.len() >= 1 { if drain.try_recv().is_err(){break;} }
+                            match out.try_send(frame) {
+                                Ok(()) => {}
+                                Err(async_channel::TrySendError::Closed(_)) => return,
+                                Err(async_channel::TrySendError::Full(_)) => {}
                             }
                         }
                         Err(_) => break,
@@ -870,6 +877,17 @@ fn read_microphone(
             std::thread::sleep(RETRY);
             return;
         }
+        // Shed a captured backlog beyond ~60 ms: the device ring holds
+        // two seconds, so one processing hiccup otherwise leaves our
+        // voice seconds late for the whole call and nothing recovers it.
+        match &mut microphone {
+            Mic::Real(real) => {
+                let keep = (real.rate() as usize / 1000 * 60) * usize::from(real.channels().max(1));
+                real.shed_backlog(keep);
+            }
+            #[cfg(test)]
+            Mic::Fake(_) => {}
+        }
         for slot in &mut block {
             match microphone.next() {
                 Some(sample) => *slot = sample,
@@ -924,7 +942,7 @@ fn offer(
     // Latency shed: a queue that filled during a hiccup never drains on
     // its own (the engine consumes in real time), so without this the
     // peer hears us permanently late. Keep at most two frames waiting.
-    while tx.len() >= 2 {
+    while tx.len() >= 1 {
         if drain.try_recv().is_err() {
             break;
         }
@@ -1151,7 +1169,7 @@ async fn play_pump(
                             // Catch up after a jitter burst: keep only
                             // the newest few frames, else the peer stays
                             // hundreds of ms late for the rest of the call.
-                            while rx.len() > 3 {
+                            while rx.len() > 2 {
                                 match rx.try_recv() { Ok(newer) => frame = newer, Err(_) => break }
                             }
                             let frame = silenced(frame, &muted);
@@ -1254,7 +1272,7 @@ impl SpkWriter {
         muted: Arc<AtomicBool>,
         far_end: &FarEnd,
     ) -> Result<Self, String> {
-        let (tx, rx) = async_channel::bounded::<Vec<i16>>(3);
+        let (tx, rx) = async_channel::bounded::<Vec<i16>>(2);
         let stop = Arc::new(AtomicBool::new(false));
         let accepted = Arc::new(AtomicBool::new(false));
         let stalled = Arc::new(AtomicBool::new(false));
