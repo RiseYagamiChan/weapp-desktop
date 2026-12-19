@@ -1,9 +1,7 @@
-# We-App v0.24.24
+# We-App v0.24.25
 
 ## Yang baru
-- Pertanyaan saluran sekarang ada tombol Tanggapi full-width di bawah postingannya, kayak di HP: klik, tulis tanggapanmu, kirim ke admin saluran
-- Tanggapan ke pertanyaan saluran tampil ter-quote ke pertanyaannya, dan balasan admin yang meng-quote tanggapan juga tampil ter-quote
+- Tema chat bersama sekarang beneran berubah buat semua orang di chat, bukan cuma di kamu: ID tema/latarnya diganti ke ID katalog WhatsApp yang asli
 
 ## What's new
-- Channel questions now carry a full-width Respond button under the post, like on the phone: tap it, write your response, send it to the channel admins
-- Responses to a channel question show quoted to the question, and an admin reply quoting a response shows quoted too
+- Shared chat themes now really change for everyone in the chat, not just you: theme/background IDs switched to real WhatsApp catalog IDs

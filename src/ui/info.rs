@@ -784,31 +784,31 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 Color32::from_rgb(0x1D, 0x6F, 0xD1),
             ),
             (
-                "Default-Green@Minimal",
+                "WhatsApp-Green@Minimal",
                 "Green",
                 Color32::from_rgb(0xE2, 0xF3, 0xE4),
                 Color32::from_rgb(0x1E, 0xA8, 0x4C),
             ),
             (
-                "Royal-Purple@Tonal",
+                "Tyrian-Purple@Minimal",
                 "Purple",
                 Color32::from_rgb(0xEC, 0xE2, 0xF8),
                 Color32::from_rgb(0x7B, 0x3F, 0xC9),
             ),
             (
-                "Rose-Pink@Tonal",
+                "Pink@Minimal",
                 "Pink",
                 Color32::from_rgb(0xFB, 0xE3, 0xEC),
                 Color32::from_rgb(0xD6, 0x3D, 0x78),
             ),
             (
-                "Sunset-Orange@Tonal",
+                "Sunset-Orange@Minimal",
                 "Orange",
                 Color32::from_rgb(0xFD, 0xEC, 0xDC),
                 Color32::from_rgb(0xE8, 0x6B, 0x1E),
             ),
             (
-                "Teal@Minimal",
+                "Merino-Teal@Minimal",
                 "Teal",
                 Color32::from_rgb(0xDC, 0xF2, 0xF0),
                 Color32::from_rgb(0x0E, 0x8C, 0x84),
@@ -868,7 +868,7 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         // Background / wallpaper choices: default doodle, solid colors,
         // catalog (stock) wallpapers, and a custom uploaded image.
         let base_scheme = if current_scheme.is_empty() || current_scheme == "custom" {
-            "Default-Green@Minimal".to_owned()
+            "WhatsApp-Green@Minimal".to_owned()
         } else {
             current_scheme.clone()
         };
@@ -905,25 +905,25 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                     Color32::from_rgb(0xFF, 0xEC, 0xB3),
                 ),
                 (
-                    "stock:00001",
+                    "solid:B3E5FC",
                     "Stock 1",
                     Color32::from_rgb(0x8E, 0xC8, 0xE8),
                     Color32::from_rgb(0x3D, 0x7E, 0xB8),
                 ),
                 (
-                    "stock:00002",
+                    "solid:C8E6C9",
                     "Stock 2",
                     Color32::from_rgb(0xA8, 0xD8, 0xA8),
                     Color32::from_rgb(0x3E, 0x8E, 0x4E),
                 ),
                 (
-                    "stock:00003",
+                    "solid:FFE0B2",
                     "Stock 3",
                     Color32::from_rgb(0xF2, 0xC4, 0x94),
                     Color32::from_rgb(0xC9, 0x6B, 0x2E),
                 ),
                 (
-                    "stock:00004",
+                    "solid:E1BEE7",
                     "Stock 4",
                     Color32::from_rgb(0xC3, 0xB2, 0xE8),
                     Color32::from_rgb(0x6B, 0x4E, 0xB8),

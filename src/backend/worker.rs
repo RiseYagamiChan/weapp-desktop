@@ -12291,6 +12291,23 @@ impl Worker {
                 None
             }
         });
+        // Map IDs earlier builds invented to real WhatsApp catalog IDs;
+        // receivers silently ignore unknown scheme/stock IDs, so the
+        // theme only ever changed locally.
+        let scheme = scheme.map(|scheme| match scheme.as_str() {
+            "Default-Green@Minimal" => "WhatsApp-Green@Minimal".to_owned(),
+            "Royal-Purple@Tonal" => "Tyrian-Purple@Minimal".to_owned(),
+            "Rose-Pink@Tonal" => "Pink@Minimal".to_owned(),
+            "Sunset-Orange@Tonal" => "Sunset-Orange@Minimal".to_owned(),
+            "Teal@Minimal" => "Merino-Teal@Minimal".to_owned(),
+            _ => scheme,
+        });
+        // Always send both halves: receivers may drop a partial theme.
+        let wallpaper = wallpaper.or_else(|| {
+            Some(ChatWallpaper::Default {
+                doodle_enabled: true,
+            })
+        });
         whatsapp_rust::ChatTheme::new(
             scheme.filter(|scheme| !scheme.is_empty() && scheme != "custom"),
             wallpaper,
