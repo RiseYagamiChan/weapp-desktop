@@ -343,12 +343,9 @@ fn row_summary(locale: Locale, group: &Group) -> String {
     } else {
         summary
     };
-    // Our own entry says how many people saw its posts in all.
-    let viewers: usize = group
-        .statuses
-        .iter()
-        .map(|status| status.viewers.len())
-        .sum();
+    // Our own entry says how many people saw its posts in all: one person
+    // who saw three posts is one viewer, not three.
+    let viewers = unique_viewers(group);
     if group.ours() && viewers > 0 {
         format!(
             "{summary} · {}",
@@ -357,6 +354,16 @@ fn row_summary(locale: Locale, group: &Group) -> String {
     } else {
         summary
     }
+}
+
+/// How many distinct people saw any of this group's posts.
+fn unique_viewers(group: &Group) -> usize {
+    group
+        .statuses
+        .iter()
+        .flat_map(|status| status.viewers.iter().map(|viewer| viewer.id.as_str()))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
 }
 
 /// One poster's row, laid out as a chat row is: their picture with a ring

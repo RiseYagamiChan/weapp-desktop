@@ -278,6 +278,16 @@ pub enum Command {
         scheme: Option<String>,
     },
     ResetAllChatThemes,
+    PickChatThemeImage {
+        chat: ChatId,
+        scheme: Option<String>,
+    },
+    /// Internal: a custom theme background image was picked.
+    ChatThemeImagePicked {
+        chat: ChatId,
+        scheme: Option<String>,
+        bytes: Vec<u8>,
+    },
     /// Internal: a shared-theme change settled.
     ChatThemeSettled {
         chat: ChatId,

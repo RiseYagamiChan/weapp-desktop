@@ -150,12 +150,22 @@ pub fn tomorrow_morning() -> i64 {
         .unwrap_or_else(|| now() + 24 * 3600)
 }
 
-/// Parses a local `YYYY-MM-DD HH:MM` (the system time zone) to Unix
-/// seconds, for the scheduled-message custom time field.
+/// Parses a local `DD-MM-YYYY | HH:MM` (the system time zone) to Unix
+/// seconds, for the scheduled-message custom time field. The older
+/// `YYYY-MM-DD HH:MM` spelling is still accepted.
 pub fn parse_local_datetime(text: &str) -> Option<i64> {
-    let text = text.trim().replace('T', " ");
-    let (date, time) = text.split_once(' ')?;
-    let date: Date = date.parse().ok()?;
+    let text = text.trim().replace('T', " ").replace('|', " ");
+    let mut parts = text.split_whitespace();
+    let (date, time) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let date: Date = match date.split('-').collect::<Vec<_>>().as_slice() {
+        [day, month, year] if year.len() == 4 => {
+            Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?).ok()?
+        }
+        _ => date.parse().ok()?,
+    };
     let time: jiff::civil::Time = time.parse().ok()?;
     zone()
         .to_zoned_datetime(date.to_datetime(time))
@@ -163,13 +173,59 @@ pub fn parse_local_datetime(text: &str) -> Option<i64> {
         .map(|when| when.timestamp().as_second())
 }
 
-/// A scheduled time as `day label, clock` in local time.
-pub fn schedule_label(locale: Locale, unix_seconds: i64) -> String {
-    format!(
-        "{}, {}",
-        day_label(locale, unix_seconds),
-        clock(unix_seconds)
-    )
+/// A scheduled time as `DD-MM-YYYY | HH:MM` in local time, everywhere a
+/// scheduled message's date/time is shown.
+pub fn schedule_label(_locale: Locale, unix_seconds: i64) -> String {
+    match zoned(unix_seconds) {
+        Some(when) => format!(
+            "{:02}-{:02}-{:04} | {:02}:{:02}",
+            when.day(),
+            when.month(),
+            when.year(),
+            when.hour(),
+            when.minute()
+        ),
+        None => String::new(),
+    }
+}
+
+/// Local (year, month, day, hour, minute) of a Unix time, for pickers.
+pub fn local_parts(unix_seconds: i64) -> Option<(i32, u8, u8, u8, u8)> {
+    zoned(unix_seconds).map(|when| {
+        (
+            when.year() as i32,
+            when.month() as u8,
+            when.day() as u8,
+            when.hour() as u8,
+            when.minute() as u8,
+        )
+    })
+}
+
+/// Unix seconds for a local date/time, system zone.
+pub fn local_unix(year: i32, month: u8, day: u8, hour: u8, minute: u8) -> Option<i64> {
+    let date = Date::new(year as i16, month as i8, day as i8).ok()?;
+    let time = jiff::civil::Time::new(hour as i8, minute as i8, 0, 0).ok()?;
+    zone()
+        .to_zoned_datetime(date.to_datetime(time))
+        .ok()
+        .map(|when| when.timestamp().as_second())
+}
+
+/// Days in a month, and the weekday (Mon=0) its first day falls on.
+pub fn month_shape(year: i32, month: u8) -> (u8, u8) {
+    let first = Date::new(year as i16, month as i8, 1).unwrap_or_else(|_| today());
+    let days = first.days_in_month() as u8;
+    let weekday = match first.weekday() {
+        jiff::civil::Weekday::Monday => 0,
+        jiff::civil::Weekday::Tuesday => 1,
+        jiff::civil::Weekday::Wednesday => 2,
+        jiff::civil::Weekday::Thursday => 3,
+        jiff::civil::Weekday::Friday => 4,
+        jiff::civil::Weekday::Saturday => 5,
+        jiff::civil::Weekday::Sunday => 6,
+    };
+    (days, weekday)
 }
 
 /// Today's local date.
@@ -1207,6 +1263,22 @@ mod tests {
         assert_eq!(key("ΟΣ"), key("Οσ"));
         assert_eq!(key("ΜΆΙΟΣ"), "μαιοσ");
         assert!(key("ΜΆΙΟΣ").contains(&key("Σ")));
+    }
+
+    #[test]
+    fn scheduled_times_read_dd_mm_yyyy_hh_mm() {
+        let _guard = super::fixed_clock::set(super::fixed_clock::Clock {
+            now: 0,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: true,
+        });
+        let at = super::parse_local_datetime("19-12-2026 | 08:31").expect("parses");
+        assert_eq!(
+            super::schedule_label(crate::i18n::Locale::Indonesian, at),
+            "19-12-2026 | 08:31"
+        );
+        // The older spelling still parses to the same moment.
+        assert_eq!(super::parse_local_datetime("2026-12-19 08:31"), Some(at));
     }
 
     #[test]

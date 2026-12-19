@@ -3420,7 +3420,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     {
                         egui::Popup::context_menu(&send)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                            .width(280.0)
+                            .width(300.0)
                             .frame(widgets::menu_frame(&palette))
                             .show(|ui| {
                                 theme::text(
@@ -3437,7 +3437,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     ("Tomorrow 09:00", crate::util::tomorrow_morning()),
                                 ];
                                 for (label, at) in presets {
-                                    let label = crate::i18n::gettext(app.locale, label);
+                                    let label = format!(
+                                        "{} · {}",
+                                        crate::i18n::gettext(app.locale, label),
+                                        crate::util::schedule_label(app.locale, at)
+                                    );
                                     if widgets::menu_item(
                                         ui,
                                         &palette,
@@ -3454,46 +3458,147 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     }
                                 }
                                 ui.separator();
-                                let custom_id = egui::Id::unique("sched-custom");
-                                let mut custom: String = ui
+                                // Custom time: a mini calendar plus a time
+                                // picker, shown as DD-MM-YYYY | HH:MM.
+                                let pick_id = egui::Id::unique("sched-pick");
+                                let mut pick: (i32, u8, u8, u8, u8) = ui
                                     .ctx()
-                                    .data(|data| data.get_temp(custom_id))
-                                    .unwrap_or_default();
+                                    .data(|data| data.get_temp(pick_id))
+                                    .unwrap_or_else(|| {
+                                        crate::util::local_parts(
+                                            crate::util::tomorrow_morning(),
+                                        )
+                                        .unwrap_or((2026, 1, 1, 9, 0))
+                                    });
+                                let view_id = egui::Id::unique("sched-pick-month");
+                                let mut view: (i32, u8) = ui
+                                    .ctx()
+                                    .data(|data| data.get_temp(view_id))
+                                    .unwrap_or((pick.0, pick.1));
                                 theme::text(
                                     ui,
                                     crate::i18n::gettext(
                                         app.locale,
-                                        "Custom (YYYY-MM-DD HH:MM)",
+                                        "Custom (DD-MM-YYYY | HH:MM)",
                                     ),
                                     theme::regular(11.0),
                                     palette.dim,
                                 );
-                                if ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut custom)
-                                            .desired_width(180.0),
-                                    )
-                                    .changed()
-                                {
-                                    ui.ctx().data_mut(|data| {
-                                        data.insert_temp(custom_id, custom.clone())
+                                ui.horizontal(|ui| {
+                                    if ui.button("<").clicked() {
+                                        view = if view.1 == 1 {
+                                            (view.0 - 1, 12)
+                                        } else {
+                                            (view.0, view.1 - 1)
+                                        };
+                                    }
+                                    theme::text(
+                                        ui,
+                                        &format!("{:02}-{:04}", view.1, view.0),
+                                        theme::semibold(13.0),
+                                        palette.text,
+                                    );
+                                    if ui.button(">").clicked() {
+                                        view = if view.1 == 12 {
+                                            (view.0 + 1, 1)
+                                        } else {
+                                            (view.0, view.1 + 1)
+                                        };
+                                    }
+                                });
+                                let (days, lead) =
+                                    crate::util::month_shape(view.0, view.1);
+                                egui::Grid::new("sched-calendar")
+                                    .spacing([2.0, 2.0])
+                                    .show(ui, |ui| {
+                                        for name in crate::util::weekday_headings(app.locale) {
+                                            ui.label(
+                                                egui::RichText::new(name)
+                                                    .size(10.0)
+                                                    .color(palette.dim),
+                                            );
+                                        }
+                                        ui.end_row();
+                                        for _ in 0..lead {
+                                            ui.label("");
+                                        }
+                                        for day in 1..=days {
+                                            let selected = pick.0 == view.0
+                                                && pick.1 == view.1
+                                                && pick.2 == day;
+                                            let label = if selected {
+                                                egui::RichText::new(day.to_string())
+                                                    .strong()
+                                                    .color(palette.accent)
+                                            } else {
+                                                egui::RichText::new(day.to_string())
+                                            };
+                                            if ui
+                                                .add_sized([30.0, 24.0], egui::Button::new(label))
+                                                .clicked()
+                                            {
+                                                pick = (view.0, view.1, day, pick.3, pick.4);
+                                            }
+                                            if (lead + day) % 7 == 0 {
+                                                ui.end_row();
+                                            }
+                                        }
                                     });
+                                ui.horizontal(|ui| {
+                                    // Time picker: hour and minute steppers.
+                                    if ui.button("-").clicked() {
+                                        pick.3 = (pick.3 + 23) % 24;
+                                    }
+                                    theme::text(
+                                        ui,
+                                        &format!("{:02}", pick.3),
+                                        theme::semibold(14.0),
+                                        palette.text,
+                                    );
+                                    if ui.button("+").clicked() {
+                                        pick.3 = (pick.3 + 1) % 24;
+                                    }
+                                    theme::text(ui, ":", theme::semibold(14.0), palette.text);
+                                    if ui.button("-").clicked() {
+                                        pick.4 = (pick.4 + 55) % 60;
+                                    }
+                                    theme::text(
+                                        ui,
+                                        &format!("{:02}", pick.4),
+                                        theme::semibold(14.0),
+                                        palette.text,
+                                    );
+                                    if ui.button("+").clicked() {
+                                        pick.4 = (pick.4 + 5) % 60;
+                                    }
+                                });
+                                let picked_at = crate::util::local_unix(
+                                    pick.0, pick.1, pick.2, pick.3, pick.4,
+                                );
+                                if let Some(at) = picked_at {
+                                    theme::text(
+                                        ui,
+                                        &crate::util::schedule_label(app.locale, at),
+                                        theme::semibold(13.0),
+                                        palette.accent,
+                                    );
                                 }
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(pick_id, pick);
+                                    data.insert_temp(view_id, view);
+                                });
                                 if ui
                                     .button(crate::i18n::gettext(app.locale, "Schedule"))
                                     .clicked()
+                                    && let Some(at) = picked_at
                                 {
-                                    if let Some(at) =
-                                        crate::util::parse_local_datetime(&custom)
-                                    {
-                                        let text = std::mem::take(&mut app.composer);
-                                        app.actions.push(Action::ScheduleText {
-                                            chat: chat.id.clone(),
-                                            text,
-                                            at,
-                                        });
-                                        ui.close();
-                                    }
+                                    let text = std::mem::take(&mut app.composer);
+                                    app.actions.push(Action::ScheduleText {
+                                        chat: chat.id.clone(),
+                                        text,
+                                        at,
+                                    });
+                                    ui.close();
                                 }
                             });
                     }
@@ -7487,7 +7592,9 @@ fn reaction_affordance(
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble.id.with("forward-rect"), forward_rect);
     });
-    let revealed = reaction_affordance_visible(pointer, shown, reach);
+    // Channel posts always show the tanggapi (react) button: hover-only
+    // beside a wide bubble read as missing.
+    let revealed = view.chat.is_channel() || reaction_affordance_visible(pointer, shown, reach);
     // In an album the control acts on the item under the pointer, as the
     // context menu does. Remember that item: by the time the click lands, the
     // pointer has already left it for the control. It is dropped over anything

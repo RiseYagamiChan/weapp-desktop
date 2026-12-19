@@ -769,25 +769,227 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             theme::regular(11.5),
             palette.dim,
         );
-        let current = app.chat_themes.get(id).cloned();
-        let schemes: [(&str, &str); 6] = [
-            ("Default-Blue@Minimal", "Blue"),
-            ("Default-Green@Minimal", "Green"),
-            ("Royal-Purple@Tonal", "Purple"),
-            ("Rose-Pink@Tonal", "Pink"),
-            ("Sunset-Orange@Tonal", "Orange"),
-            ("Teal@Minimal", "Teal"),
+        let current = app.chat_themes.get(id).cloned().unwrap_or_default();
+        let (current_scheme, current_wall) = match current.split_once('|') {
+            Some((scheme, wall)) => (scheme.to_owned(), wall.to_owned()),
+            None => (current.clone(), String::new()),
+        };
+        // Visual swatches: each card previews the background tint and the
+        // outgoing bubble color, with the name under it — not text only.
+        let schemes: [(&str, &str, Color32, Color32); 6] = [
+            (
+                "Default-Blue@Minimal",
+                "Blue",
+                Color32::from_rgb(0xDB, 0xE9, 0xF8),
+                Color32::from_rgb(0x1D, 0x6F, 0xD1),
+            ),
+            (
+                "Default-Green@Minimal",
+                "Green",
+                Color32::from_rgb(0xE2, 0xF3, 0xE4),
+                Color32::from_rgb(0x1E, 0xA8, 0x4C),
+            ),
+            (
+                "Royal-Purple@Tonal",
+                "Purple",
+                Color32::from_rgb(0xEC, 0xE2, 0xF8),
+                Color32::from_rgb(0x7B, 0x3F, 0xC9),
+            ),
+            (
+                "Rose-Pink@Tonal",
+                "Pink",
+                Color32::from_rgb(0xFB, 0xE3, 0xEC),
+                Color32::from_rgb(0xD6, 0x3D, 0x78),
+            ),
+            (
+                "Sunset-Orange@Tonal",
+                "Orange",
+                Color32::from_rgb(0xFD, 0xEC, 0xDC),
+                Color32::from_rgb(0xE8, 0x6B, 0x1E),
+            ),
+            (
+                "Teal@Minimal",
+                "Teal",
+                Color32::from_rgb(0xDC, 0xF2, 0xF0),
+                Color32::from_rgb(0x0E, 0x8C, 0x84),
+            ),
         ];
         ui.horizontal_wrapped(|ui| {
-            for (scheme, label) in schemes {
-                let label = crate::i18n::gettext(app.locale, label);
-                let chosen = current.as_deref() == Some(scheme);
-                if ui.selectable_label(chosen, label.as_ref()).clicked() && !chosen {
+            for (scheme, label, background, bubble) in schemes {
+                let chosen = current_scheme == scheme;
+                let (rect, response) = ui.allocate_exact_size(vec2(72.0, 62.0), Sense::click());
+                let painter = ui.painter();
+                painter.rect_filled(rect, CornerRadius::same(10), background);
+                let bubble_rect = Rect::from_min_size(
+                    pos2(rect.right() - 34.0, rect.top() + 8.0),
+                    vec2(26.0, 14.0),
+                );
+                painter.rect_filled(bubble_rect, CornerRadius::same(7), bubble);
+                let incoming = Rect::from_min_size(
+                    pos2(rect.left() + 8.0, rect.top() + 26.0),
+                    vec2(22.0, 12.0),
+                );
+                painter.rect_filled(incoming, CornerRadius::same(6), Color32::WHITE);
+                painter.text(
+                    pos2(rect.center().x, rect.bottom() - 8.0),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::gettext(app.locale, label),
+                    theme::semibold(11.0),
+                    Color32::from_rgb(0x33, 0x33, 0x33),
+                );
+                if chosen {
+                    painter.rect_stroke(
+                        rect,
+                        CornerRadius::same(10),
+                        Stroke::new(2.5, palette.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if response.clicked() && !chosen {
+                    let encoded = if current_wall.is_empty() {
+                        scheme.to_owned()
+                    } else {
+                        format!("{scheme}|{current_wall}")
+                    };
                     app.actions.push(Action::SetChatTheme {
                         chat: id.to_owned(),
-                        scheme: Some(scheme.to_owned()),
+                        scheme: Some(encoded),
                     });
                 }
+            }
+        });
+        ui.add_space(6.0);
+        theme::text(
+            ui,
+            crate::i18n::gettext(app.locale, "Background"),
+            theme::semibold(12.5),
+            palette.text,
+        );
+        // Background / wallpaper choices: default doodle, solid colors,
+        // catalog (stock) wallpapers, and a custom uploaded image.
+        let base_scheme = if current_scheme.is_empty() || current_scheme == "custom" {
+            "Default-Green@Minimal".to_owned()
+        } else {
+            current_scheme.clone()
+        };
+        ui.horizontal_wrapped(|ui| {
+            let walls: [(&str, &str, Color32, Color32); 9] = [
+                (
+                    "doodle",
+                    "Doodle",
+                    Color32::from_rgb(0xEF, 0xEA, 0xE2),
+                    Color32::from_rgb(0xD8, 0xD0, 0xC2),
+                ),
+                (
+                    "solid:E8F5E9",
+                    "Mint",
+                    Color32::from_rgb(0xE8, 0xF5, 0xE9),
+                    Color32::from_rgb(0xC8, 0xE6, 0xC9),
+                ),
+                (
+                    "solid:FCE4EC",
+                    "Rose",
+                    Color32::from_rgb(0xFC, 0xE4, 0xEC),
+                    Color32::from_rgb(0xF8, 0xBB, 0xD0),
+                ),
+                (
+                    "solid:E3F2FD",
+                    "Sky",
+                    Color32::from_rgb(0xE3, 0xF2, 0xFD),
+                    Color32::from_rgb(0xBB, 0xDE, 0xFB),
+                ),
+                (
+                    "solid:FFF8E1",
+                    "Cream",
+                    Color32::from_rgb(0xFF, 0xF8, 0xE1),
+                    Color32::from_rgb(0xFF, 0xEC, 0xB3),
+                ),
+                (
+                    "stock:00001",
+                    "Stock 1",
+                    Color32::from_rgb(0x8E, 0xC8, 0xE8),
+                    Color32::from_rgb(0x3D, 0x7E, 0xB8),
+                ),
+                (
+                    "stock:00002",
+                    "Stock 2",
+                    Color32::from_rgb(0xA8, 0xD8, 0xA8),
+                    Color32::from_rgb(0x3E, 0x8E, 0x4E),
+                ),
+                (
+                    "stock:00003",
+                    "Stock 3",
+                    Color32::from_rgb(0xF2, 0xC4, 0x94),
+                    Color32::from_rgb(0xC9, 0x6B, 0x2E),
+                ),
+                (
+                    "stock:00004",
+                    "Stock 4",
+                    Color32::from_rgb(0xC3, 0xB2, 0xE8),
+                    Color32::from_rgb(0x6B, 0x4E, 0xB8),
+                ),
+            ];
+            for (wall, label, top, bottom) in walls {
+                let chosen = current_wall == wall;
+                let (rect, response) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
+                let painter = ui.painter();
+                painter.rect_filled(rect, CornerRadius::same(10), top);
+                let lower = Rect::from_min_max(pos2(rect.left(), rect.center().y), rect.max);
+                painter.rect_filled(lower, CornerRadius::same(10), bottom);
+                painter.text(
+                    pos2(rect.center().x, rect.bottom() - 8.0),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::gettext(app.locale, label),
+                    theme::semibold(10.0),
+                    Color32::from_rgb(0x33, 0x33, 0x33),
+                );
+                if chosen {
+                    painter.rect_stroke(
+                        rect,
+                        CornerRadius::same(10),
+                        Stroke::new(2.5, palette.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if response.clicked() && !chosen {
+                    app.actions.push(Action::SetChatTheme {
+                        chat: id.to_owned(),
+                        scheme: Some(format!("{base_scheme}|{wall}")),
+                    });
+                }
+            }
+            // Custom background image (uploaded wallpaper).
+            let chosen = current_wall == "custom";
+            let (rect, response) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
+            let painter = ui.painter();
+            painter.rect_filled(rect, CornerRadius::same(10), palette.surface);
+            painter.text(
+                rect.center() - vec2(0.0, 6.0),
+                Align2::CENTER_CENTER,
+                "+",
+                theme::semibold(20.0),
+                palette.accent,
+            );
+            painter.text(
+                pos2(rect.center().x, rect.bottom() - 8.0),
+                Align2::CENTER_CENTER,
+                crate::i18n::gettext(app.locale, "Custom"),
+                theme::semibold(10.0),
+                palette.text,
+            );
+            if chosen {
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(10),
+                    Stroke::new(2.5, palette.accent),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            if response.clicked() {
+                app.actions.push(Action::PickChatThemeImage {
+                    chat: id.to_owned(),
+                    scheme: Some(base_scheme.clone()),
+                });
             }
         });
         ui.horizontal(|ui| {

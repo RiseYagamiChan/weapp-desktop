@@ -6194,3 +6194,24 @@ msgstr "Membaca teks dokumen…"
 
 msgid "This document has no readable text for Wynnie — it may be a scan or a picture."
 msgstr "Dokumen ini nggak ada teks yang bisa dibaca Wynnie — mungkin hasil scan atau gambar."
+
+msgid "Background"
+msgstr "Latar"
+
+msgid "Custom"
+msgstr "Kustom"
+
+msgid "Choose a background image"
+msgstr "Pilih gambar latar"
+
+msgid "Mint"
+msgstr "Mint"
+
+msgid "Rose"
+msgstr "Mawar"
+
+msgid "Sky"
+msgstr "Langit"
+
+msgid "Cream"
+msgstr "Krem"

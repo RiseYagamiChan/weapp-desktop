@@ -4268,7 +4268,11 @@ impl Worker {
         let statuses_moved = self
             .archive
             .has_statuses_from(&format!("{lid}@lid"))
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || self
+                .archive
+                .has_status_viewer(&format!("{lid}@lid"))
+                .unwrap_or(false);
         let changed = match self.archive.put_lid(lid, pn) {
             Ok(changed) => changed,
             Err(error) => {
@@ -5055,12 +5059,57 @@ impl Worker {
                                         (channel.jid.to_string(), channel.invite_code.clone())
                                     })
                                     .collect();
-                                let followers = list
+                                let mut followers: Vec<(String, u64)> = list
                                     .iter()
                                     .map(|channel| {
                                         (channel.jid.to_string(), channel.subscriber_count)
                                     })
                                     .collect();
+                                // The library only parses subscribers_count
+                                // when the server spells it as a string; it
+                                // also sends it as a number (the MEX shape is
+                                // i64), which read as 0 — our own channel
+                                // showed 0 followers. Re-read the raw
+                                // response and take the number either way.
+                                if followers.iter().any(|(_, count)| *count == 0) {
+                                    let request = whatsapp_rust::MexRequest::new_raw(
+                                        whatsapp_rust::MexDoc {
+                                            name: "WAWebMexFetchAllNewslettersMetadataJobQuery",
+                                            id: "25399611239711790",
+                                        },
+                                        &["fetch_status_metadata", "fetch_wamo_sub"],
+                                        serde_json::json!({
+                                            "fetch_status_metadata": false,
+                                            "fetch_wamo_sub": false
+                                        }),
+                                    );
+                                    if let Ok(response) = followed.mex().execute(request).await
+                                        && let Some(channels) =
+                                            response.data.as_ref().and_then(|data| {
+                                                data["xwa2_newsletter_subscribed"].as_array()
+                                            })
+                                    {
+                                        for channel in channels {
+                                            let Some(jid) = channel["id"].as_str() else {
+                                                continue;
+                                            };
+                                            let raw =
+                                                &channel["thread_metadata"]["subscribers_count"];
+                                            let count = raw
+                                                .as_u64()
+                                                .or_else(|| {
+                                                    raw.as_str().and_then(|text| text.parse().ok())
+                                                })
+                                                .unwrap_or(0);
+                                            if count > 0
+                                                && let Some(entry) =
+                                                    followers.iter_mut().find(|(id, _)| id == jid)
+                                            {
+                                                entry.1 = count;
+                                            }
+                                        }
+                                    }
+                                }
                                 let mutes = list
                                     .into_iter()
                                     .filter_map(|channel| {
@@ -8954,6 +9003,14 @@ impl Worker {
             }
             Command::SetChatTheme { chat, scheme } => self.set_chat_theme(chat, scheme),
             Command::ResetAllChatThemes => self.reset_all_chat_themes(),
+            Command::PickChatThemeImage { chat, scheme } => {
+                self.pick_chat_theme_image(chat, scheme)
+            }
+            Command::ChatThemeImagePicked {
+                chat,
+                scheme,
+                bytes,
+            } => self.set_chat_theme_image(chat, scheme, bytes),
             Command::ChatThemeSettled {
                 chat,
                 scheme,
@@ -11926,9 +11983,11 @@ impl Worker {
         }
         if let Some(info) = info {
             let _ = self.archive.put_scheduled(&info);
-            self.emit(Event::Info(
-                crate::i18n::gettext(self.locale, "Message scheduled").into_owned(),
-            ));
+            self.emit(Event::Info(format!(
+                "{} · {}",
+                crate::i18n::gettext(self.locale, "Message scheduled"),
+                crate::util::schedule_label(self.locale, info.at)
+            )));
         }
         // An edit's old schedule is cancelled only once its replacement
         // is safely on the server, so a failed edit loses nothing.
@@ -12020,9 +12079,9 @@ impl Worker {
         let commands = self.commands.clone();
         tokio::spawn(async move {
             let error = match &scheme {
-                Some(scheme) => client
+                Some(encoded) => client
                     .chat_themes()
-                    .set(jid, whatsapp_rust::ChatTheme::color_scheme(scheme.clone()))
+                    .set(jid, Self::decode_chat_theme(encoded))
                     .await
                     .err()
                     .map(|e| e.to_string()),
@@ -12039,6 +12098,119 @@ impl Worker {
                 error,
             });
         });
+    }
+
+    /// Picks a custom background image and sets it as the shared chat
+    /// theme's wallpaper (the protocol supports uploaded wallpapers),
+    /// keeping the chosen color scheme.
+    fn pick_chat_theme_image(&mut self, chat: ChatId, scheme: Option<String>) {
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let commands = self.commands.clone();
+        let locale = self.locale;
+        tokio::task::spawn_blocking(move || {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title(crate::i18n::gettext(locale, "Choose a background image"))
+                .add_filter(
+                    crate::i18n::gettext(locale, "Images"),
+                    &["jpg", "jpeg", "png", "webp"],
+                )
+                .pick_file()
+            else {
+                return;
+            };
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let _ = commands.send(Command::ChatThemeSettled {
+                        chat,
+                        scheme: None,
+                        error: Some(error.to_string()),
+                    });
+                    return;
+                }
+            };
+            let _ = client;
+            let _ = jid;
+            let _ = commands.send(Command::ChatThemeImagePicked {
+                chat,
+                scheme,
+                bytes,
+            });
+        });
+    }
+
+    fn set_chat_theme_image(&mut self, chat: ChatId, scheme: Option<String>, bytes: Vec<u8>) {
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let color = scheme
+                .as_deref()
+                .map(|encoded| encoded.split('|').next().unwrap_or_default().to_owned())
+                .filter(|color| !color.is_empty() && color != "custom");
+            let stored = Some(match &color {
+                Some(color) => format!("{color}|custom"),
+                None => "custom".to_owned(),
+            });
+            let error = client
+                .chat_themes()
+                .set_custom_image(jid, bytes, color, Some(0.35))
+                .await
+                .err()
+                .map(|e| e.to_string());
+            let _ = commands.send(Command::ChatThemeSettled {
+                chat,
+                scheme: stored,
+                error,
+            });
+        });
+    }
+
+    /// Decodes the stored theme string: `scheme`, `scheme|solid:RRGGBB`,
+    /// `scheme|stock:00002`, `scheme|doodle`, or a bare wallpaper part.
+    fn decode_chat_theme(encoded: &str) -> whatsapp_rust::ChatTheme {
+        use whatsapp_rust::ChatWallpaper;
+        let (scheme, wallpaper) = match encoded.split_once('|') {
+            Some((scheme, rest)) => (Some(scheme.to_owned()), Some(rest)),
+            None if encoded.contains(':') || encoded == "doodle" => (None, Some(encoded)),
+            None => (Some(encoded.to_owned()), None),
+        };
+        let wallpaper = wallpaper.and_then(|part| {
+            if part == "doodle" {
+                Some(ChatWallpaper::Default {
+                    doodle_enabled: true,
+                })
+            } else if let Some(hex) = part.strip_prefix("solid:") {
+                let rgb = u32::from_str_radix(hex, 16).ok()?;
+                Some(ChatWallpaper::Solid {
+                    background_light_argb: 0xFF00_0000 | rgb,
+                    background_dark_argb: 0xFF00_0000 | (rgb >> 1 & 0x7F7F7F),
+                    doodle_enabled: false,
+                    doodle_light_argb: None,
+                    doodle_dark_argb: None,
+                })
+            } else if let Some(id) = part.strip_prefix("stock:") {
+                Some(ChatWallpaper::Stock {
+                    stock_image_id: id.to_owned(),
+                    dim_level: Some(0.35),
+                })
+            } else {
+                None
+            }
+        });
+        whatsapp_rust::ChatTheme::new(
+            scheme.filter(|scheme| !scheme.is_empty() && scheme != "custom"),
+            wallpaper,
+        )
     }
 
     fn reset_all_chat_themes(&mut self) {

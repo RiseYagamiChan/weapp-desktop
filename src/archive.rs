@@ -217,6 +217,16 @@ CREATE TABLE IF NOT EXISTS status_viewers (
     views INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (status_id, viewer)
 );
+-- Read receipts for our own status posts that arrived before the post
+-- itself was filed here; applied to status_viewers when the post lands.
+CREATE TABLE IF NOT EXISTS pending_status_viewers (
+    status_id TEXT NOT NULL,
+    viewer TEXT NOT NULL,
+    viewer_name TEXT,
+    at INTEGER NOT NULL,
+    views INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (status_id, viewer)
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -1770,6 +1780,25 @@ impl Archive {
             params![lid_chat],
         )?;
         // Statuses filed under the privacy id join the phone-number poster.
+        // Viewer rows filed under the privacy id merge into the number's,
+        // counts summed, so one person is never two rows in Seen by.
+        for table in ["status_viewers", "pending_status_viewers"] {
+            self.connection.execute(
+                &format!(
+                    "INSERT INTO {table} (status_id, viewer, viewer_name, at, views)
+                     SELECT status_id, ?2, viewer_name, at, views FROM {table} WHERE viewer = ?1
+                     ON CONFLICT(status_id, viewer) DO UPDATE SET
+                        viewer_name = COALESCE({table}.viewer_name, excluded.viewer_name),
+                        at = MIN({table}.at, excluded.at),
+                        views = {table}.views + excluded.views"
+                ),
+                params![lid_chat, phone_chat],
+            )?;
+            self.connection.execute(
+                &format!("DELETE FROM {table} WHERE viewer = ?1"),
+                params![lid_chat],
+            )?;
+        }
         self.connection.execute(
             "UPDATE statuses SET sender = ?2 WHERE sender = ?1",
             params![lid_chat, phone_chat],
@@ -3611,6 +3640,16 @@ impl Archive {
         )
     }
 
+    /// Whether any status viewer is filed under `viewer`.
+    pub fn has_status_viewer(&self, viewer: &str) -> Result<bool> {
+        self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM status_viewers WHERE viewer = ?1
+                            UNION SELECT 1 FROM pending_status_viewers WHERE viewer = ?1)",
+            params![viewer],
+            |row| row.get(0),
+        )
+    }
+
     /// Stores one status update, keeping its seen state when it is already
     /// there, taking a better poster name when the row offers one, and never
     /// dropping a picture or video that already downloaded.
@@ -3635,6 +3674,7 @@ impl Archive {
                 content = excluded.content,
                 background = COALESCE(excluded.background, statuses.background),
                 group_chat = COALESCE(excluded.group_chat, statuses.group_chat),
+                from_me = MAX(statuses.from_me, excluded.from_me),
                 viewed = statuses.viewed,
                 deleted = MAX(statuses.deleted, excluded.deleted),
                 tagged_groups = CASE WHEN excluded.tagged_groups = '[]'
@@ -3653,6 +3693,23 @@ impl Archive {
                 tagged,
             ],
         )?;
+        if status.from_me {
+            // Receipts that arrived before this post was filed here.
+            self.connection.execute(
+                "INSERT INTO status_viewers (status_id, viewer, viewer_name, at, views)
+                 SELECT status_id, viewer, viewer_name, at, views
+                 FROM pending_status_viewers WHERE status_id = ?1
+                 ON CONFLICT(status_id, viewer) DO UPDATE SET
+                    viewer_name = COALESCE(status_viewers.viewer_name, excluded.viewer_name),
+                    at = MIN(status_viewers.at, excluded.at),
+                    views = status_viewers.views + excluded.views",
+                params![status.id],
+            )?;
+            self.connection.execute(
+                "DELETE FROM pending_status_viewers WHERE status_id = ?1",
+                params![status.id],
+            )?;
+        }
         Ok(())
     }
 
@@ -3691,13 +3748,32 @@ impl Archive {
     /// a receipt for a post this device does not hold, or for somebody
     /// else's, files nothing.
     pub fn add_status_viewer(&self, id: &str, viewer: &StatusViewer) -> Result<bool> {
-        let ours: bool = self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM statuses WHERE id = ?1 AND from_me = 1)",
-            params![id],
-            |row| row.get(0),
-        )?;
-        if !ours {
-            return Ok(false);
+        let known: Option<bool> = self
+            .connection
+            .query_row(
+                "SELECT from_me FROM statuses WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, i64>(0).map(|from_me| from_me != 0),
+            )
+            .optional()?;
+        match known {
+            Some(true) => {}
+            // Somebody else's post: its viewers are theirs to see.
+            Some(false) => return Ok(false),
+            // Not filed here yet: hold the receipt instead of dropping it;
+            // put_status applies it when our post lands. Receipts for a
+            // post that never lands are pruned with the statuses.
+            None => {
+                self.connection.execute(
+                    "INSERT INTO pending_status_viewers (status_id, viewer, viewer_name, at, views)
+                     VALUES (?1, ?2, ?3, ?4, 1)
+                     ON CONFLICT(status_id, viewer) DO UPDATE SET
+                        viewer_name = COALESCE(excluded.viewer_name, pending_status_viewers.viewer_name),
+                        views = pending_status_viewers.views + 1",
+                    params![id, viewer.id, viewer.name, viewer.at],
+                )?;
+                return Ok(false);
+            }
         }
         self.connection.execute(
             "INSERT INTO status_viewers (status_id, viewer, viewer_name, at, views)
@@ -3853,7 +3929,36 @@ impl Archive {
                 views: row.get::<_, i64>(3)?.max(1) as u32,
             })
         })?;
-        rows.collect()
+        let viewers: Vec<StatusViewer> = rows.collect::<Result<_>>()?;
+        Ok(self.merge_viewer_aliases(viewers))
+    }
+
+    /// One row per person: a viewer filed once under their privacy id and
+    /// once under their number (before the mapping was learned) merges
+    /// into the number, view counts summed, earliest time kept.
+    fn merge_viewer_aliases(&self, viewers: Vec<StatusViewer>) -> Vec<StatusViewer> {
+        let lids: std::collections::HashMap<String, String> =
+            self.lids().unwrap_or_default().into_iter().collect();
+        let mut merged: Vec<StatusViewer> = Vec::new();
+        for mut viewer in viewers {
+            if let Some(lid) = viewer.id.strip_suffix("@lid")
+                && let Some(pn) = lids.get(lid)
+            {
+                viewer.id = format!("{pn}@s.whatsapp.net");
+            }
+            match merged.iter_mut().find(|kept| kept.id == viewer.id) {
+                Some(kept) => {
+                    kept.views += viewer.views;
+                    kept.at = kept.at.min(viewer.at);
+                    if kept.name.is_none() {
+                        kept.name = viewer.name;
+                    }
+                }
+                None => merged.push(viewer),
+            }
+        }
+        merged.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+        merged
     }
 
     /// Every status post's viewers, by post id.
@@ -3877,6 +3982,9 @@ impl Archive {
         for row in rows {
             let (id, viewer) = row?;
             by_post.entry(id).or_default().push(viewer);
+        }
+        for viewers in by_post.values_mut() {
+            *viewers = self.merge_viewer_aliases(std::mem::take(viewers));
         }
         Ok(by_post)
     }
@@ -3943,6 +4051,10 @@ impl Archive {
                 (SELECT id FROM statuses WHERE timestamp < ?1)",
             params![before],
         )?;
+        self.connection.execute(
+            "DELETE FROM pending_status_viewers WHERE at < ?1",
+            params![before],
+        )?;
         self.connection
             .execute("DELETE FROM statuses WHERE timestamp < ?1", params![before])?;
         Ok(())
@@ -3952,6 +4064,10 @@ impl Archive {
     pub fn remove_status(&self, id: &str) -> Result<()> {
         self.connection.execute(
             "DELETE FROM status_viewers WHERE status_id = ?1",
+            params![id],
+        )?;
+        self.connection.execute(
+            "DELETE FROM pending_status_viewers WHERE status_id = ?1",
             params![id],
         )?;
         self.connection
@@ -4080,7 +4196,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM status_viewers; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM status_viewers; DELETE FROM pending_status_viewers; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }
@@ -8146,6 +8262,60 @@ pub(crate) mod tests {
         assert_eq!(archive.statuses().expect("read")[0].viewers.len(), 1);
         archive.remove_status("mine").expect("removed");
         assert!(archive.status_viewers("mine").expect("read").is_empty());
+    }
+
+    #[test]
+    fn early_status_receipts_wait_for_the_post_and_aliases_merge() {
+        let archive = super::Archive::in_memory().expect("opens");
+        let viewer = |id: &str, at: i64| crate::model::StatusViewer {
+            id: id.into(),
+            name: None,
+            at,
+            views: 1,
+        };
+        // Receipts before our post is filed: held, not dropped, repeats counted.
+        assert!(
+            !archive
+                .add_status_viewer("mine", &viewer("99@lid", 100))
+                .expect("held")
+        );
+        assert!(
+            !archive
+                .add_status_viewer("mine", &viewer("99@lid", 110))
+                .expect("held")
+        );
+        let ours = StatusUpdate {
+            id: "mine".into(),
+            sender: "me@s.whatsapp.net".into(),
+            sender_name: None,
+            timestamp: 90,
+            from_me: true,
+            content: Content::text("hello"),
+            background: None,
+            viewed: true,
+            download_failed: false,
+            group: None,
+            viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
+        };
+        archive.put_status(&ours).expect("stored");
+        let stored = archive.status("mine").expect("read").expect("there");
+        assert_eq!(stored.viewers.len(), 1);
+        assert_eq!(stored.viewers[0].views, 2);
+        // Same person later under their number, then the mapping is learned:
+        // one row, counts summed.
+        assert!(
+            archive
+                .add_status_viewer("mine", &viewer("62812@s.whatsapp.net", 120))
+                .expect("filed")
+        );
+        archive.put_lid("99", "62812").expect("mapping");
+        let stored = archive.status("mine").expect("read").expect("there");
+        assert_eq!(stored.viewers.len(), 1);
+        assert_eq!(stored.viewers[0].id, "62812@s.whatsapp.net");
+        assert_eq!(stored.viewers[0].views, 3);
+        assert_eq!(stored.viewers[0].at, 100);
     }
 
     /// Anti-delete status: a retracted post stays, marked deleted, and

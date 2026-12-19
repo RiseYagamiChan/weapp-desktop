@@ -3451,6 +3451,11 @@ pub enum Action {
     },
     /// Clears the shared chat theme of every chat that has one here.
     ResetAllChatThemes,
+    /// Picks a custom background image for the shared chat theme.
+    PickChatThemeImage {
+        chat: ChatId,
+        scheme: Option<String>,
+    },
     /// Picks a photo or video for this group's status draft.
     PickGroupStatusMedia {
         chat: ChatId,

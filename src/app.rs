@@ -9062,6 +9062,10 @@ impl App {
             Action::ResetAllChatThemes => {
                 self.backend.send(Command::ResetAllChatThemes);
             }
+            Action::PickChatThemeImage { chat, scheme } => {
+                self.backend
+                    .send(Command::PickChatThemeImage { chat, scheme });
+            }
             Action::PickGroupStatusMedia { chat } => {
                 self.group_status_pick_token += 1;
                 let token = self.group_status_pick_token;
