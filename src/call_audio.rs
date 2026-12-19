@@ -196,14 +196,26 @@ impl Converter {
             let magnitude = sample.abs();
             let coeff = if magnitude > *env { 0.002 } else { 0.000_2 };
             *env += (magnitude - *env) * coeff;
-            let target = if *env > 0.02 {
-                (0.22 / *env).clamp(0.5, 2.5)
+            // Louder than before (peer heard us small): a higher
+            // target level and more make-up gain for a quiet mic,
+            // still moving slowly so it never pumps, and a gentler
+            // soft limit so loud moments (a laugh) keep their shape
+            // instead of being squashed flat.
+            let target = if *env > 0.015 {
+                (0.30 / *env).clamp(0.6, 3.2)
             } else {
                 1.0
             };
-            *gain += (target - *gain) * 0.000_5;
+            *gain += (target - *gain) * 0.000_8;
             let out = *sample * *gain;
-            *sample = out / (1.0 + out.abs() * 0.25);
+            // Soft knee above 0.7, bounded under full scale: normal
+            // speech passes untouched, a loud laugh is eased, never
+            // clipped harsh or squashed flat.
+            *sample = if out.abs() <= 0.7 {
+                out
+            } else {
+                out.signum() * (0.7 + 0.3 * ((out.abs() - 0.7) / 0.3).tanh())
+            };
         }
     }
 
@@ -1755,6 +1767,32 @@ mod tests {
             .iter()
             .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
         assert!(peak > 0.99, "peak {peak}");
+    }
+
+    #[test]
+    fn the_leveler_makes_a_quiet_mic_louder_without_clipping() {
+        // A quiet voice at 0.05 amplitude: the peer heard this as
+        // small. After a second of levelling it must be clearly
+        // louder, and a loud stretch must stay under full scale.
+        let mut env = 0.0;
+        let mut gain = 1.0;
+        let mut quiet: Vec<f32> = (0..RATE as usize)
+            .map(|i| (i as f32 * 0.08).sin() * 0.05)
+            .collect();
+        Converter::level(&mut env, &mut gain, &mut quiet);
+        let rms = (quiet[RATE as usize / 2..]
+            .iter()
+            .map(|s| s * s)
+            .sum::<f32>()
+            / (RATE as usize / 2) as f32)
+            .sqrt();
+        assert!(rms > 0.07, "quiet mic still small: rms {rms}");
+        let mut loud = vec![0.9_f32; RATE as usize / 2];
+        Converter::level(&mut env, &mut gain, &mut loud);
+        assert!(
+            loud.iter().all(|s| s.abs() < 1.0),
+            "leveler clipped a loud voice"
+        );
     }
 
     #[test]

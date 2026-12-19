@@ -11170,7 +11170,7 @@ fn context_menu(
 }
 
 /// The bubble color a shared-theme scheme id names, when known.
-fn shared_theme_color(scheme: &str) -> Option<egui::Color32> {
+pub(super) fn shared_theme_color(scheme: &str) -> Option<egui::Color32> {
     let name = scheme.split('@').next().unwrap_or(scheme).to_lowercase();
     let rgb = if name.contains("blue") {
         (37, 99, 235)

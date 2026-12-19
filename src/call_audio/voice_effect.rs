@@ -138,6 +138,10 @@ pub struct Shifter {
     next_grain: f64,
     emitted: u64,
     f0: f32,
+    /// Slow baseline pitch: the voice's ordinary speaking pitch.
+    /// Emotion and laughter move `f0` away from it, and the female
+    /// target follows that movement instead of flattening it.
+    f0_base: f32,
     voiced: f32,
     voiced_target: f32,
     spacing: f64,
@@ -182,6 +186,7 @@ impl Shifter {
             next_grain: 0.0,
             emitted: 0,
             f0: 150.0,
+            f0_base: 0.0,
             voiced: 0.0,
             voiced_target: 0.0,
             spacing: 71.0,
@@ -204,6 +209,7 @@ impl Shifter {
             self.next_grain = self.emitted as f64;
             self.voiced = 0.0;
             self.voiced_target = 0.0;
+            self.f0_base = 0.0;
             self.last = effect;
         }
         if effect == VoiceEffect::Female {
@@ -260,10 +266,22 @@ impl Shifter {
             self.detect_pitch();
         }
         let rate = super::RATE as f64;
-        let target = (f64::from(FEMALE_TARGET_HZ))
-            .clamp(f64::from(self.f0) * 1.05, f64::from(self.f0) * 1.7);
-        // Smooth spacing so pitch updates do not step the grain grid.
-        self.spacing += (rate / target - self.spacing) * 0.25;
+        // Preserve the pitch contour: a fixed target flattened every
+        // rise and fall of emotion and laughter into one robotic
+        // note. The target now rides the voice's movement away from
+        // its own baseline, so a laugh that climbs in pitch climbs
+        // here too, around the chosen character's centre.
+        let contour = if self.f0_base > 0.0 {
+            (self.f0 / self.f0_base).powf(0.9).clamp(0.72, 1.55)
+        } else {
+            1.0
+        };
+        let target = (f64::from(FEMALE_TARGET_HZ * contour))
+            .clamp(160.0, 340.0)
+            .clamp(f64::from(self.f0) * 1.02, f64::from(self.f0) * 1.75);
+        // Smooth spacing so pitch updates do not step the grain grid,
+        // fast enough that a laugh's climb is heard as it happens.
+        self.spacing += (rate / target - self.spacing) * 0.5;
         let spacing = self.spacing;
         let half = spacing.ceil() as i64;
         let end = self.emitted + samples.len() as u64;
@@ -310,7 +328,7 @@ impl Shifter {
             self.acc[slot] = 0.0;
             self.acc_weight[slot] = 0.0;
             let rate = if self.voiced_target > self.voiced {
-                0.02
+                0.035
             } else {
                 0.0015
             };
@@ -405,7 +423,22 @@ impl Shifter {
             // pitch is the detector, not the voice.
             let ratio = found / self.f0;
             if (0.6..=1.7).contains(&ratio) {
-                self.f0 += (found - self.f0) * 0.35;
+                // Track fast enough to follow a laugh's climb.
+                self.f0 += (found - self.f0) * 0.5;
+            }
+            // The baseline is the ordinary speaking pitch: it learns
+            // slowly and only from unremarkable pitch, so an excited
+            // or laughing stretch does not drag it along and erase
+            // the very contour the target is meant to preserve.
+            if self.f0_base <= 0.0 {
+                // Only once the tracked pitch has converged on the
+                // voice: an early subharmonic reading would poison
+                // the baseline and throw the contour to its clamp.
+                if (0.85..=1.18).contains(&(found / self.f0)) {
+                    self.f0_base = found;
+                }
+            } else if (0.7..=1.45).contains(&(found / self.f0_base)) {
+                self.f0_base += (found - self.f0_base) * 0.02;
             }
             self.voiced_target += (1.0 - self.voiced_target) * 0.4;
         } else {
@@ -577,6 +610,36 @@ mod tests {
                 "{effect:?} ran away"
             );
         }
+    }
+
+    #[test]
+    fn female_preserves_the_pitch_contour_of_emotion() {
+        // A voice that climbs as a laugh does: 140 Hz, rising to
+        // 220 Hz. A fixed target flattened this into one robotic
+        // note; the output must climb with the voice.
+        let rate = super::super::RATE as f32;
+        let mut phase = 0.0_f32;
+        let input: Vec<f32> = (0..(rate * 1.8) as usize)
+            .map(|index| {
+                let t = index as f32 / rate;
+                let freq = if t < 0.5 {
+                    140.0
+                } else if t < 1.3 {
+                    140.0 + (t - 0.5) / 0.8 * 80.0
+                } else {
+                    220.0
+                };
+                phase += 2.0 * std::f32::consts::PI * freq / rate;
+                phase.sin() * 0.5
+            })
+            .collect();
+        let out = shifted(&input, VoiceEffect::Female);
+        let early = dominant(&out[(rate * 0.3) as usize..(rate * 0.5) as usize]);
+        let late = dominant(&out[(rate * 1.5) as usize..(rate * 1.75) as usize]);
+        assert!(
+            late > early * 1.2,
+            "contour flattened: early {early} Hz, late {late} Hz"
+        );
     }
 
     #[test]

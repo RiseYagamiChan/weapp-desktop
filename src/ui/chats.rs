@@ -2762,6 +2762,29 @@ fn long_press_preview(
                             ui.make_persistent_id(("chat-preview-scroll", &chat.id)),
                         );
                     }
+                    // The room's own background behind the bubbles:
+                    // the same wallpaper (doodles or custom image),
+                    // tinted by this chat's shared theme when it has
+                    // one, so the preview looks like the room itself.
+                    let mut look = app.wallpaper();
+                    if let Some(scheme) = app.chat_themes.get(&chat.id)
+                        && let Some(color) = conversation::shared_theme_color(scheme)
+                    {
+                        look.color = color.gamma_multiply(if palette.dark { 0.18 } else { 0.12 });
+                        look.image = None;
+                    }
+                    let bubble_bg = look.color;
+                    let bg_rect = Rect::from_min_size(
+                        ui.cursor().min,
+                        vec2(preview_width - 28.0, preview_height - 132.0),
+                    );
+                    crate::wallpaper::paint_rect(ui, bg_rect, &look);
+                    ui.painter().rect_stroke(
+                        bg_rect,
+                        egui::CornerRadius::same(10),
+                        egui::Stroke::new(1.0, palette.outline),
+                        egui::StrokeKind::Inside,
+                    );
                     let scroll = egui::ScrollArea::vertical()
                         .id_salt(("chat-preview-scroll", &chat.id))
                         .max_height(preview_height - 132.0)
@@ -2816,16 +2839,16 @@ fn long_press_preview(
                                 // it clearly stands off it, and ring it
                                 // with an edge that does the same, in
                                 // every theme, custom ones included.
-                                let away = if theme::contrast(card_fill, egui::Color32::WHITE)
-                                    >= theme::contrast(card_fill, egui::Color32::BLACK)
+                                let away = if theme::contrast(bubble_bg, egui::Color32::WHITE)
+                                    >= theme::contrast(bubble_bg, egui::Color32::BLACK)
                                 {
                                     egui::Color32::WHITE
                                 } else {
                                     egui::Color32::BLACK
                                 };
-                                let fill = theme::readable_on(card_fill, base_fill, away, 1.3);
+                                let fill = theme::readable_on(bubble_bg, base_fill, away, 1.3);
                                 let edge = theme::readable_on(
-                                    card_fill,
+                                    bubble_bg,
                                     theme::blend(
                                         palette.outline,
                                         if *from_me { brand_to } else { brand_from },
@@ -2856,7 +2879,10 @@ fn long_press_preview(
                                         id,
                                         picture.as_deref(),
                                     );
-                                    ui.add_space(2.0);
+                                    ui.add_space(9.0);
+                                } else {
+                                    // Room for the bubble's tail.
+                                    ui.add_space(7.0);
                                 }
                                 // Words checked against the lifted fill
                                 // itself, not the palette's panel colours:
@@ -2875,7 +2901,7 @@ fn long_press_preview(
                                     ink,
                                     4.5,
                                 );
-                                Frame::new()
+                                let bubble = Frame::new()
                                     .fill(fill)
                                     .stroke(egui::Stroke::new(1.25, edge))
                                     .corner_radius(egui::CornerRadius::same(
@@ -3056,6 +3082,29 @@ fn long_press_preview(
                                             }
                                         });
                                     });
+                                // The speech-bubble tail, pointing at
+                                // the sender: left for incoming, right
+                                // for our own, at the bubble's top
+                                // corner like WhatsApp's.
+                                let rect = bubble.response.rect;
+                                let tail = if *from_me {
+                                    vec![
+                                        pos2(rect.right() - 2.0, rect.top() + 2.0),
+                                        pos2(rect.right() + 7.0, rect.top() + 2.0),
+                                        pos2(rect.right() - 2.0, rect.top() + 13.0),
+                                    ]
+                                } else {
+                                    vec![
+                                        pos2(rect.left() + 2.0, rect.top() + 2.0),
+                                        pos2(rect.left() - 7.0, rect.top() + 2.0),
+                                        pos2(rect.left() + 2.0, rect.top() + 13.0),
+                                    ]
+                                };
+                                ui.painter().add(egui::Shape::convex_polygon(
+                                    tail,
+                                    fill,
+                                    egui::Stroke::new(1.25, edge),
+                                ));
                             });
                             ui.add_space(4.0);
                         }

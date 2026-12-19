@@ -259,10 +259,14 @@ impl Chain {
                         adaptive_digital: Some(AdaptiveDigital {
                             // Gentler than stock: 20 dB at 6 dB/s pumped
                             // audibly up and down with room noise.
-                            max_gain_db: MAX_GAIN_DB.min(12.0),
-                            initial_gain_db: 6.0,
-                            max_gain_change_db_per_second: 3.0,
-                            headroom_db: 8.0,
+                            // The peer heard the outgoing voice small:
+                            // more make-up gain and less headroom held
+                            // back, changing a touch slower so the
+                            // level stays stable and clear.
+                            max_gain_db: MAX_GAIN_DB.min(15.0),
+                            initial_gain_db: 8.0,
+                            max_gain_change_db_per_second: 2.5,
+                            headroom_db: 5.0,
                             ..AdaptiveDigital::default()
                         }),
                         ..GainController2::default()
