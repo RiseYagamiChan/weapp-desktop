@@ -15,13 +15,13 @@
 //!
 //! Female is the exception, because that shortcut is exactly what made
 //! it chipmunk: a real bright young woman's voice (the character Wynne
-//! picked from samples, median pitch about 229 Hz) is not a man's voice
+//! picked from samples, median pitch about 229 Hz, aimed lower in practice) is not a man's voice
 //! sped up — its pitch sits near 200-230 Hz while its formants, the
 //! throat resonances that carry the character, sit only 14-20% higher
 //! than a man's, the vocal tract being that much shorter. So female
 //! runs TD-PSOLA instead: the pitch is detected and grains are laid at
-//! the target pitch's spacing while each grain is read 17% faster, so
-//! pitch moves to the target and formants move separately by 17%,
+//! the target pitch's spacing while each grain is read 18% faster, so
+//! pitch moves to the target and formants move separately by 18%,
 //! with the chest rumble cut and a little air on top.
 //!
 //! The window is 512 samples (32 ms), so the effect adds about half a
@@ -59,7 +59,7 @@ impl VoiceEffect {
         match self {
             VoiceEffect::Normal => 1.0,
             VoiceEffect::Male => 0.85,
-            VoiceEffect::Female => 1.19,
+            VoiceEffect::Female => 1.18,
             VoiceEffect::Child => 1.35,
         }
     }
@@ -149,14 +149,15 @@ pub struct Shifter {
     chest: f32,
 }
 
-/// Female target pitch: the bright young character Wynne chose
-/// (sample median about 229 Hz), aimed a touch under it so a voice
-/// already near it is not pushed past.
-const FEMALE_TARGET_HZ: f32 = 229.0;
+/// Female target pitch: under the bright young character Wynne chose
+/// (sample median about 229 Hz); at the median itself, with the
+/// emotion contour riding on top, it read as chipmunk in a real
+/// call, so the centre sits lower and the contour supplies the lift.
+const FEMALE_TARGET_HZ: f32 = 200.0;
 /// How far female formants move, separately from pitch: a woman's
 /// vocal tract is about 15-20% shorter, so its resonances sit that
 /// much higher.
-const FEMALE_FORMANT: f64 = 1.19;
+const FEMALE_FORMANT: f64 = 1.18;
 /// Female path delay, samples at 16 kHz (20 ms): room for a grain and
 /// its pitch mark either side of the centre.
 const FEMALE_DELAY: u64 = 192;
@@ -272,13 +273,13 @@ impl Shifter {
         // its own baseline, so a laugh that climbs in pitch climbs
         // here too, around the chosen character's centre.
         let contour = if self.f0_base > 0.0 {
-            (self.f0 / self.f0_base).powf(0.9).clamp(0.72, 1.55)
+            (self.f0 / self.f0_base).powf(0.65).clamp(0.76, 1.28)
         } else {
             1.0
         };
         let target = (f64::from(FEMALE_TARGET_HZ * contour))
-            .clamp(160.0, 340.0)
-            .clamp(f64::from(self.f0) * 1.02, f64::from(self.f0) * 1.75);
+            .clamp(155.0, 265.0)
+            .clamp(f64::from(self.f0) * 1.02, f64::from(self.f0) * 1.55);
         // Smooth spacing so pitch updates do not step the grain grid,
         // fast enough that a laugh's climb is heard as it happens.
         self.spacing += (rate / target - self.spacing) * 0.5;
@@ -349,7 +350,7 @@ impl Shifter {
             // Cut the chest rumble a man's voice carries and a woman's
             // mostly does not, then the usual presence tilt.
             self.chest += 0.047 * (mixed - self.chest);
-            let cut = mixed - 0.7 * self.chest;
+            let cut = mixed - 0.78 * self.chest;
             *sample = self.tilt(cut, VoiceEffect::Female).clamp(-1.0, 1.0);
             self.emitted += 1;
         }
@@ -466,7 +467,7 @@ impl Shifter {
     fn tilt(&mut self, sample: f32, effect: VoiceEffect) -> f32 {
         let (coefficient, amount) = match effect {
             VoiceEffect::Male => (0.40, -0.22),
-            VoiceEffect::Female => (0.22, 0.16),
+            VoiceEffect::Female => (0.18, 0.13),
             VoiceEffect::Child => (0.26, 0.22),
             VoiceEffect::Normal => return sample,
         };
@@ -554,7 +555,7 @@ mod tests {
     fn female_lands_on_the_target_from_a_low_voice() {
         // A low voice at 140 Hz: a fixed factor would land near
         // 167 Hz and read as a man speaking higher; the target is the
-        // bright young character Wynne picked, about 225 Hz.
+        // bright young character Wynne picked, about 200 Hz.
         let input = sine(140.0, 1.0);
         let out = shifted(&input, VoiceEffect::Female);
         let heard = dominant(&out[out.len() / 5..]);
