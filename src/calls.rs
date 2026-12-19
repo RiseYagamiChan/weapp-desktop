@@ -2565,6 +2565,14 @@ impl Call {
     /// An incoming call this side has already picked up, for a test: the offer is spent, the way
     /// [`Call::answer`] leaves it.
     #[cfg(test)]
+    pub(crate) fn test_ended(chat: &str) -> Self {
+        Self {
+            phase: CallPhase::Ended,
+            ..Self::test_snapshot(chat)
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn test_answered(chat: &str) -> Self {
         Self {
             phase: CallPhase::Accepted,

@@ -211,6 +211,17 @@ impl Worker {
     /// is let go first: it is not a call, and it must not refuse every one that follows.
     pub(super) fn call_busy(&mut self) -> bool {
         self.let_lapsed_ring_go();
+        // A call that already reached a terminal phase holds no slot:
+        // left in place it refused every new call at once, so an
+        // incoming offer was auto-rejected and an outgoing one never
+        // placed, even though nothing was up.
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|runtime| !runtime.call.phase().is_live())
+        {
+            self.call = None;
+        }
         if self.call.is_some() {
             log::warn!("[CALL] refusing a new call: one is already up");
             return true;
@@ -1756,6 +1767,19 @@ mod tests {
             .expect("the window hears the ring ended");
         assert_eq!(ended.phase, calls::CallPhase::Failed);
         assert_eq!(ended.outcome, Some(calls::CallOutcome::Missed));
+    }
+
+    /// A finished call left in the slot must not refuse the next
+    /// one: that read as every new call being auto-rejected.
+    #[test]
+    fn a_finished_call_does_not_refuse_the_next_call() {
+        let (mut worker, _, _, _) = super::super::receipt_tests::worker();
+        worker.call = Some(CallRuntime::new(
+            Call::test_ended("5511999999999@s.whatsapp.net"),
+            None,
+        ));
+        assert!(!worker.call_busy(), "a finished call frees the slot");
+        assert!(worker.call.is_none());
     }
 
     /// A second Accept clicked while the first answer was on its way reaches the worker after the

@@ -166,12 +166,25 @@ pub fn notes_declared_version(notes: &str) -> Option<String> {
 /// version's real "Yang baru" list can be read from. `None` for a
 /// version that could not be a plain tag name, so a malformed tag
 /// never turns into a request for some other path.
-fn release_notes_url(version: &str) -> Option<String> {
+/// Every place the same tagged `RELEASE_NOTES.md` can be read from.
+/// One fetch failing used to leave the popup with the generic line
+/// even though the notes existed at the tag, so the check tries the
+/// raw file, then two mirrors of the same tagged file, and only
+/// gives up when all three fail. Each answer still has to declare
+/// the offered version (see `notes_from_fetched`).
+fn release_notes_urls(version: &str) -> Vec<String> {
     let plain = !version.is_empty()
         && version
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    plain.then(|| format!("https://raw.githubusercontent.com/{REPO}/v{version}/RELEASE_NOTES.md"))
+    if !plain {
+        return Vec::new();
+    }
+    vec![
+        format!("https://raw.githubusercontent.com/{REPO}/v{version}/RELEASE_NOTES.md"),
+        format!("https://cdn.jsdelivr.net/gh/{REPO}@v{version}/RELEASE_NOTES.md"),
+        format!("https://api.github.com/repos/{REPO}/contents/RELEASE_NOTES.md?ref=v{version}"),
+    ]
 }
 
 /// Notes from a fetched `RELEASE_NOTES.md`, accepted only when the
@@ -382,32 +395,37 @@ impl Updater {
     /// its bundled fallback or the release-notes link, exactly as
     /// before, and the update itself is never held up by its notes.
     fn fetched_notes(&self, version: &str) -> Vec<String> {
-        let Some(url) = release_notes_url(version) else {
-            return Vec::new();
-        };
-        let fetched = (|| -> anyhow::Result<String> {
-            let mut response = self
-                .client
-                .get(&url)
-                .timeout(Duration::from_secs(10))
-                .send()?
-                .error_for_status()?;
-            // The notes file is a page of bullets; anything far
-            // larger is not it, whatever answered.
-            let mut text = String::new();
-            response
-                .by_ref()
-                .take(256 * 1024)
-                .read_to_string(&mut text)?;
-            Ok(text)
-        })();
-        match fetched {
-            Ok(text) => notes_from_fetched(&text, version),
-            Err(error) => {
-                log::info!("update notes for {version} could not be fetched: {error}");
-                Vec::new()
+        for url in release_notes_urls(version) {
+            let fetched = (|| -> anyhow::Result<String> {
+                let mut response = self
+                    .client
+                    .get(&url)
+                    .header("Accept", "application/vnd.github.raw+json")
+                    .timeout(Duration::from_secs(10))
+                    .send()?
+                    .error_for_status()?;
+                // The notes file is a page of bullets; anything far
+                // larger is not it, whatever answered.
+                let mut text = String::new();
+                response
+                    .by_ref()
+                    .take(256 * 1024)
+                    .read_to_string(&mut text)?;
+                Ok(text)
+            })();
+            match fetched {
+                Ok(text) => {
+                    let notes = notes_from_fetched(&text, version);
+                    if !notes.is_empty() {
+                        return notes;
+                    }
+                }
+                Err(error) => {
+                    log::info!("update notes for {version} could not be fetched: {error}");
+                }
             }
         }
+        Vec::new()
     }
 
     fn latest_release(&self) -> anyhow::Result<Option<Release>> {
@@ -619,15 +637,19 @@ mod tests {
     #[test]
     fn fetched_notes_come_from_the_release_tag() {
         assert_eq!(
-            release_notes_url("0.24.1").as_deref(),
+            release_notes_urls("0.24.1").first().map(String::as_str),
             Some(
                 "https://raw.githubusercontent.com/RiseYagamiChan/weapp-desktop/v0.24.1/RELEASE_NOTES.md"
             )
         );
+        // Mirrors of the same tagged file stand behind the raw one,
+        // so one failed fetch cannot genericise the popup.
+        assert_eq!(release_notes_urls("0.24.1").len(), 3);
         // A version that is not a plain tag name never becomes a path.
-        assert_eq!(release_notes_url(""), None);
-        assert_eq!(release_notes_url("../main"), None);
-        assert_eq!(release_notes_url("0.24.1/RELEASE_NOTES.md"), None);
+        assert!(release_notes_urls("").is_empty());
+        assert!(release_notes_urls("../main").is_empty());
+
+        assert!(release_notes_urls("0.24.1/RELEASE_NOTES.md").is_empty());
     }
 
     /// The fetched file stands in for the generic release body only
