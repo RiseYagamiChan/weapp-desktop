@@ -3742,7 +3742,7 @@ impl App {
             // shared yet: say so, rather than a bare "Unknown" that reads
             // like a stranger or a bug. The worker retries the mapping on
             // every connection, so the real name/number replaces this.
-            None if id.ends_with("@lid") => {
+            None if id.contains("@lid") || id.ends_with(".lid") => {
                 crate::i18n::gettext(self.locale, "Privacy contact").into_owned()
             }
             None => crate::i18n::gettext(self.locale, "Unknown").into_owned(),

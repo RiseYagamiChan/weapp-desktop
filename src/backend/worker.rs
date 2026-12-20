@@ -4495,7 +4495,7 @@ impl Worker {
         };
         let jids: Vec<Jid> = chats
             .into_iter()
-            .filter(|chat| chat.id.ends_with("@lid"))
+            .filter(|chat| chat.id.contains("@lid") || chat.id.ends_with(".lid"))
             .filter(|chat| {
                 !self
                     .lid_to_pn
@@ -4511,9 +4511,41 @@ impl Worker {
         let generation = self.privacy_generation;
         tokio::spawn(async move {
             let mut mappings = Vec::new();
-            for jid in jids {
-                if let Ok(Some(entry)) = client.get_lid_pn_entry(&jid).await {
+            for jid in &jids {
+                if let Ok(Some(entry)) = client.get_lid_pn_entry(jid).await {
                     mappings.push((entry.lid.to_string(), entry.phone_number.to_string()));
+                }
+            }
+            // The library entry is only what it already persisted. A chat
+            // filed from undecryptable phone messages may never have taught
+            // it the pair, so ask the server too: a USync lid query naming
+            // the privacy id answers with its pn_jid beside it.
+            let unresolved: Vec<Jid> = jids
+                .iter()
+                .filter(|jid| !mappings.iter().any(|(lid, _)| lid == &jid.user_base()))
+                .cloned()
+                .collect();
+            if !unresolved.is_empty() {
+                use whatsapp_rust::usync::{
+                    UsyncContext, UsyncMode, UsyncProtocol, UsyncQuery, UsyncUser,
+                };
+                if let Ok(query) = UsyncQuery::new(
+                    UsyncMode::Query,
+                    UsyncContext::Background,
+                    vec![UsyncProtocol::Lid],
+                    unresolved.into_iter().map(UsyncUser::from_jid).collect(),
+                ) {
+                    match client.query_usync(query).await {
+                        Ok(response) => {
+                            for user in &response.users {
+                                if let (Some(id), Some(pn)) = (&user.id, &user.pn_jid) {
+                                    mappings.push((id.user.to_string(), pn.user.to_string()));
+                                }
+                            }
+                            log::info!("lid usync: {} mappings", mappings.len());
+                        }
+                        Err(error) => log::warn!("lid usync failed: {error}"),
+                    }
                 }
             }
             if !mappings.is_empty() {
