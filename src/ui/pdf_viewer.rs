@@ -264,7 +264,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if !viewer.fullscreen {
         let rect = response.response.rect;
         let edge = egui::Rect::from_min_max(
-            egui::pos2(rect.right() - 18.0, rect.top() + 60.0),
+            egui::pos2(rect.right() - 26.0, rect.top() + 60.0),
             egui::pos2(rect.right(), rect.bottom() - 60.0),
         );
         let handle_ui = egui::Ui::new(
@@ -286,10 +286,18 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             palette.secondary.gamma_multiply(0.55)
         };
         let painter = ctx.layer_painter(response.response.layer_id);
+        painter.rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(rect.right() - 13.0, rect.center().y),
+                egui::vec2(14.0, 84.0),
+            ),
+            7,
+            palette.surface,
+        );
         for step in -2..=2 {
             painter.circle_filled(
-                egui::pos2(rect.right() - 9.0, rect.center().y + step as f32 * 14.0),
-                2.6,
+                egui::pos2(rect.right() - 13.0, rect.center().y + step as f32 * 14.0),
+                2.8,
                 colour,
             );
         }
@@ -297,7 +305,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if handle.dragged() {
-            let new_width = (width + handle.drag_delta().x * 2.0)
+            let pointer_x = handle
+                .interact_pointer_pos()
+                .map(|pos| pos.x)
+                .unwrap_or(rect.right());
+            let new_width = ((pointer_x - rect.center().x) * 2.0)
                 .clamp(420.0, (screen.width() - 24.0).max(420.0));
             viewer.panel_width = Some(new_width);
             app.settings.pdf_panel_width = Some(new_width);
@@ -451,6 +463,17 @@ fn show_document(
                         {
                             viewer.tools_open = !viewer.tools_open;
                         }
+                        if theme::soft_button(
+                            ui,
+                            palette,
+                            Some(Icon::Info),
+                            "Detail",
+                            viewer.detail_open,
+                        )
+                        .clicked()
+                        {
+                            viewer.detail_open = !viewer.detail_open;
+                        }
                         if theme::icon_button(
                             ui,
                             if viewer.fullscreen {
@@ -505,6 +528,9 @@ fn show_document(
                     if viewer.tools_open {
                         show_tools(ui, viewer, palette);
                     }
+                    if viewer.detail_open {
+                        show_detail(ui, viewer, palette, pages);
+                    }
                 });
             });
 
@@ -520,8 +546,8 @@ fn show_document(
     let body_height = (height
         - if !header_shown {
             60.0
-        } else if viewer.tools_open {
-            250.0
+        } else if viewer.tools_open || viewer.detail_open {
+            330.0
         } else {
             160.0
         })
@@ -800,12 +826,7 @@ fn show_document(
                     viewer.scroll_offset = [0.0, 0.0];
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    theme::text(
-                        ui,
-                        gettext(locale, "Opened in We-App"),
-                        theme::regular(11.5),
-                        palette.dim,
-                    );
+                    theme::text(ui, "Dibuka di We-App", theme::regular(11.5), palette.dim);
                 });
             });
         });
@@ -933,4 +954,46 @@ fn convert_with_dialog(viewer: &mut crate::pdf::Viewer, source: std::path::PathB
             Ok(format!("Selesai: {}", target.display()))
         });
     }
+}
+
+fn show_detail(
+    ui: &mut egui::Ui,
+    viewer: &crate::pdf::Viewer,
+    palette: &theme::Palette,
+    pages: usize,
+) {
+    let (mut lines, dangerous) = crate::safety::file_report(&viewer.path, &viewer.name);
+    if pages > 0 {
+        lines.push(format!("Halaman: {pages}"));
+    }
+    Frame::new()
+        .fill(if dangerous {
+            palette.danger.gamma_multiply(0.14)
+        } else {
+            palette.surface
+        })
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                theme::text(
+                    ui,
+                    if dangerous {
+                        "BERBAHAYA: jangan dibuka di aplikasi lain / jangan diinstall"
+                    } else {
+                        "Detail file — tidak ditemukan tanda berbahaya"
+                    },
+                    theme::semibold(13.0),
+                    if dangerous {
+                        palette.danger
+                    } else {
+                        palette.accent
+                    },
+                );
+                for line in lines {
+                    theme::text(ui, line, theme::regular(12.0), palette.text);
+                }
+            });
+        });
 }
