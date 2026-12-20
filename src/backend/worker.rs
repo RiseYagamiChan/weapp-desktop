@@ -4518,33 +4518,53 @@ impl Worker {
             }
             // The library entry is only what it already persisted. A chat
             // filed from undecryptable phone messages may never have taught
-            // it the pair, so ask the server too: a USync lid query naming
-            // the privacy id answers with its pn_jid beside it.
+            // it the pair, so ask the server too. The library's contact
+            // lookup is the supported path for a privacy id: it sends the
+            // LID existence query WhatsApp answers with the number beside
+            // it (`pn_jid`), and persists the pair itself. A raw USync lid
+            // protocol query naming the privacy id answered with nothing,
+            // which left the chat "Unknown" across restarts.
             let unresolved: Vec<Jid> = jids
                 .iter()
                 .filter(|jid| !mappings.iter().any(|(lid, _)| lid == &jid.user_base()))
                 .cloned()
                 .collect();
             if !unresolved.is_empty() {
-                use whatsapp_rust::usync::{
-                    UsyncContext, UsyncMode, UsyncProtocol, UsyncQuery, UsyncUser,
-                };
-                if let Ok(query) = UsyncQuery::new(
-                    UsyncMode::Query,
-                    UsyncContext::Background,
-                    vec![UsyncProtocol::Lid],
-                    unresolved.into_iter().map(UsyncUser::from_jid).collect(),
-                ) {
-                    match client.query_usync(query).await {
-                        Ok(response) => {
-                            for user in &response.users {
-                                if let (Some(id), Some(pn)) = (&user.id, &user.pn_jid) {
-                                    mappings.push((id.user.to_string(), pn.user.to_string()));
+                match client.contacts().is_on_whatsapp(&unresolved).await {
+                    Ok(results) => {
+                        for result in &results {
+                            if let Some(pn) = &result.pn_jid {
+                                mappings
+                                    .push((result.jid.user.to_string(), pn.user.to_string()));
+                            }
+                        }
+                        log::info!(
+                            "lid lookup: {} asked, {} mappings",
+                            unresolved.len(),
+                            mappings.len()
+                        );
+                    }
+                    Err(error) => log::warn!("lid lookup failed: {error}"),
+                }
+                // Still unresolved: user info carries the same pair for
+                // accounts whose existence answer omits it.
+                let still: Vec<Jid> = unresolved
+                    .iter()
+                    .filter(|jid| !mappings.iter().any(|(lid, _)| lid == &jid.user_base()))
+                    .cloned()
+                    .collect();
+                if !still.is_empty() {
+                    match client.contacts().get_user_info(&still).await {
+                        Ok(info) => {
+                            for entry in info.values() {
+                                if let Some(pn) = &entry.pn_jid {
+                                    mappings
+                                        .push((entry.jid.user.to_string(), pn.user.to_string()));
                                 }
                             }
-                            log::info!("lid usync: {} mappings", mappings.len());
+                            log::info!("lid user info: {} mappings", mappings.len());
                         }
-                        Err(error) => log::warn!("lid usync failed: {error}"),
+                        Err(error) => log::warn!("lid user info failed: {error}"),
                     }
                 }
             }

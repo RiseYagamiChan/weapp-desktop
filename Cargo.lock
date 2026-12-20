@@ -8981,7 +8981,7 @@ dependencies = [
 
 [[package]]
 name = "we-app"
-version = "0.24.39"
+version = "0.24.40"
 dependencies = [
  "aes 0.9.3",
  "anyhow",

@@ -1,17 +1,13 @@
-# We-App v0.24.39
+# We-App v0.24.40
 
 ## Yang baru
-- Riwayat pencarian chat: pencarian terakhirmu muncul di bawah kolom pencarian, tinggal klik buat mencari lagi, dan bisa dihapus satu-satu atau semuanya.
-- Kirim kontak dari menu lampiran: pilih kontak yang sudah ada, atau isi nama dan nomor sendiri, lalu terkirim sebagai kartu kontak.
-- Menu akun sekarang cukup dari baris akun: klik kanan baris akun untuk membuka akun itu di jendela baru, menyalin nomor, menandai semua chat sudah dibaca, atau keluar dari akun.
+- Tidak ada fitur baru di versi ini, fokusnya perbaikan di bawah.
 
 ## Perbaikan
-- Menu klik kanan baris akun sebelumnya tidak muncul; sekarang tampil dengan benar. Klik kanan foto profil yang lama dihapus supaya tidak dobel.
+- Chat kontak privasi yang masih tampil "Tidak diketahui" sekarang ditanyakan nomornya lewat jalur kontak resmi WhatsApp setiap tersambung, lalu chatnya digabungkan ke chat nomor orang tersebut. Cara lama menanyakannya tidak dijawab server, jadi namanya tidak pernah muncul.
 
 ## What's new
-- Chat search history: recent searches appear under the search field, click to search again, remove one or clear all.
-- Send a contact from the attachment menu: pick a known contact or type a name and number, sent as a contact card.
-- The account menu now lives on the account row: right-click a row to open that account in a new window, copy its number, mark all chats as read, or log out.
+- No new features in this version; it focuses on the fix below.
 
 ## Fixes
-- The account-row right-click menu did not appear before; it shows properly now. The old profile right-click menu is removed so there is only one.
+- Privacy-contact chats still showing "Unknown" now ask WhatsApp for the number through its official contact lookup on every connection, then merge into that person's chat. The old way of asking went unanswered, so the name never appeared.
