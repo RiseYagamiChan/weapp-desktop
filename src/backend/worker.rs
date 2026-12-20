@@ -4701,7 +4701,7 @@ impl Worker {
             .contacts
             .get(id)
             .and_then(|contact| contact.full_name.clone())
-            .filter(|name| !name.is_empty())
+            .filter(|name| !name.is_empty() && !crate::model::is_username_handle(name))
         {
             return name;
         }
@@ -4709,8 +4709,14 @@ impl Worker {
             return crate::util::phone(digits);
         }
         if let Some(name) = push_name
-            .filter(|name| !name.is_empty())
-            .or_else(|| self.contacts.get(id)?.push_name.as_deref())
+            .filter(|name| !name.is_empty() && !crate::model::is_username_handle(name))
+            .or_else(|| {
+                self.contacts
+                    .get(id)?
+                    .push_name
+                    .as_deref()
+                    .filter(|name| !crate::model::is_username_handle(name))
+            })
         {
             return format!("~{name}");
         }
@@ -4718,7 +4724,8 @@ impl Worker {
     }
 
     fn remember_push_name(&mut self, id: &str, push_name: &str) {
-        if push_name.is_empty() || id == self.me() {
+        // A username (`@handle`) must not overwrite the profile name.
+        if push_name.is_empty() || crate::model::is_username_handle(push_name) || id == self.me() {
             return;
         }
         let contact = self
@@ -6016,12 +6023,20 @@ impl Worker {
             self.learn_pair(&lid, &pn);
         }
         let id = self.canonical(&update.jid);
+        // A username (`@handle`) in the name field is not a name and must
+        // not wipe the saved one already known.
+        let username_only = update
+            .action
+            .full_name
+            .as_deref()
+            .or(update.action.first_name.as_deref())
+            .is_some_and(crate::model::is_username_handle);
         let name = update
             .action
             .full_name
             .clone()
             .or_else(|| update.action.first_name.clone())
-            .filter(|name| !name.is_empty());
+            .filter(|name| !name.is_empty() && !crate::model::is_username_handle(name));
         let first_name = update
             .action
             .first_name
@@ -6035,11 +6050,17 @@ impl Worker {
         // This is the phone's address book, so the person is a saved contact.
         let saved = !contact.saved;
         contact.saved = true;
-        if contact.full_name == name && contact.first_name == first_name && !saved {
-            return;
+        if username_only {
+            if !saved {
+                return;
+            }
+        } else {
+            if contact.full_name == name && contact.first_name == first_name && !saved {
+                return;
+            }
+            contact.full_name = name;
+            contact.first_name = first_name;
         }
-        contact.full_name = name;
-        contact.first_name = first_name;
         let contact = contact.clone();
         if let Err(error) = self.archive.upsert_contact(&contact) {
             log::warn!("could not save a contact: {error}");
@@ -7863,7 +7884,10 @@ impl Worker {
                         // A channel may be titled `24-7`; only a direct chat's is a number.
                         let number_only = ChatKind::from_id(&id) == ChatKind::Direct
                             && crate::model::is_number_only(&name);
-                        if contact.full_name.is_none() && !number_only {
+                        if contact.full_name.is_none()
+                            && !number_only
+                            && !crate::model::is_username_handle(&name)
+                        {
                             contact.full_name = Some(name.clone());
                             let contact = contact.clone();
                             let _ = self.archive.upsert_contact(&contact);

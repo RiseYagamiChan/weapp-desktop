@@ -3813,7 +3813,11 @@ impl App {
     /// while it searches, and that lookup walks the whole list.
     fn person_name_of(&self, id: &str, hint: Option<&str>, chat: Option<&Chat>) -> String {
         let contact = self.contacts.get(id);
-        let present = |name: Option<&str>| name.filter(|name| !name.is_empty()).map(str::to_owned);
+        // A username (`@handle`) never stands in for the person's name.
+        let present = |name: Option<&str>| {
+            name.filter(|name| !name.is_empty() && !crate::model::is_username_handle(name))
+                .map(str::to_owned)
+        };
         let saved = present(contact.and_then(|contact| contact.full_name.as_deref()));
         let called = present(contact.and_then(|contact| contact.push_name.as_deref()))
             .or_else(|| present(hint));
@@ -3849,6 +3853,7 @@ impl App {
         if let Some(chat) = chat.or_else(|| self.chat(id))
             && !chat.name.is_empty()
             && !number_only(&chat.name)
+            && !crate::model::is_username_handle(&chat.name)
         {
             return chat.name.clone();
         }

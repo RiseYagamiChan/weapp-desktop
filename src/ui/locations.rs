@@ -145,7 +145,19 @@ pub fn send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         .contacts
         .values()
         .filter_map(|contact| {
-            let name = contact.display_name()?.to_owned();
+            // The contact's name, never their username (`@handle`): fall
+            // back to the name their chat carries when only a username
+            // was filed for them.
+            let name = contact
+                .display_name()
+                .map(str::to_owned)
+                .or_else(|| {
+                    app.chat(&contact.id).map(|chat| chat.name.clone()).filter(|name| {
+                        !name.trim().is_empty()
+                            && !crate::model::is_username_handle(name)
+                            && !crate::model::is_number_only(name)
+                    })
+                })?;
             let phone: String = contact.id.chars().take_while(|c| c.is_ascii_digit()).collect();
             if phone.is_empty() {
                 return None;

@@ -632,6 +632,24 @@ pub fn is_number_only(name: &str) -> bool {
             .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '(' | ')' | '-' | '\u{2219}'))
 }
 
+/// Whether a name is a WhatsApp username in its display form (`@handle`):
+/// an identity, not the name the person is saved or known by. History sync
+/// and push names can carry it where a name belongs, and showing it in
+/// place of the contact's name reads as detecting the username instead.
+pub fn is_username_handle(name: &str) -> bool {
+    let Some(handle) = name.trim().strip_prefix('@') else {
+        return false;
+    };
+    (3..=35).contains(&handle.chars().count())
+        && handle.chars().any(|c| c.is_ascii_lowercase())
+        && handle
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_'))
+        && !handle.starts_with('.')
+        && !handle.ends_with('.')
+        && !handle.contains("..")
+}
+
 /// Whether `id` is an AI bot's chat (Meta AI, or an agent such as Muse).
 pub fn is_bot(id: &str) -> bool {
     id.rsplit_once('@')
@@ -2392,15 +2410,19 @@ pub struct Contact {
 
 impl Contact {
     pub fn display_name(&self) -> Option<&str> {
-        self.full_name
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .or(self.push_name.as_deref().filter(|name| !name.is_empty()))
+        // A username (`@handle`) is not the contact's name: skip it so the
+        // saved or profile name shows, in the send-contact list above all.
+        fn named<'a>(name: Option<&'a str>) -> Option<&'a str> {
+            name.filter(|name| !name.is_empty() && !is_username_handle(name))
+        }
+        named(self.full_name.as_deref()).or_else(|| named(self.push_name.as_deref()))
     }
 
     /// The saved first name, when the address-book entry has one.
     pub fn first_name(&self) -> Option<&str> {
-        self.full_name.as_deref().filter(|name| !name.is_empty())?;
+        self.full_name
+            .as_deref()
+            .filter(|name| !name.is_empty() && !is_username_handle(name))?;
         self.first_name
             .as_deref()
             .map(str::trim)
@@ -2409,12 +2431,16 @@ impl Contact {
 
     /// WhatsApp display name: address-book name or `~`-prefixed push name.
     pub fn label(&self) -> Option<String> {
-        if let Some(name) = self.full_name.as_deref().filter(|name| !name.is_empty()) {
+        if let Some(name) = self
+            .full_name
+            .as_deref()
+            .filter(|name| !name.is_empty() && !is_username_handle(name))
+        {
             return Some(name.to_owned());
         }
         self.push_name
             .as_deref()
-            .filter(|name| !name.is_empty())
+            .filter(|name| !name.is_empty() && !is_username_handle(name))
             .map(|name| format!("~{name}"))
     }
 }
@@ -5523,5 +5549,28 @@ mod tests {
         assert_eq!(listed.links.len(), MEDIA_LIST_LIMIT, "cut to what is shown");
         assert!(listed.links_truncated, "600 addresses do not fit");
         assert!(!listed.media_truncated && !listed.docs_truncated);
+    }
+
+    #[test]
+    fn a_username_never_stands_in_for_a_contact_name() {
+        assert!(is_username_handle("@ryhnz"));
+        assert!(is_username_handle("@lth.feee"));
+        assert!(!is_username_handle("ryhn"));
+        assert!(!is_username_handle("@Rizki Pratama"));
+        assert!(!is_username_handle("@all"));
+        let contact = Contact {
+            id: "6285156822270@s.whatsapp.net".into(),
+            full_name: Some("@ryhnz".into()),
+            push_name: Some("ryhn".into()),
+            ..Contact::default()
+        };
+        assert_eq!(contact.display_name(), Some("ryhn"));
+        assert_eq!(contact.label().as_deref(), Some("~ryhn"));
+        let username_only = Contact {
+            full_name: Some("@lth.feee".into()),
+            push_name: Some("@lth.feee".into()),
+            ..contact
+        };
+        assert_eq!(username_only.display_name(), None);
     }
 }

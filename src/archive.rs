@@ -3618,7 +3618,7 @@ impl Archive {
                         id: row.get(0)?,
                         full_name: saved_name(row.get(1)?),
                         first_name: row.get(2)?,
-                        push_name: row.get(3)?,
+                        push_name: saved_name(row.get(3)?),
                         saved: row.get::<_, i64>(4)? != 0,
                     })
                 },
@@ -3635,7 +3635,7 @@ impl Archive {
                 id: row.get(0)?,
                 full_name: saved_name(row.get(1)?),
                 first_name: row.get(2)?,
-                push_name: row.get(3)?,
+                push_name: saved_name(row.get(3)?),
                 saved: row.get::<_, i64>(4)? != 0,
             })
         })?;
@@ -4224,7 +4224,11 @@ impl Archive {
 /// A stored saved name, unless it is only a phone number: history once filed
 /// WhatsApp's masked number (`+55∙∙∙∙∙∙∙∙12`) as one, hiding the profile name.
 fn saved_name(name: Option<String>) -> Option<String> {
-    name.filter(|name| !crate::model::is_number_only(name))
+    // A stored username (`@handle`) is not a saved name either: rows filed
+    // before usernames were told apart read back without it.
+    name.filter(|name| {
+        !crate::model::is_number_only(name) && !crate::model::is_username_handle(name)
+    })
 }
 
 /// The file a status post downloads: its picture or its video.
