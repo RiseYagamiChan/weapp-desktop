@@ -1573,14 +1573,12 @@ fn viewer_panel(
                                         theme::medium(14.0),
                                         palette.text,
                                     );
-                                    if viewer.views > 1 {
-                                        widgets::rich_text(
-                                            ui,
-                                            &format!("{}x", viewer.views),
-                                            theme::medium(12.0),
-                                            palette.accent,
-                                        );
-                                    }
+                                    widgets::rich_text(
+                                        ui,
+                                        &format!("{}x dilihat", viewer.views.max(1)),
+                                        theme::medium(12.0),
+                                        palette.accent,
+                                    );
                                 });
                                 widgets::rich_text(
                                     ui,

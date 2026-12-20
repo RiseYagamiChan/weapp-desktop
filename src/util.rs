@@ -239,12 +239,9 @@ pub fn today() -> Date {
 
 /// Whether the system shows times on a 12-hour clock. Read once per run.
 pub fn twelve_hour_clock() -> bool {
-    #[cfg(test)]
-    if let Some(clock) = fixed_clock::get() {
-        return clock.twelve_hour;
-    }
-    static TWELVE_HOUR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TWELVE_HOUR.get_or_init(clock_preference::twelve_hour)
+    // Wynne asked for 24-hour times everywhere, no AM/PM, whatever
+    // the system clock preference says.
+    false
 }
 
 /// Whether a time pattern uses a 12-hour hour field. Windows patterns spell

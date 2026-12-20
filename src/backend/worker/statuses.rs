@@ -252,9 +252,36 @@ impl Worker {
                                     })
                                 })
                         })
-                        .collect()
+                        .collect::<Vec<_>>()
                 })
                 .unwrap_or_default()
+        };
+        // Fallback: some clients tag the group only in mentioned_jid,
+        // or send a group mention with no subject/jid we can name.
+        // Either way it is a group-tagged status, never personal.
+        let tagged_groups: Vec<String> = if group.is_some() || !tagged_groups.is_empty() {
+            tagged_groups
+        } else if let Some(context) = context_of(message.base_message()) {
+            let mut names: Vec<String> = context
+                .mentioned_jid
+                .iter()
+                .filter(|jid| jid.ends_with("@g.us"))
+                .map(|jid| {
+                    self.archive
+                        .chat(jid)
+                        .ok()
+                        .flatten()
+                        .map(|chat| chat.name)
+                        .filter(|name| !name.trim().is_empty())
+                        .unwrap_or_else(|| jid.clone())
+                })
+                .collect();
+            if names.is_empty() && !context.group_mentions.is_empty() {
+                names.push("Grup".to_owned());
+            }
+            names
+        } else {
+            Vec::new()
         };
         let status = StatusUpdate {
             id: info.id.to_string(),
