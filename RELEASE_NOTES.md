@@ -1,15 +1,21 @@
-# We-App v0.24.37
+# We-App v0.24.38
 
 ## Yang baru
-- Popup update nggak telat lagi: pengecekan jalan pas aplikasi dibuka walau WhatsApp masih menyambung, dan aplikasi bangun sendiri buat ngecek berkala
-- Menu pesan ada "Lihat N balasan" kalau pesan itu ada balasannya, klik buat lihat semua balasannya
-- Klik kanan foto profil akun: buka di jendela baru, salin nomor telepon, tandai semua chat sudah dibaca, keluar dari akun
-- Chat kontak privasi yang masih "Tidak diketahui": nomornya sekarang ditanyakan ke server WhatsApp tiap menyambung, chat-nya menyatu ke chat nomor orangnya
-- Tema Discord bubble chat-nya tipis, nggak polos lagi biar nggak pusing
+- Lihat balasan: pesan yang punya balasan kini bisa dibuka sebagai ruang diskusi, lengkap dengan bubble, foto profil, jam, dan kolom balas. Tekan Esc atau tombol kembali untuk keluar.
+- Klik kanan foto profil akun untuk membuka jendela baru, menyalin nomor, menandai semua chat sudah dibaca, atau keluar dari akun.
+- Tema Discord kini memakai bubble tipis agar percakapan lebih mudah dibaca.
+
+## Perbaikan
+- Popup update muncul tepat waktu dan menampilkan catatan rilis aslinya, bukan teks generik.
+- Chat kontak privasi yang masih tampil "Tidak diketahui" kini dicarikan nomornya ke WhatsApp setiap tersambung, lalu digabungkan ke chat orang tersebut.
+- Menghapus spasi di antara format teks dan emoji pada caption tidak lagi membuat aplikasi tertutup.
 
 ## What's new
-- Update popup no longer delayed: checks run on open even while WhatsApp is connecting, with a wake schedule
-- Message menu shows "View N replies" when a message has replies
-- Right-click your profile: open in new window, copy phone number, mark all chats as read, log out
-- Privacy-contact chats still showing "Unknown" now ask WhatsApp for the number on every connection and merge into that person's chat
-- Discord theme gets a subtle message bubble
+- View replies opens a discussion room with bubbles, avatars, times and a reply composer; Esc or back exits.
+- Right-click your profile for a new window, copy number, mark all read, or log out.
+- Discord theme gets a subtle bubble.
+
+## Fixes
+- The update popup arrives on time with the real release notes.
+- Privacy-contact chats still showing "Unknown" are resolved and merged.
+- Deleting the space between formatted text and an emoji in a caption no longer closes the app.

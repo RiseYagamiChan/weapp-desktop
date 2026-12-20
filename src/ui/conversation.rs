@@ -4372,64 +4372,126 @@ fn replies_panel_id() -> egui::Id {
     egui::Id::unique("replies-panel")
 }
 
-/// Every loaded reply to one message, newest last; clicking one jumps to
-/// it in the chat. Only replies already loaded can list, as with search.
+/// Discussion focus: the room becomes the original message plus every
+/// loaded reply to it, as proper bubbles with avatar, name and time,
+/// a composer that replies to the original, and a back button on top.
+/// Esc or the back button returns to the room.
 fn replies_panel(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let Some(panel) = ctx.data(|data| data.get_temp::<RepliesPanel>(replies_panel_id())) else {
         return;
     };
-    if app.open_chat.as_deref() != Some(panel.chat.as_str()) {
+    if app.open_chat.as_deref() != Some(panel.chat.as_str())
+        || ui.input(|input| input.key_pressed(egui::Key::Escape))
+    {
         ctx.data_mut(|data| data.remove::<RepliesPanel>(replies_panel_id()));
         return;
     }
-    let replies: Vec<(String, String, String, i64)> = app
+    type Row = (String, String, String, String, i64, bool);
+    let (original, replies): (Option<Row>, Vec<Row>) = app
         .conversations
         .get(&panel.chat)
         .map(|conversation| {
-            conversation
-                .messages
-                .iter()
-                .filter(|m| m.quoted.as_ref().is_some_and(|q| q.id == panel.message))
-                .map(|m| {
-                    let who = if m.from_me {
-                        crate::i18n::gettext(app.locale, "You").into_owned()
-                    } else {
-                        app.display_name_or(&m.sender, m.sender_name.as_deref())
-                    };
-                    (m.id.clone(), who, m.summary_in(app.locale), m.timestamp)
-                })
-                .collect()
+            let row = |m: &Message| {
+                let who = if m.from_me {
+                    crate::i18n::gettext(app.locale, "You").into_owned()
+                } else {
+                    app.display_name_or(&m.sender, m.sender_name.as_deref())
+                };
+                (m.id.clone(), m.sender.clone(), who, m.summary_in(app.locale), m.timestamp, m.from_me)
+            };
+            (
+                conversation.messages.iter().find(|m| m.id == panel.message).map(row),
+                conversation
+                    .messages
+                    .iter()
+                    .filter(|m| m.quoted.as_ref().is_some_and(|q| q.id == panel.message))
+                    .map(row)
+                    .collect(),
+            )
         })
         .unwrap_or_default();
     let palette = app.palette;
-    let mut open = true;
-    egui::Window::new(
-        crate::i18n::ngettext(app.locale, "View {count} reply", "View {count} replies", replies.len() as u32)
-            .replace("{count}", &replies.len().to_string()),
-    )
-    .id(replies_panel_id().with("window"))
-    .open(&mut open)
-    .collapsible(false)
-    .resizable(true)
-    .default_width(360.0)
-    .frame(widgets::menu_frame(&palette))
-    .show(&ctx, |ui| {
-        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-            for (id, who, summary, _at) in &replies {
-                let label = format!("{who}: {summary}");
-                if ui.add(egui::Button::new(label).frame(false)).clicked() {
-                    app.actions.push(Action::OpenMessage {
-                        chat: panel.chat.clone(),
-                        message: id.clone(),
+    let rect = ui.max_rect();
+    let mut close = false;
+    let mut send: Option<String> = None;
+    egui::Area::new(replies_panel_id().with("discussion"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(&ctx, |ui| {
+            ui.set_width(rect.width());
+            ui.set_height(rect.height());
+            egui::Frame::new().fill(palette.chat).inner_margin(Margin::same(14)).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if theme::icon_button(ui, Icon::ArrowLeft, 20.0, palette.text, palette.accent,
+                        &crate::i18n::gettext(app.locale, "Back")).clicked() {
+                        close = true;
+                    }
+                    theme::text(ui, crate::i18n::ngettext(app.locale, "View {count} reply", "View {count} replies", replies.len() as u32)
+                        .replace("{count}", &replies.len().to_string()), theme::semibold(16.0), palette.text);
+                });
+                ui.add_space(10.0);
+                let bubble = |ui: &mut egui::Ui, row: &Row, app: &mut App| {
+                    let (_id, sender, who, summary, at, from_me) = row;
+                    ui.horizontal_top(|ui| {
+                        if !from_me {
+                            let picture = app.avatar(sender);
+                            let (arect, _) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
+                            widgets::paint_avatar(ui, &palette, arect, who, sender, picture.as_deref());
+                        } else {
+                            ui.add_space(42.0);
+                        }
+                        egui::Frame::new()
+                            .fill(if *from_me { palette.bubble_out } else { palette.bubble_in })
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.set_max_width((rect.width() * 0.62).max(220.0));
+                                theme::text(ui, who, theme::semibold(13.0), palette.accent);
+                                ui.add(egui::Label::new(egui::RichText::new(summary).font(theme::regular(14.5)).color(palette.text)).wrap());
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    theme::text(ui, crate::util::clock(*at), theme::regular(11.0), palette.secondary);
+                                });
+                            });
                     });
-                    ctx.data_mut(|data| data.remove::<RepliesPanel>(replies_panel_id()));
-                }
-                ui.separator();
-            }
+                    ui.add_space(8.0);
+                };
+                egui::ScrollArea::vertical().max_height((rect.height() - 170.0).max(160.0)).show(ui, |ui| {
+                    if let Some(row) = &original {
+                        bubble(ui, row, app);
+                        ui.separator();
+                        ui.add_space(8.0);
+                    }
+                    for row in &replies {
+                        bubble(ui, row, app);
+                    }
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let draft_id = replies_panel_id().with("draft");
+                    let mut draft = ctx.data(|data| data.get_temp::<String>(draft_id)).unwrap_or_default();
+                    let field = ui.add(egui::TextEdit::singleline(&mut draft)
+                        .hint_text(crate::i18n::gettext(app.locale, "Reply").into_owned())
+                        .desired_width((rect.width() - 110.0).max(160.0)));
+                    let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    ctx.data_mut(|data| data.insert_temp(draft_id, draft.clone()));
+                    if (ui.button(crate::i18n::gettext(app.locale, "Send")).clicked() || enter)
+                        && !draft.trim().is_empty() {
+                        send = Some(draft);
+                        ctx.data_mut(|data| data.remove::<String>(draft_id));
+                    }
+                });
+            });
         });
-    });
-    if !open || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+    if let Some(text) = send {
+        app.actions.push(Action::SendText {
+            chat: panel.chat.clone(),
+            text,
+            quoting: Some(crate::model::ReplyTarget { id: panel.message.clone(), chat: None }),
+            view_once: false,
+        });
+    }
+    if close {
         ctx.data_mut(|data| data.remove::<RepliesPanel>(replies_panel_id()));
     }
 }
@@ -17250,7 +17312,7 @@ mod tests {
     fn backspacing_formatted_emoji_never_panics() {
         let palette = crate::theme::Palette::dark();
         let base = egui::TextFormat::simple(theme::regular(BODY_SIZE), palette.text);
-        let full = "*halo \u{1f600}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{1f1ee}\u{1f1e9} \u{1f44d}\u{1f3fd} _miring \u{2764}\u{fe0f}_ dunia*";
+        let full = "*TESTER* \u{1f389} *halo \u{1f600}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{1f1ee}\u{1f1e9} \u{1f44d}\u{1f3fd} _miring \u{2764}\u{fe0f}_ dunia*";
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             // Every prefix (backspace from the end) and every single-char

@@ -145,8 +145,15 @@ pub fn layout_editor_styled(
         }
     }
     job.sections = sections;
-    let galley = fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)));
-    (galley, clusters)
+    // A styled range ending right where an emoji cluster begins (deleting
+    // the space between "*TESTER*" and a party emoji) must never take the
+    // app down with the layout: fall back to the plain editor layout.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)))
+    })) {
+        Ok(galley) => (galley, clusters),
+        Err(_) => layout_editor(ui, text, format, wrap, multiline),
+    }
 }
 
 /// Places each line of `galley` in visual order and records logical caret

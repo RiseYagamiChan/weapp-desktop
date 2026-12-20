@@ -123,7 +123,7 @@ pub fn notes_from_body(body: &str) -> Vec<String> {
             .by_ref()
             .skip_while(|line| !heading(line))
             .skip(1)
-            .take_while(|line| !line.trim_start().starts_with('#'))
+            .take_while(|line| !line.trim().trim_start_matches('#').trim().to_lowercase().starts_with("what"))
             .collect()
     } else {
         lines.collect()
@@ -184,6 +184,9 @@ fn release_notes_urls(version: &str) -> Vec<String> {
         format!("https://raw.githubusercontent.com/{REPO}/v{version}/RELEASE_NOTES.md"),
         format!("https://cdn.jsdelivr.net/gh/{REPO}@v{version}/RELEASE_NOTES.md"),
         format!("https://api.github.com/repos/{REPO}/contents/RELEASE_NOTES.md?ref=v{version}"),
+        // The download portal embeds the same changelog; it is updated
+        // with every release and reachable when GitHub raw is not.
+        "https://we-app.wadezig.web.id/".to_owned(),
     ]
 }
 
@@ -198,6 +201,31 @@ fn notes_from_fetched(fetched: &str, version: &str) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// Notes embedded in the download portal's changelog array:
+/// `['v0.24.37','Terbaru','Latest', ['line','line'], ['en',...]]`.
+/// The Indonesian list is the first bracketed list after the version.
+fn notes_from_portal(page: &str, version: &str) -> Vec<String> {
+    let needle = format!("['v{version}'");
+    let Some(at) = page.find(&needle) else {
+        return Vec::new();
+    };
+    let rest = &page[at..];
+    // Skip the version/badge strings, take the first nested list.
+    let Some(open) = rest.find("\n [") else {
+        return Vec::new();
+    };
+    let list = &rest[open + 3..];
+    let Some(close) = list.find(']') else {
+        return Vec::new();
+    };
+    list[..close]
+        .split("','")
+        .map(|line| line.trim().trim_matches('\'').trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .take(20)
+        .collect()
 }
 
 /// Where an update comes from. Only GitHub exists; the type stays so
@@ -398,33 +426,38 @@ impl Updater {
     /// its bundled fallback or the release-notes link, exactly as
     /// before, and the update itself is never held up by its notes.
     fn fetched_notes(&self, version: &str) -> Vec<String> {
-        for url in release_notes_urls(version) {
-            let fetched = (|| -> anyhow::Result<String> {
-                let mut response = self
-                    .client
-                    .get(&url)
-                    .header("Accept", "application/vnd.github.raw+json")
-                    .timeout(Duration::from_secs(10))
-                    .send()?
-                    .error_for_status()?;
-                // The notes file is a page of bullets; anything far
-                // larger is not it, whatever answered.
-                let mut text = String::new();
-                response
-                    .by_ref()
-                    .take(256 * 1024)
-                    .read_to_string(&mut text)?;
-                Ok(text)
-            })();
-            match fetched {
-                Ok(text) => {
-                    let notes = notes_from_fetched(&text, version);
-                    if !notes.is_empty() {
-                        return notes;
+        // Two rounds: one dropped connection used to genericise the
+        // popup even though the notes existed at the tag.
+        for _round in 0..2 {
+            for url in release_notes_urls(version) {
+                let fetched = (|| -> anyhow::Result<String> {
+                    let mut request = self.client.get(&url).timeout(Duration::from_secs(15));
+                    if url.contains("api.github.com") {
+                        request = request.header("Accept", "application/vnd.github.raw+json");
                     }
-                }
-                Err(error) => {
-                    log::info!("update notes for {version} could not be fetched: {error}");
+                    let mut response = request.send()?.error_for_status()?;
+                    let mut text = String::new();
+                    response
+                        .by_ref()
+                        .take(1024 * 1024)
+                        .read_to_string(&mut text)?;
+                    Ok(text)
+                })();
+                match fetched {
+                    Ok(text) => {
+                        let notes = notes_from_fetched(&text, version);
+                        let notes = if notes.is_empty() {
+                            notes_from_portal(&text, version)
+                        } else {
+                            notes
+                        };
+                        if !notes.is_empty() {
+                            return notes;
+                        }
+                    }
+                    Err(error) => {
+                        log::info!("update notes for {version} could not be fetched: {error}");
+                    }
                 }
             }
         }
@@ -794,7 +827,7 @@ mod tests {
         );
         // Mirrors of the same tagged file stand behind the raw one,
         // so one failed fetch cannot genericise the popup.
-        assert_eq!(release_notes_urls("0.24.1").len(), 3);
+        assert_eq!(release_notes_urls("0.24.1").len(), 4);
         // A version that is not a plain tag name never becomes a path.
         assert!(release_notes_urls("").is_empty());
         assert!(release_notes_urls("../main").is_empty());
