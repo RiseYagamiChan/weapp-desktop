@@ -1,16 +1,11 @@
-# We-App v0.24.31
+# We-App v0.24.32
 
 ## Yang baru
-- Tombol Detail di penampil PDF sekarang beneran tampil: nama/jenis/ukuran/halaman/hash + cek keamanan file berbahaya/APK menyamar
-- Lebar panel PDF: grip titik di tepi kanan lebih kelihatan dan drag-nya mengikuti posisi mouse, tersimpan
-- Footer PDF jadi "Dibuka di We-App"
-- Penonton status: tiap penonton kelihatan berapa kali dilihat, termasuk 1x
 - Penonton status yang paling baru di atas
-- Jam di semua tempat format 24 jam, nggak ada AM/PM lagi
-- Label status tag grup diperbaiki, nggak tampil sebagai status pribadi lagi
+- Fullscreen PDF: tombol kanan atas nggak nabrak tombol jendela lagi, bar bawah lebih rapi ada nomor halaman
+- Esc di fullscreen keluar fullscreen dulu, Esc lagi baru nutup penampil
 
 ## What's new
-- The PDF viewer's Detail button now actually shows, with the dangerous-file safety check
-- PDF panel width grip is visible and follows the mouse, persists
-- Status viewers each show how many times they viewed, including 1x
-- Times everywhere are 24-hour, no AM/PM
+- Most recent status viewers on top
+- PDF fullscreen top-right buttons no longer collide with window buttons, tidier bottom bar
+- Esc exits fullscreen first, then closes the viewer

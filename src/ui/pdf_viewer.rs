@@ -162,7 +162,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             }
             match key {
                 egui::Key::Escape => {
-                    close = true;
+                    if viewer.fullscreen {
+                        viewer.fullscreen = false;
+                    } else {
+                        close = true;
+                    }
                     false
                 }
                 egui::Key::ArrowRight | egui::Key::PageDown => {
@@ -363,7 +367,19 @@ fn show_document(
                 sw: 0,
                 se: 0,
             })
-            .inner_margin(Margin::symmetric(14, 10))
+            .inner_margin({
+                let room = if viewer.fullscreen {
+                    super::caption_room(ui.ctx(), ui.max_rect(), 320.0)
+                } else {
+                    super::CaptionRoom::default()
+                };
+                Margin {
+                    left: 14 + room.left as i8,
+                    right: 14 + room.right as i8,
+                    top: 10 + room.top as i8,
+                    bottom: 10,
+                }
+            })
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -825,8 +841,18 @@ fn show_document(
                     viewer.selection = None;
                     viewer.scroll_offset = [0.0, 0.0];
                 }
+                if pages > 0 {
+                    theme::text(
+                        ui,
+                        format!("{} / {}", viewer.page + 1, pages),
+                        theme::medium(12.0),
+                        palette.secondary,
+                    );
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    theme::text(ui, "Dibuka di We-App", theme::regular(11.5), palette.dim);
+                    if width > 560.0 {
+                        theme::text(ui, "Dibuka di We-App", theme::regular(11.5), palette.dim);
+                    }
                 });
             });
         });
