@@ -2828,8 +2828,12 @@ impl App {
 
     /// Announces an unseen incoming message: We-App's own toast when
     /// custom notifications are on and the window exists to hang it on,
-    /// the desktop's notification otherwise. Hidden in the tray there is
-    /// no window, so those still go to the desktop and nothing is lost.
+    /// the desktop's notification otherwise. Minimized still counts:
+    /// the toast overlay is its own window, and routing a minimized
+    /// window to the desktop left Wynne with no notification on
+    /// screen at all when Windows held the native one back. Hidden
+    /// in the tray there is no window, so those still go to the
+    /// desktop and nothing is lost.
     fn maybe_notify(&mut self, chat_id: &str, message: &Message) {
         if !self.account().settings.notifications || self.power.conditions().display_off {
             return;
@@ -2906,7 +2910,7 @@ impl App {
         } else {
             notification_sound(&self.settings, None, is_group, false)
         };
-        if self.settings.custom_notifications && !self.window_hidden && !self.window_minimized {
+        if self.settings.custom_notifications && !self.window_hidden {
             // Prefer the chat picture, then the sender picture. Cached
             // files work before the chat list loads; new requests help
             // later toasts.
@@ -12499,6 +12503,15 @@ impl App {
         self.hold_media();
         self.follow_receipts();
         self.sync_badge();
+        // The toast overlay is drawn here, in the logic pass, not in
+        // the window's own drawing: a minimized or covered window
+        // may not draw for a long while, and its toasts must still
+        // reach the screen. Hidden in the tray there is no window
+        // to hang the overlay on, and messages there already went
+        // to the desktop's notifications.
+        if !self.window_hidden {
+            crate::ui::toast::show(self, ctx);
+        }
     }
 
     /// Forgets remembered profile pictures whose file is gone, in every
@@ -31608,8 +31621,12 @@ mod app_lock_tests {
         app.window_hidden = false;
         app.window_minimized = true;
         app.maybe_notify(CHAT, &message);
-        assert_eq!(app.notifications.shown.len(), 2, "minimized falls back");
-        assert_eq!(app.notification_toasts.items.len(), 1);
+        assert_eq!(
+            app.notifications.shown.len(),
+            1,
+            "minimized still toasts: the overlay is its own window"
+        );
+        assert_eq!(app.notification_toasts.items.len(), 2);
     }
 
     /// A group mention's toast carries the "@" badge and the mention

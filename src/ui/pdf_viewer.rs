@@ -100,9 +100,20 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     } else {
         0.0
     };
-    let width = (screen.width() - 48.0).clamp(320.0, 820.0 + panel_room);
+    let width = if viewer.fullscreen {
+        screen.width()
+    } else {
+        viewer
+            .panel_width
+            .unwrap_or(820.0 + panel_room)
+            .clamp(420.0, (screen.width() - 24.0).max(420.0))
+    };
     let doc_width = (width - panel_room).max(300.0);
-    let height = (screen.height() - 64.0).clamp(320.0, 980.0);
+    let height = if viewer.fullscreen {
+        screen.height()
+    } else {
+        (screen.height() - 64.0).clamp(320.0, 980.0)
+    };
     let mut actions: Vec<Action> = Vec::new();
     let mut close = false;
 
@@ -243,6 +254,36 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
+    // Drag the floating panel's right edge to customise its width
+    // (the panel/page width, not the page zoom).
+    if !viewer.fullscreen {
+        let rect = response.response.rect;
+        let edge = egui::Rect::from_min_max(
+            egui::pos2(rect.right() - 5.0, rect.top()),
+            egui::pos2(rect.right() + 5.0, rect.bottom()),
+        );
+        let handle_ui = egui::Ui::new(
+            ctx.clone(),
+            egui::Id::unique("pdf-resize"),
+            egui::UiBuilder::new().max_rect(edge),
+        );
+        let handle = Some(handle_ui.interact(
+            edge,
+            egui::Id::unique("pdf-resize-handle"),
+            egui::Sense::drag(),
+        ));
+        if let Some(handle) = handle {
+            if handle.hovered() || handle.dragged() {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if handle.dragged() {
+                viewer.panel_width = Some(
+                    (width + handle.drag_delta().x * 2.0)
+                        .clamp(420.0, (screen.width() - 24.0).max(420.0)),
+                );
+            }
+        }
+    }
     if response.should_close() {
         close = true;
     }
@@ -267,7 +308,9 @@ fn show_document(
     actions: &mut Vec<Action>,
     close: &mut bool,
 ) {
-    // Header: the file, its page, and what can be done with it.
+    // Header, two tidy rows: title (wraps, never cut off) + close,
+    // then every action button, so nothing collides however long
+    // the file name is.
     Frame::new()
         .fill(if web {
             palette.accent.gamma_multiply(0.10)
@@ -282,50 +325,78 @@ fn show_document(
         })
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (tile, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(34.0), egui::Sense::hover());
-                ui.painter().circle_filled(
-                    tile.center(),
-                    17.0,
-                    palette.accent.gamma_multiply(0.16),
-                );
-                theme::paint_icon(ui, Icon::FileText, tile, 18.0, palette.accent);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.set_max_width((width - 460.0).max(110.0));
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&viewer.name)
-                                .font(theme::semibold(14.5))
-                                .color(palette.text),
-                        )
-                        .truncate()
-                        .selectable(false),
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (tile, _) =
+                        ui.allocate_exact_size(egui::Vec2::splat(34.0), egui::Sense::hover());
+                    ui.painter().circle_filled(
+                        tile.center(),
+                        17.0,
+                        palette.accent.gamma_multiply(0.16),
                     );
-                    let detail = if pages > 0 {
-                        gettext(locale, "Page {page} of {pages}")
-                            .replace("{page}", &(viewer.page + 1).to_string())
-                            .replace("{pages}", &pages.to_string())
-                    } else {
-                        gettext(locale, "PDF document").into_owned()
-                    };
-                    theme::text(ui, detail, theme::regular(12.0), palette.secondary);
+                    theme::paint_icon(ui, Icon::FileText, tile, 18.0, palette.accent);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.set_max_width((width - 110.0).max(110.0));
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&viewer.name)
+                                    .font(theme::semibold(14.5))
+                                    .color(palette.text),
+                            )
+                            .wrap()
+                            .selectable(false),
+                        );
+                        let detail = if pages > 0 {
+                            gettext(locale, "Page {page} of {pages}")
+                                .replace("{page}", &(viewer.page + 1).to_string())
+                                .replace("{pages}", &pages.to_string())
+                        } else {
+                            gettext(locale, "PDF document").into_owned()
+                        };
+                        theme::text(ui, detail, theme::regular(12.0), palette.secondary);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        if theme::icon_button(
+                            ui,
+                            Icon::X,
+                            16.0,
+                            palette.secondary,
+                            palette.text,
+                            gettext(locale, "Close").as_ref(),
+                        )
+                        .clicked()
+                        {
+                            *close = true;
+                        }
+                    });
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if theme::icon_button(
+                    if theme::soft_button(
                         ui,
-                        Icon::X,
-                        16.0,
-                        palette.secondary,
-                        palette.text,
-                        gettext(locale, "Close").as_ref(),
+                        palette,
+                        Some(Icon::MessageCircle),
+                        gettext(locale, "Ask Wynnie").as_ref(),
+                        viewer.wynnie.open,
                     )
                     .clicked()
                     {
-                        *close = true;
+                        viewer.wynnie.open = !viewer.wynnie.open;
+                        viewer.wynnie.focus_question = viewer.wynnie.open;
+                    }
+                    if theme::soft_button(
+                        ui,
+                        palette,
+                        Some(Icon::ExternalLink),
+                        gettext(locale, "Open externally").as_ref(),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        actions.push(Action::OpenFile(viewer.path.clone()));
                     }
                     if theme::soft_button(
                         ui,
@@ -344,44 +415,34 @@ fn show_document(
                     if theme::soft_button(
                         ui,
                         palette,
-                        Some(Icon::ExternalLink),
-                        gettext(locale, "Open externally").as_ref(),
-                        false,
+                        Some(Icon::FileText),
+                        "Tools",
+                        viewer.tools_open,
                     )
                     .clicked()
                     {
-                        actions.push(Action::OpenFile(viewer.path.clone()));
-                    }
-                    if theme::soft_button(
-                        ui,
-                        palette,
-                        Some(Icon::MessageCircle),
-                        gettext(locale, "Ask Wynnie").as_ref(),
-                        viewer.wynnie.open,
-                    )
-                    .clicked()
-                    {
-                        viewer.wynnie.open = !viewer.wynnie.open;
-                        viewer.wynnie.focus_question = viewer.wynnie.open;
+                        viewer.tools_open = !viewer.tools_open;
                     }
                     if theme::icon_button(
                         ui,
-                        Icon::Plus,
+                        if viewer.fullscreen {
+                            Icon::Minimize
+                        } else {
+                            Icon::Maximize
+                        },
                         15.0,
                         palette.secondary,
                         palette.text,
-                        gettext(locale, "Zoom in").as_ref(),
+                        if viewer.fullscreen {
+                            "Keluar fullscreen"
+                        } else {
+                            "Fullscreen"
+                        },
                     )
                     .clicked()
                     {
-                        viewer.zoom = (viewer.zoom * 1.15).min(3.0);
+                        viewer.fullscreen = !viewer.fullscreen;
                     }
-                    theme::text(
-                        ui,
-                        format!("{:.0}%", viewer.zoom * 100.0),
-                        theme::medium(12.5),
-                        palette.secondary,
-                    );
                     if theme::icon_button(
                         ui,
                         Icon::Minus,
@@ -394,7 +455,28 @@ fn show_document(
                     {
                         viewer.zoom = (viewer.zoom / 1.15).max(0.5);
                     }
+                    theme::text(
+                        ui,
+                        format!("{:.0}%", viewer.zoom * 100.0),
+                        theme::medium(12.5),
+                        palette.secondary,
+                    );
+                    if theme::icon_button(
+                        ui,
+                        Icon::Plus,
+                        15.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Zoom in").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        viewer.zoom = (viewer.zoom * 1.15).min(3.0);
+                    }
                 });
+                if viewer.tools_open {
+                    show_tools(ui, viewer, palette);
+                }
             });
         });
 
@@ -406,7 +488,7 @@ fn show_document(
     // unreachable). No drag-scroll and no grab cursor: the drag is
     // ours, selecting words where they are and panning elsewhere,
     // under the normal arrow.
-    let body_height = (height - 118.0).max(160.0);
+    let body_height = (height - if viewer.tools_open { 250.0 } else { 160.0 }).max(160.0);
     let mut pan_by = egui::Vec2::ZERO;
     let output = egui::ScrollArea::both()
         .id_salt(("pdf-page", viewer.page))
@@ -690,4 +772,128 @@ fn show_document(
                 });
             });
         });
+}
+
+/// Convert/compress tools. Local only; limits stated in the panel.
+fn show_tools(ui: &mut egui::Ui, viewer: &mut crate::pdf::Viewer, palette: &theme::Palette) {
+    Frame::new()
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    theme::text(ui, "Convert ke:", theme::regular(12.5), palette.secondary);
+                    egui::ComboBox::from_id_salt("pdf-convert-target")
+                        .selected_text(viewer.convert_to.to_uppercase())
+                        .show_ui(ui, |ui| {
+                            for format in ["docx", "pptx", "xlsx", "pdf", "txt", "png", "jpg"] {
+                                ui.selectable_value(
+                                    &mut viewer.convert_to,
+                                    format.to_owned(),
+                                    format.to_uppercase(),
+                                );
+                            }
+                        });
+                    if theme::soft_button(ui, palette, None, "Convert PDF ini", false).clicked()
+                    {
+                        convert_with_dialog(viewer, viewer.path.clone(), &viewer.name.clone());
+                    }
+                    if theme::soft_button(ui, palette, None, "Pilih file lain…", false).clicked()
+                    {
+                        if let Some(source) = rfd::FileDialog::new()
+                            .add_filter(
+                                "Dokumen/gambar",
+                                &[
+                                    "pdf", "docx", "pptx", "xlsx", "txt", "png", "jpg", "jpeg",
+                                    "webp",
+                                ],
+                            )
+                            .pick_file()
+                        {
+                            let name = source
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            convert_with_dialog(viewer, source, &name);
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    theme::text(
+                        ui,
+                        "Kompres ke ukuran:",
+                        theme::regular(12.5),
+                        palette.secondary,
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut viewer.compress_kb)
+                            .range(20..=20000)
+                            .speed(10.0)
+                            .suffix(" KB"),
+                    );
+                    if theme::soft_button(ui, palette, None, "Kompres PDF", false).clicked() {
+                        let stem = viewer
+                            .name
+                            .rsplit_once('.')
+                            .map(|(stem, _)| stem)
+                            .unwrap_or(&viewer.name)
+                            .to_owned();
+                        if let Some(target) = rfd::FileDialog::new()
+                            .set_file_name(format!("{stem}-kompres.pdf"))
+                            .add_filter("PDF", &["pdf"])
+                            .save_file()
+                        {
+                            let path = viewer.path.clone();
+                            let target_bytes = (viewer.compress_kb as usize) * 1024;
+                            viewer.run_tool(move || {
+                                let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+                                let small = crate::pdf::compress_pdf(&bytes, target_bytes)?;
+                                let size_kb = small.len() / 1024;
+                                std::fs::write(&target, small).map_err(|e| e.to_string())?;
+                                Ok(format!(
+                                    "Selesai: {} ({size_kb} KB)",
+                                    target.display()
+                                ))
+                            });
+                        }
+                    }
+                });
+                theme::text(
+                    ui,
+                    "PDF ke PPTX/gambar menjaga tampilan persis (halaman jadi gambar, teks tidak bisa diedit). \
+                     Convert lain membawa teks/baris/slide-nya rapi berurutan, gaya asli tidak ikut. \
+                     Hasil kompres berupa gambar halaman, teksnya tidak bisa diseleksi. \
+                     Lebar panel ini bisa ditarik dari tepi kanannya.",
+                    theme::regular(11.5),
+                    palette.dim,
+                );
+                if let Some(status) = &viewer.tool_status {
+                    theme::text(ui, status.clone(), theme::regular(12.5), palette.accent);
+                }
+            });
+        });
+}
+
+fn convert_with_dialog(viewer: &mut crate::pdf::Viewer, source: std::path::PathBuf, name: &str) {
+    let target_format = viewer.convert_to.clone();
+    let stem = name
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(name)
+        .to_owned();
+    if let Some(target) = rfd::FileDialog::new()
+        .set_file_name(format!("{stem}.{target_format}"))
+        .add_filter(target_format.to_uppercase(), &[target_format.as_str()])
+        .save_file()
+    {
+        viewer.run_tool(move || {
+            let bytes = crate::pdf::convert_file(&source, &target_format)?;
+            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+            Ok(format!("Selesai: {}", target.display()))
+        });
+    }
 }

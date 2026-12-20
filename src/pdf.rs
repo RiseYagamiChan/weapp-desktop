@@ -514,6 +514,15 @@ pub struct Viewer {
     /// Where the page is panned to, kept so a manual drag and the
     /// scroll bars agree.
     pub scroll_offset: [f32; 2],
+    /// Floating panel width the person dragged it to; None = default.
+    pub panel_width: Option<f32>,
+    pub fullscreen: bool,
+    pub tools_open: bool,
+    /// Custom compress target, kilobytes.
+    pub compress_kb: u32,
+    pub convert_to: String,
+    pub tool_status: Option<String>,
+    tool_answer: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     bytes: Option<std::sync::Arc<Vec<u8>>>,
     requested: Option<usize>,
     answer: Option<
@@ -547,6 +556,13 @@ impl Viewer {
             doc_text: None,
             wynnie: crate::gemini::DocPanel::default(),
             scroll_offset: [0.0, 0.0],
+            panel_width: None,
+            fullscreen: false,
+            tools_open: false,
+            compress_kb: 500,
+            convert_to: "docx".to_owned(),
+            tool_status: None,
+            tool_answer: None,
             bytes: None,
             requested: None,
             answer: None,
@@ -670,6 +686,23 @@ impl Viewer {
                 }
             }
         }
+        if let Some(answer) = &self.tool_answer {
+            match answer.try_recv() {
+                Ok(result) => {
+                    self.tool_status = Some(match result {
+                        Ok(note) => note,
+                        Err(error) => error,
+                    });
+                    self.tool_answer = None;
+                    arrived = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.tool_answer = None;
+                    arrived = true;
+                }
+            }
+        }
         // The reader turned the page: render the new one. The old
         // page's picture stays up until it lands, so turning pages
         // never flashes blank.
@@ -677,6 +710,23 @@ impl Viewer {
             self.request_page();
         }
         arrived
+    }
+
+    /// Runs a convert/compress job on its own thread; the save
+    /// dialog already happened in the view.
+    pub fn run_tool(&mut self, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
+        if self.tool_answer.is_some() {
+            return;
+        }
+        self.tool_status = Some("Memproses…".to_owned());
+        let (sender, answer) = std::sync::mpsc::channel();
+        self.tool_answer = Some(answer);
+        std::thread::Builder::new()
+            .name("pdf-tool".to_owned())
+            .spawn(move || {
+                let _ = sender.send(job());
+            })
+            .ok();
     }
 
     fn request_text(&mut self) {
@@ -706,7 +756,783 @@ impl Viewer {
 
     /// Whether a render or extraction is still on its way.
     pub fn busy(&self) -> bool {
-        self.answer.is_some() || self.text_answer.is_some()
+        self.answer.is_some() || self.text_answer.is_some() || self.tool_answer.is_some()
+    }
+}
+
+// ---- Local document tools (convert / compress) ----
+// Honest limits: conversion carries the text (paragraphs/lines), not
+// the original layout, tables or pictures; a scanned PDF with no text
+// layer converts to an empty Word file and the viewer says so.
+// Compression re-renders pages as JPEG pictures inside a new PDF, so
+// the compressed file has no selectable text layer.
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// A .docx (zip of XML) holding `pages` as paragraphs, page breaks
+/// between pages.
+pub fn pages_to_docx(pages: &[String]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut body = String::new();
+    for (index, page) in pages.iter().enumerate() {
+        if index > 0 {
+            body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
+        }
+        for line in page.lines() {
+            body.push_str(&format!(
+                "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
+                xml_escape(line)
+            ));
+        }
+        if page.trim().is_empty() {
+            body.push_str("<w:p/>");
+        }
+    }
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:body>{body}</w:body></w:document>"
+    );
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+        <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+        <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+        <Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, text) in [
+        ("[Content_Types].xml", content_types),
+        ("_rels/.rels", rels),
+        ("word/document.xml", document.as_str()),
+    ] {
+        zip.start_file(name, options).map_err(|e| e.to_string())?;
+        zip.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+/// Paragraph texts from a .docx's document.xml.
+pub fn docx_paragraphs(bytes: &[u8]) -> Result<Vec<String>, String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec()))
+        .map_err(|_| "bukan file Word (.docx) yang valid".to_owned())?;
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .map_err(|_| "file Word ini tidak punya isi dokumen".to_owned())?
+        .read_to_string(&mut xml)
+        .map_err(|e| e.to_string())?;
+    let mut paragraphs = Vec::new();
+    for chunk in xml.split("</w:p>") {
+        let mut text = String::new();
+        let mut rest = chunk;
+        while let Some(at) = rest.find("<w:t") {
+            rest = &rest[at..];
+            let Some(open) = rest.find('>') else { break };
+            rest = &rest[open + 1..];
+            let Some(close) = rest.find("</w:t>") else {
+                break;
+            };
+            text.push_str(&rest[..close]);
+            rest = &rest[close + 6..];
+        }
+        let text = text
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&");
+        if !text.trim().is_empty() {
+            paragraphs.push(text);
+        }
+    }
+    Ok(paragraphs)
+}
+
+fn pdf_escape(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '(' => "\\(".to_owned(),
+            ')' => "\\)".to_owned(),
+            '\\' => "\\\\".to_owned(),
+            c if (c as u32) < 128 => c.to_string(),
+            _ => "?".to_owned(),
+        })
+        .collect()
+}
+
+/// A simple text PDF (Helvetica, wrapped lines) from paragraphs.
+pub fn paragraphs_to_pdf(paragraphs: &[String]) -> Vec<u8> {
+    let mut lines: Vec<String> = Vec::new();
+    for paragraph in paragraphs {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if line.len() + word.len() + 1 > 92 && !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.push(line);
+        lines.push(String::new());
+    }
+    let pages: Vec<&[String]> = lines.chunks(46).collect();
+    let pages = if pages.is_empty() {
+        vec![&[][..]]
+    } else {
+        pages
+    };
+    // Objects: 1 catalog, 2 pages, 3 font, then page+content pairs.
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", 4 + i * 2))
+        .collect();
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objects.push(
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            pages.len()
+        )
+        .into_bytes(),
+    );
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    for page in &pages {
+        let content_at = objects.len() + 2;
+        objects.push(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+                 /Resources << /Font << /F1 3 0 R >> >> /Contents {content_at} 0 R >>"
+            )
+            .into_bytes(),
+        );
+        let mut stream = String::from("BT /F1 11 Tf 48 794 Td 15 TL\n");
+        for line in page.iter() {
+            stream.push_str(&format!("({}) Tj T*\n", pdf_escape(line)));
+        }
+        stream.push_str("ET");
+        objects.push(
+            format!(
+                "<< /Length {} >>\nstream\n{stream}\nendstream",
+                stream.len()
+            )
+            .into_bytes(),
+        );
+    }
+    assemble_pdf(&objects)
+}
+
+fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend_from_slice(object);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// Compress: pages re-rendered as JPEGs in a new PDF, quality/scale
+/// lowered until it fits `target_bytes` or the floor is reached.
+/// Returns the bytes; caller reports the real size honestly.
+pub fn compress_pdf(bytes: &[u8], target_bytes: usize) -> Result<Vec<u8>, String> {
+    let count = page_count(bytes)?;
+    if count == 0 {
+        return Err("PDF tidak punya halaman".to_owned());
+    }
+    let rendered: Vec<egui::ColorImage> = (0..count)
+        .map(|page| render_page(bytes, page))
+        .collect::<Result<_, _>>()?;
+    // (width px, jpeg quality) steps from crisp to small.
+    let steps = [
+        (1400u32, 82u8),
+        (1200, 72),
+        (1000, 62),
+        (850, 52),
+        (700, 42),
+        (550, 34),
+        (420, 26),
+        (320, 20),
+    ];
+    let mut smallest: Option<Vec<u8>> = None;
+    for (width, quality) in steps {
+        let mut objects: Vec<Vec<u8>> = Vec::new();
+        let kids: Vec<String> = (0..count).map(|i| format!("{} 0 R", 3 + i * 3)).collect();
+        objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+        objects.push(
+            format!(
+                "<< /Type /Pages /Kids [{}] /Count {count} >>",
+                kids.join(" ")
+            )
+            .into_bytes(),
+        );
+        for image in &rendered {
+            let [w, h] = image.resolution();
+            let scale = (width as f32 / w.max(1) as f32).min(1.0);
+            let (nw, nh) = (
+                ((w as f32 * scale) as u32).max(1),
+                ((h as f32 * scale) as u32).max(1),
+            );
+            let rgba: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+            let buffer = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+                .ok_or("halaman gagal dibaca")?;
+            let resized =
+                image::imageops::resize(&buffer, nw, nh, image::imageops::FilterType::Triangle);
+            let rgb = image::DynamicImage::ImageRgba8(resized).to_rgb8();
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
+                .encode_image(&rgb)
+                .map_err(|e| e.to_string())?;
+            let image_at = objects.len() + 2;
+            let content_at = objects.len() + 3;
+            objects.push(
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 {}] \
+                     /Resources << /XObject << /Im {image_at} 0 R >> >> \
+                     /Contents {content_at} 0 R >>",
+                    (595.0 * nh as f32 / nw as f32) as u32
+                )
+                .into_bytes(),
+            );
+            let mut image_object = format!(
+                "<< /Type /XObject /Subtype /Image /Width {nw} /Height {nh} \
+                 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode \
+                 /Length {} >>\nstream\n",
+                jpeg.len()
+            )
+            .into_bytes();
+            image_object.extend_from_slice(&jpeg);
+            image_object.extend_from_slice(b"\nendstream");
+            objects.push(image_object);
+            let height_pt = (595.0 * nh as f32 / nw as f32) as u32;
+            let stream = format!("q 595 0 0 {height_pt} 0 0 cm /Im Do Q");
+            objects.push(
+                format!(
+                    "<< /Length {} >>\nstream\n{stream}\nendstream",
+                    stream.len()
+                )
+                .into_bytes(),
+            );
+        }
+        let pdf = assemble_pdf(&objects);
+        if pdf.len() <= target_bytes {
+            return Ok(pdf);
+        }
+        smallest = Some(pdf);
+    }
+    smallest.ok_or_else(|| "kompres gagal".to_owned())
+}
+
+// ---- Multi-format conversion (local) ----
+// Feasible matrix: pdf/docx/pptx/xlsx/txt/images between each other
+// where a text or picture path exists. Layout is preserved best for
+// PDF->PPTX (each page becomes a full-slide picture, looks identical,
+// text not editable) and PDF->image. Other directions carry text /
+// rows / slides in tidy order; original styling, tables-as-tables and
+// animations do not survive. The viewer states this.
+
+fn zip_write(files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in files {
+        zip.start_file(*name, options).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
+}
+
+fn zip_read(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec()))
+        .map_err(|_| "file bukan format Office yang valid".to_owned())?;
+    let mut out = Vec::new();
+    zip.by_name(name)
+        .map_err(|_| format!("isi {name} tidak ada"))?
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn xml_texts(xml: &str, tag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    while let Some(at) = rest.find(&open) {
+        rest = &rest[at..];
+        let Some(gt) = rest.find('>') else { break };
+        if rest[..gt].ends_with('/') {
+            rest = &rest[gt + 1..];
+            continue;
+        }
+        rest = &rest[gt + 1..];
+        let Some(end) = rest.find(&close) else { break };
+        out.push(
+            rest[..end]
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&"),
+        );
+        rest = &rest[end + close.len()..];
+    }
+    out
+}
+
+/// Text "pages" (slides/sheets/pages) from any supported source.
+pub fn source_pages(path: &Path, bytes: &[u8]) -> Result<Vec<String>, String> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "pdf" => extract_pages(path),
+        "docx" => Ok(vec![docx_paragraphs(bytes)?.join("\n")]),
+        "txt" | "md" | "csv" => Ok(vec![String::from_utf8_lossy(bytes).into_owned()]),
+        "pptx" => {
+            let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec()))
+                .map_err(|_| "file bukan PPTX yang valid".to_owned())?;
+            let mut names: Vec<String> = zip
+                .file_names()
+                .filter_map(|name| name.ok().map(|name| name.into_owned()))
+                .filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml"))
+                .collect();
+            names.sort_by_key(|n| {
+                n.trim_start_matches("ppt/slides/slide")
+                    .trim_end_matches(".xml")
+                    .parse::<usize>()
+                    .unwrap_or(0)
+            });
+            let mut slides = Vec::new();
+            for name in names {
+                let xml = String::from_utf8_lossy(&zip_read(bytes, &name)?).into_owned();
+                slides.push(xml_texts(&xml, "a:t").join("\n"));
+            }
+            Ok(slides)
+        }
+        "xlsx" => {
+            let shared = zip_read(bytes, "xl/sharedStrings.xml")
+                .map(|xml| xml_texts(&String::from_utf8_lossy(&xml), "t"))
+                .unwrap_or_default();
+            let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec()))
+                .map_err(|_| "file bukan XLSX yang valid".to_owned())?;
+            let names: Vec<String> = zip
+                .file_names()
+                .filter_map(|name| name.ok().map(|name| name.into_owned()))
+                .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
+                .collect();
+            let mut sheets = Vec::new();
+            for name in names {
+                let xml = String::from_utf8_lossy(&zip_read(bytes, &name)?).into_owned();
+                let mut rows = Vec::new();
+                for row in xml.split("</row>") {
+                    let mut cells = Vec::new();
+                    for cell in row.split("<c ").skip(1) {
+                        let value = xml_texts(cell, "v").into_iter().next().unwrap_or_default();
+                        let inline = xml_texts(cell, "t").join("");
+                        if !inline.is_empty() {
+                            cells.push(inline);
+                        } else if cell.contains("t=\"s\"") {
+                            let index: usize = value.parse().unwrap_or(usize::MAX);
+                            cells.push(shared.get(index).cloned().unwrap_or_default());
+                        } else {
+                            cells.push(value);
+                        }
+                    }
+                    if cells.iter().any(|c| !c.is_empty()) {
+                        rows.push(cells.join("\t"));
+                    }
+                }
+                sheets.push(rows.join("\n"));
+            }
+            Ok(sheets)
+        }
+        _ => Err(format!("format .{ext} belum bisa diconvert")),
+    }
+}
+
+fn pages_to_pptx_text(pages: &[String]) -> Result<Vec<u8>, String> {
+    let slides: Vec<Vec<u8>> = pages
+        .iter()
+        .map(|page| {
+            let mut shapes = String::new();
+            for (i, line) in page.lines().filter(|l| !l.trim().is_empty()).take(24).enumerate() {
+                shapes.push_str(&format!(
+                    "<p:sp><p:nvSpPr><p:cNvPr id=\"{}\" name=\"Text\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+                     <p:spPr><a:xfrm><a:off x=\"457200\" y=\"{}\"/><a:ext cx=\"8229600\" cy=\"365760\"/></a:xfrm></p:spPr>\
+                     <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"id-ID\" sz=\"1800\"/><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>",
+                    i + 2,
+                    274320 + i * 365760,
+                    xml_escape(line)
+                ));
+            }
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+                 <p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+                 xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+                 xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+                 <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>\
+                 <p:grpSpPr/>{shapes}</p:spTree></p:cSld></p:sld>"
+            )
+            .into_bytes()
+        })
+        .collect();
+    pptx_package(&slides, &[])
+}
+
+/// PPTX where each PDF page is a full-slide picture: layout identical.
+fn pdf_to_pptx_images(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let count = page_count(bytes)?;
+    let mut slides = Vec::new();
+    let mut media = Vec::new();
+    for page in 0..count {
+        let image = render_page(bytes, page)?;
+        let [w, h] = image.resolution();
+        let rgba: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+        let buffer =
+            image::RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or("halaman gagal dibaca")?;
+        let rgb = image::DynamicImage::ImageRgba8(buffer).to_rgb8();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+            .encode_image(&rgb)
+            .map_err(|e| e.to_string())?;
+        media.push(jpeg);
+        slides.push(
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+                 <p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+                 xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+                 xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+                 <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>\
+                 <p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Halaman {}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>\
+                 <p:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9144000\" cy=\"{}\"/></a:xfrm>\
+                 <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>\
+                 </p:spTree></p:cSld></p:sld>",
+                page + 1,
+                (9144000.0 * h as f32 / w.max(1) as f32) as u32
+            )
+            .into_bytes(),
+        );
+    }
+    pptx_package(&slides, &media)
+}
+
+fn pptx_package(slides: &[Vec<u8>], media: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    let count = slides.len().max(1);
+    let mut types = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+         <Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>\
+         <Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>\
+         <Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>\
+         <Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>\
+         <Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>",
+    );
+    for i in 1..=count {
+        types.push_str(&format!(
+            "<Override PartName=\"/ppt/slides/slide{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"
+        ));
+    }
+    types.push_str("</Types>");
+    let slide_ids: Vec<String> = (1..=count)
+        .map(|i| format!("<p:sldId id=\"{}\" r:id=\"rId{}\"/>", 255 + i, i + 1))
+        .collect();
+    let presentation = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <p:presentation xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+         xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+         <p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>\
+         <p:sldIdLst>{}</p:sldIdLst><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>",
+        slide_ids.join("")
+    );
+    let mut pres_rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>",
+    );
+    for i in 1..=count {
+        pres_rels.push_str(&format!(
+            "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide{i}.xml\"/>",
+            i + 1
+        ));
+    }
+    pres_rels.push_str("</Relationships>");
+    let master = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <p:sldMaster xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+        xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+        xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+        <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>\
+        <p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>\
+        <p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst></p:sldMaster>";
+    let master_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>\
+        <Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"../theme/theme1.xml\"/></Relationships>";
+    let layout = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <p:sldLayout xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+        xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" type=\"blank\">\
+        <p:cSld name=\"Blank\"><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>";
+    let layout_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>";
+    let theme = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <a:theme xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" name=\"We-App\">\
+        <a:themeElements><a:clrScheme name=\"We-App\">\
+        <a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1><a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>\
+        <a:dk2><a:srgbClr val=\"1F497D\"/></a:dk2><a:lt2><a:srgbClr val=\"EEECE1\"/></a:lt2>\
+        <a:accent1><a:srgbClr val=\"4F81BD\"/></a:accent1><a:accent2><a:srgbClr val=\"C0504D\"/></a:accent2>\
+        <a:accent3><a:srgbClr val=\"9BBB59\"/></a:accent3><a:accent4><a:srgbClr val=\"8064A2\"/></a:accent4>\
+        <a:accent5><a:srgbClr val=\"4BACC6\"/></a:accent5><a:accent6><a:srgbClr val=\"F79646\"/></a:accent6>\
+        <a:hlink><a:srgbClr val=\"0000FF\"/></a:hlink><a:folHlink><a:srgbClr val=\"800080\"/></a:folHlink></a:clrScheme>\
+        <a:fontScheme name=\"We-App\"><a:majorFont><a:latin typeface=\"Calibri\"/></a:majorFont>\
+        <a:minorFont><a:latin typeface=\"Calibri\"/></a:minorFont></a:fontScheme>\
+        <a:fmtScheme name=\"We-App\"><a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst>\
+        <a:lnStyleLst><a:ln><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln></a:lnStyleLst>\
+        <a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>\
+        <a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme>\
+        </a:themeElements></a:theme>";
+    let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>";
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".into(), types.into_bytes()),
+        ("_rels/.rels".into(), root_rels.into()),
+        ("ppt/presentation.xml".into(), presentation.into_bytes()),
+        (
+            "ppt/_rels/presentation.xml.rels".into(),
+            pres_rels.into_bytes(),
+        ),
+        ("ppt/slideMasters/slideMaster1.xml".into(), master.into()),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels".into(),
+            master_rels.into(),
+        ),
+        ("ppt/slideLayouts/slideLayout1.xml".into(), layout.into()),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels".into(),
+            layout_rels.into(),
+        ),
+        ("ppt/theme/theme1.xml".into(), theme.into()),
+    ];
+    for i in 1..=count {
+        files.push((
+            format!("ppt/slides/slide{i}.xml"),
+            slides.get(i - 1).cloned().unwrap_or_default(),
+        ));
+        let rels = if media.get(i - 1).is_some() {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+                 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image{i}.jpg\"/></Relationships>"
+            )
+        } else {
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+             <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>"
+                .to_owned()
+        };
+        files.push((
+            format!("ppt/slides/_rels/slide{i}.xml.rels"),
+            rels.into_bytes(),
+        ));
+        if let Some(image) = media.get(i - 1) {
+            files.push((format!("ppt/media/image{i}.jpg"), image.clone()));
+        }
+    }
+    let refs: Vec<(&str, Vec<u8>)> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.clone()))
+        .collect();
+    zip_write(&refs)
+}
+
+fn pages_to_xlsx(pages: &[String]) -> Result<Vec<u8>, String> {
+    let mut rows = String::new();
+    let mut row_at = 0usize;
+    for page in pages {
+        for line in page.lines() {
+            row_at += 1;
+            let cells: Vec<String> = line
+                .split('\t')
+                .enumerate()
+                .map(|(col, cell)| {
+                    let mut name = String::new();
+                    let mut n = col + 1;
+                    while n > 0 {
+                        name.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
+                        n = (n - 1) / 26;
+                    }
+                    format!(
+                        "<c r=\"{name}{row_at}\" t=\"inlineStr\"><is><t>{}</t></is></c>",
+                        xml_escape(cell)
+                    )
+                })
+                .collect();
+            rows.push_str(&format!("<row r=\"{row_at}\">{}</row>", cells.join("")));
+        }
+    }
+    let sheet = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+         <sheetData>{rows}</sheetData></worksheet>"
+    );
+    let workbook = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \
+        xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+        <sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>";
+    let types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+        <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+        <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+        <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
+        <Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>";
+    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
+    let wb_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+        <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+        <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>";
+    zip_write(&[
+        ("[Content_Types].xml", types.into()),
+        ("_rels/.rels", rels.into()),
+        ("xl/workbook.xml", workbook.into()),
+        ("xl/_rels/workbook.xml.rels", wb_rels.into()),
+        ("xl/worksheets/sheet1.xml", sheet.into_bytes()),
+    ])
+}
+
+/// Convert `source` file to `target` format (pdf/docx/pptx/xlsx/txt/
+/// png/jpg). Returns bytes to write.
+pub fn convert_file(source: &Path, target: &str) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(source).map_err(|e| e.to_string())?;
+    let ext = source
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    // Pictures: into a one-page PDF, or re-encoded.
+    if ["png", "jpg", "jpeg", "webp", "gif"].contains(&ext.as_str()) {
+        let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+        return match target {
+            "pdf" => {
+                let rgb = image.to_rgb8();
+                let mut jpeg = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
+                    .encode_image(&rgb)
+                    .map_err(|e| e.to_string())?;
+                let (w, h) = (rgb.width(), rgb.height());
+                let height_pt = (595.0 * h as f32 / w.max(1) as f32) as u32;
+                let mut image_object = format!(
+                    "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} \
+                     /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode \
+                     /Length {} >>\nstream\n",
+                    jpeg.len()
+                )
+                .into_bytes();
+                image_object.extend_from_slice(&jpeg);
+                image_object.extend_from_slice(b"\nendstream");
+                let stream = format!("q 595 0 0 {height_pt} 0 0 cm /Im Do Q");
+                Ok(assemble_pdf(&[
+                    b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                    format!(
+                        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 {height_pt}] \
+                         /Resources << /XObject << /Im 4 0 R >> >> /Contents 5 0 R >>"
+                    )
+                    .into_bytes(),
+                    image_object,
+                    format!(
+                        "<< /Length {} >>\nstream\n{stream}\nendstream",
+                        stream.len()
+                    )
+                    .into_bytes(),
+                ]))
+            }
+            "png" | "jpg" => {
+                let mut out = std::io::Cursor::new(Vec::new());
+                let format = if target == "png" {
+                    image::ImageFormat::Png
+                } else {
+                    image::ImageFormat::Jpeg
+                };
+                image
+                    .write_to(&mut out, format)
+                    .map_err(|e| e.to_string())?;
+                Ok(out.into_inner())
+            }
+            _ => Err("gambar hanya bisa ke PDF/PNG/JPG".to_owned()),
+        };
+    }
+    if ext == "pdf" && target == "pptx" {
+        return pdf_to_pptx_images(&bytes);
+    }
+    if ext == "pdf" && (target == "png" || target == "jpg") {
+        // First page as picture (multi-page: use compress/PPTX).
+        let image = render_page(&bytes, 0)?;
+        let [w, h] = image.resolution();
+        let rgba: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+        let buffer =
+            image::RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or("halaman gagal dibaca")?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        let format = if target == "png" {
+            image::ImageFormat::Png
+        } else {
+            image::ImageFormat::Jpeg
+        };
+        image::DynamicImage::ImageRgba8(buffer)
+            .write_to(&mut out, format)
+            .map_err(|e| e.to_string())?;
+        return Ok(out.into_inner());
+    }
+    let pages = source_pages(source, &bytes)?;
+    if pages.iter().all(|page| page.trim().is_empty()) && target != "txt" {
+        return Err(
+            "tidak ada teks yang bisa diambil (mungkin hasil scan); coba PDF ke PPTX/gambar untuk menjaga tampilannya"
+                .to_owned(),
+        );
+    }
+    match target {
+        "txt" => Ok(pages.join("\n\n").into_bytes()),
+        "docx" => pages_to_docx(&pages),
+        "pptx" => pages_to_pptx_text(&pages),
+        "xlsx" => pages_to_xlsx(&pages),
+        "pdf" => Ok(paragraphs_to_pdf(
+            &pages
+                .iter()
+                .flat_map(|page| page.lines().map(str::to_owned).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+        )),
+        _ => Err(format!("format tujuan .{target} belum didukung")),
     }
 }
 
@@ -883,5 +1709,43 @@ mod tests {
         );
         assert!(render_page(&bytes, 9).is_err());
         assert!(render_page(b"bukan pdf", 0).is_err());
+    }
+    #[test]
+    fn convert_and_compress_round_trip() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("uji.pdf");
+        two_page_pdf(&path);
+        let pages = extract_pages(&path).unwrap();
+        let docx = pages_to_docx(&pages).unwrap();
+        let paragraphs = docx_paragraphs(&docx).unwrap();
+        assert!(
+            paragraphs.iter().any(|p| p.contains("Halo")),
+            "{paragraphs:?}"
+        );
+        let pdf = paragraphs_to_pdf(&paragraphs);
+        assert_eq!(page_count(&pdf).unwrap(), 1);
+        let bytes = std::fs::read(&path).unwrap();
+        let small = compress_pdf(&bytes, 30_000).unwrap();
+        assert_eq!(page_count(&small).unwrap(), 2);
+        assert!(small.len() < 200_000, "{}", small.len());
+        for target in ["docx", "pptx", "xlsx", "txt", "png", "jpg"] {
+            let out = convert_file(&path, target).unwrap();
+            assert!(!out.is_empty(), "{target}");
+            if target == "pptx" {
+                let slides = source_pages(Path::new("x.pptx"), &out).unwrap();
+                assert_eq!(slides.len(), 2);
+            }
+            if target == "xlsx" {
+                let sheets = source_pages(Path::new("x.xlsx"), &out).unwrap();
+                assert!(sheets[0].contains("Halo"), "{sheets:?}");
+            }
+        }
+        // Word/PPTX back to PDF.
+        let docx_path = root.path().join("uji.docx");
+        std::fs::write(&docx_path, &docx).unwrap();
+        assert_eq!(
+            page_count(&convert_file(&docx_path, "pdf").unwrap()).unwrap(),
+            1
+        );
     }
 }

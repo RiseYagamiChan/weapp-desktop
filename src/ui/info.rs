@@ -776,7 +776,10 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
         };
         // Visual swatches: each card previews the background tint and the
         // outgoing bubble color, with the name under it — not text only.
-        let schemes: [(&str, &str, Color32, Color32); 6] = [
+        // Only WhatsApp's own shared-theme presets are offered (the
+        // catalog WhatsApp itself ships); invented scheme IDs are
+        // silently ignored by receivers, so none are listed here.
+        let schemes: [(&str, &str, Color32, Color32); 9] = [
             (
                 "Default-Blue@Minimal",
                 "Blue",
@@ -784,10 +787,34 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 Color32::from_rgb(0x1D, 0x6F, 0xD1),
             ),
             (
+                "Default-Blue@Tonal@Minimal",
+                "Soft blue",
+                Color32::from_rgb(0xE6, 0xEE, 0xF7),
+                Color32::from_rgb(0x5B, 0x8D, 0xC9),
+            ),
+            (
+                "Royal-Blue@Minimal",
+                "Royal blue",
+                Color32::from_rgb(0xD6, 0xDE, 0xF5),
+                Color32::from_rgb(0x2B, 0x3F, 0xC9),
+            ),
+            (
                 "WhatsApp-Green@Minimal",
                 "Green",
                 Color32::from_rgb(0xE2, 0xF3, 0xE4),
                 Color32::from_rgb(0x1E, 0xA8, 0x4C),
+            ),
+            (
+                "Emerald@Minimal",
+                "Emerald",
+                Color32::from_rgb(0xD9, 0xF2, 0xE6),
+                Color32::from_rgb(0x0E, 0x8C, 0x5F),
+            ),
+            (
+                "Emerald@Tonal@Minimal",
+                "Soft emerald",
+                Color32::from_rgb(0xE4, 0xF2, 0xEA),
+                Color32::from_rgb(0x4E, 0xA8, 0x7D),
             ),
             (
                 "Tyrian-Purple@Minimal",
@@ -802,16 +829,10 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                 Color32::from_rgb(0xD6, 0x3D, 0x78),
             ),
             (
-                "Sunset-Orange@Minimal",
-                "Orange",
-                Color32::from_rgb(0xFD, 0xEC, 0xDC),
-                Color32::from_rgb(0xE8, 0x6B, 0x1E),
-            ),
-            (
-                "Merino-Teal@Minimal",
-                "Teal",
-                Color32::from_rgb(0xDC, 0xF2, 0xF0),
-                Color32::from_rgb(0x0E, 0x8C, 0x84),
+                "Red@Minimal",
+                "Red",
+                Color32::from_rgb(0xFB, 0xE3, 0xE0),
+                Color32::from_rgb(0xC9, 0x2B, 0x1E),
             ),
         ];
         ui.horizontal_wrapped(|ui| {
@@ -865,15 +886,15 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
             theme::semibold(12.5),
             palette.text,
         );
-        // Background / wallpaper choices: default doodle, solid colors,
-        // catalog (stock) wallpapers, and a custom uploaded image.
+        // Background / wallpaper choices: WhatsApp's default doodle,
+        // solid colors, and a custom uploaded image.
         let base_scheme = if current_scheme.is_empty() || current_scheme == "custom" {
             "WhatsApp-Green@Minimal".to_owned()
         } else {
             current_scheme.clone()
         };
         ui.horizontal_wrapped(|ui| {
-            let walls: [(&str, &str, Color32, Color32); 9] = [
+            let walls: [(&str, &str, Color32, Color32); 5] = [
                 (
                     "doodle",
                     "Doodle",
@@ -903,30 +924,6 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
                     "Cream",
                     Color32::from_rgb(0xFF, 0xF8, 0xE1),
                     Color32::from_rgb(0xFF, 0xEC, 0xB3),
-                ),
-                (
-                    "solid:B3E5FC",
-                    "Stock 1",
-                    Color32::from_rgb(0x8E, 0xC8, 0xE8),
-                    Color32::from_rgb(0x3D, 0x7E, 0xB8),
-                ),
-                (
-                    "solid:C8E6C9",
-                    "Stock 2",
-                    Color32::from_rgb(0xA8, 0xD8, 0xA8),
-                    Color32::from_rgb(0x3E, 0x8E, 0x4E),
-                ),
-                (
-                    "solid:FFE0B2",
-                    "Stock 3",
-                    Color32::from_rgb(0xF2, 0xC4, 0x94),
-                    Color32::from_rgb(0xC9, 0x6B, 0x2E),
-                ),
-                (
-                    "solid:E1BEE7",
-                    "Stock 4",
-                    Color32::from_rgb(0xC3, 0xB2, 0xE8),
-                    Color32::from_rgb(0x6B, 0x4E, 0xB8),
                 ),
             ];
             for (wall, label, top, bottom) in walls {

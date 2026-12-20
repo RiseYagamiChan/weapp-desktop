@@ -106,6 +106,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         });
         // A vibrant window is flat, as Messages is: no shadows over the chat.
         gemini_panel(app, ui);
+        translate_panel(app, ui);
         return;
     }
     let header = header(app, ui, &chat);
@@ -140,6 +141,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         );
     }
     gemini_panel(app, ui);
+    translate_panel(app, ui);
 }
 
 /// Height of the pinned-message line under the header. It is one line
@@ -4098,6 +4100,254 @@ pub(crate) fn gemini_error_said(
 /// The floating Gemini panel over the chat: translate a message or ask
 /// a question, on the user's own key, with the answer staying in the
 /// panel until the reader copies it or puts it in the composer.
+
+/// The standalone Translate window (separate from Ask Wynnie): two
+/// panes like Google Translate — type/paste on the left, translation
+/// on the right, source detected automatically, swap in the middle.
+/// Enter translates, Shift+Enter is a newline, Esc closes.
+#[derive(Clone)]
+struct TranslatePanel {
+    input: String,
+    output: String,
+    target: &'static str,
+    waiting: Option<
+        std::sync::Arc<
+            std::sync::Mutex<
+                Option<std::sync::mpsc::Receiver<Result<String, crate::gemini::Error>>>,
+            >,
+        >,
+    >,
+    error: Option<String>,
+    focus: bool,
+    auto: bool,
+}
+
+fn translate_panel_id() -> egui::Id {
+    egui::Id::unique("translate-panel")
+}
+
+fn open_translate_panel(ctx: &egui::Context, input: String, target: &'static str) {
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            translate_panel_id(),
+            TranslatePanel {
+                auto: !input.trim().is_empty(),
+                input,
+                output: String::new(),
+                target,
+                waiting: None,
+                error: None,
+                focus: true,
+            },
+        )
+    });
+    ctx.request_repaint();
+}
+
+fn translate_panel(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let Some(mut panel) = ctx.data(|data| data.get_temp::<TranslatePanel>(translate_panel_id()))
+    else {
+        return;
+    };
+    let palette = app.palette;
+    let locale = app.locale;
+    if let Some(waiting) = &panel.waiting {
+        let received = waiting
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match received {
+            Some(Ok(Ok(text))) => {
+                panel.output = text;
+                panel.waiting = None;
+            }
+            Some(Ok(Err(error))) => {
+                panel.error = Some(gemini_error_said(locale, &error).0);
+                panel.waiting = None;
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                panel.waiting = None;
+            }
+            _ => {}
+        }
+    }
+    let mut close = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    let mut run = panel.auto;
+    panel.auto = false;
+    let screen = ctx.content_rect();
+    let width = 720.0_f32.min((screen.width() - 32.0).max(320.0));
+    let frame = Frame::new()
+        .fill(palette.overlay)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+        .inner_margin(Margin::same(14))
+        .shadow(palette.float_shadow());
+    egui::Window::new("Translate")
+        .id(egui::Id::unique("translate-window"))
+        .title_bar(false)
+        .resizable(true)
+        .collapsible(false)
+        .order(egui::Order::Foreground)
+        .frame(frame)
+        .default_pos(pos2(
+            screen.center().x - width / 2.0,
+            (screen.center().y - 220.0).max(screen.top() + 8.0),
+        ))
+        .show(&ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                theme::text(ui, "Translate", theme::semibold(15.0), palette.text);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close |= theme::icon_button(
+                        ui,
+                        Icon::X,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(locale, "Close"),
+                    )
+                    .clicked();
+                });
+            });
+            ui.add_space(8.0);
+            // Language row: detect -> swap -> target.
+            ui.horizontal(|ui| {
+                let pane = (width - 70.0) / 2.0;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(pane, 28.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(locale, "Detect language"),
+                            theme::medium(13.0),
+                            palette.accent,
+                        );
+                    },
+                );
+                if theme::icon_button(
+                    ui,
+                    Icon::Refresh,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    "Tukar bahasa",
+                )
+                .clicked()
+                {
+                    std::mem::swap(&mut panel.input, &mut panel.output);
+                    panel.target = if panel.target == "Indonesian" {
+                        "English"
+                    } else {
+                        "Indonesian"
+                    };
+                    run = !panel.input.trim().is_empty();
+                }
+                let shown_target = crate::gemini::TRANSLATE_TARGETS
+                    .iter()
+                    .find(|(prompt, _)| *prompt == panel.target)
+                    .map(|(_, shown)| *shown)
+                    .unwrap_or(panel.target);
+                egui::ComboBox::from_id_salt("translate-target")
+                    .selected_text(shown_target)
+                    .show_ui(ui, |ui| {
+                        for (prompt, shown) in crate::gemini::TRANSLATE_TARGETS {
+                            ui.selectable_value(&mut panel.target, prompt, *shown);
+                        }
+                    });
+            });
+            ui.add_space(6.0);
+            let enter = ui.memory(|memory| memory.has_focus(egui::Id::unique("translate-input")))
+                && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+            ui.horizontal_top(|ui| {
+                let pane = (width - 24.0) / 2.0;
+                let field = ui.add_sized(
+                    egui::vec2(pane, 180.0),
+                    egui::TextEdit::multiline(&mut panel.input)
+                        .id(egui::Id::unique("translate-input"))
+                        .hint_text("Ketik atau tempel teks…")
+                        .font(theme::regular(14.0))
+                        .text_color(palette.text),
+                );
+                if panel.focus {
+                    field.request_focus();
+                    panel.focus = false;
+                }
+                ui.add_sized(
+                    egui::vec2(pane, 180.0),
+                    egui::TextEdit::multiline(&mut panel.output.clone())
+                        .hint_text("Terjemahan")
+                        .font(theme::regular(14.0))
+                        .text_color(palette.text)
+                        .interactive(false),
+                );
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let can = panel.waiting.is_none() && !panel.input.trim().is_empty();
+                if ui
+                    .add_enabled(
+                        can,
+                        egui::Button::new(
+                            egui::RichText::new("Terjemahkan").font(theme::semibold(13.0)),
+                        ),
+                    )
+                    .clicked()
+                    || (enter && can)
+                {
+                    run = true;
+                }
+                if panel.waiting.is_some() {
+                    ui.spinner();
+                }
+                if !panel.output.is_empty()
+                    && theme::soft_button(ui, &palette, Some(Icon::Copy), "Salin", false).clicked()
+                {
+                    app.actions.push(Action::CopyText(panel.output.clone()));
+                }
+                theme::text(
+                    ui,
+                    "Enter: terjemahkan · Shift+Enter: baris baru · Esc: tutup",
+                    theme::regular(11.5),
+                    palette.dim,
+                );
+            });
+            if let Some(error) = &panel.error {
+                ui.add_space(6.0);
+                theme::paragraph(ui, error.clone(), theme::regular(12.5), palette.danger);
+            }
+            if app.settings.effective_gemini_key().is_none() {
+                ui.add_space(6.0);
+                theme::paragraph(
+                    ui,
+                    crate::i18n::gettext(locale, "Fill in Wynnie's API key first"),
+                    theme::regular(12.5),
+                    palette.secondary,
+                );
+            }
+        });
+    if run
+        && panel.waiting.is_none()
+        && !panel.input.trim().is_empty()
+        && let Some(key) = app.settings.effective_gemini_key()
+    {
+        panel.error = None;
+        let receiver = crate::gemini::ask(
+            key,
+            crate::gemini::translate_prompt(&panel.input, panel.target),
+            ctx.clone(),
+        );
+        panel.waiting = Some(std::sync::Arc::new(std::sync::Mutex::new(Some(receiver))));
+    }
+    if close {
+        ctx.data_mut(|data| data.remove::<TranslatePanel>(translate_panel_id()));
+    } else {
+        ctx.data_mut(|data| data.insert_temp(translate_panel_id(), panel));
+    }
+}
+
 fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let Some(mut panel) = ctx.data(|data| data.get_temp::<GeminiPanel>(gemini_panel_id())) else {
@@ -11479,22 +11729,33 @@ fn context_menu_items(
                 ui.close();
             }
         } else {
-            // WhatsApp's choices, permanent first.
-            for (label, duration_secs) in [
-                ("Pin forever", 0_u32),
-                ("Pin for 24 hours", 86_400),
-                ("Pin for 7 days", 604_800),
-                ("Pin for 30 days", 2_592_000),
-            ] {
-                let label = crate::i18n::gettext(view.locale, label);
-                if item(ui, Icon::Pin, &label) {
-                    actions.push(Action::SetMessagePinned {
-                        chat: chat.clone(),
-                        message: message.id.clone(),
-                        pinned: true,
-                        duration_secs,
-                    });
-                    ui.close();
+            // One Pin button; clicking it unfolds WhatsApp's
+            // duration choices (permanent first) under it.
+            let expanded_id = egui::Id::unique(("pin-durations", &message.id));
+            let mut expanded =
+                ui.memory(|memory| memory.data.get_temp::<bool>(expanded_id).unwrap_or(false));
+            if item(ui, Icon::Pin, "Pin") {
+                expanded = !expanded;
+                ui.memory_mut(|memory| memory.data.insert_temp(expanded_id, expanded));
+            }
+            if expanded {
+                for (label, duration_secs) in [
+                    ("Pin forever", 0_u32),
+                    ("Pin for 24 hours", 86_400),
+                    ("Pin for 7 days", 604_800),
+                    ("Pin for 30 days", 2_592_000),
+                ] {
+                    let label = crate::i18n::gettext(view.locale, label);
+                    if item(ui, Icon::Pin, &format!("    {label}")) {
+                        actions.push(Action::SetMessagePinned {
+                            chat: chat.clone(),
+                            message: message.id.clone(),
+                            pinned: true,
+                            duration_secs,
+                        });
+                        ui.memory_mut(|memory| memory.data.insert_temp(expanded_id, false));
+                        ui.close();
+                    }
                 }
             }
         }
@@ -11638,14 +11899,7 @@ fn context_menu_items(
                 Some(Icon::MessageCircle),
                 &crate::i18n::gettext(view.locale, "Translate with Wynnie"),
             ) {
-                open_gemini_panel(
-                    ui.ctx(),
-                    GeminiPanel::translating(
-                        chat.clone(),
-                        text.clone(),
-                        gemini_default_target(view.locale),
-                    ),
-                );
+                open_translate_panel(ui.ctx(), text.clone(), gemini_default_target(view.locale));
             }
             if widgets::menu_item(
                 ui,

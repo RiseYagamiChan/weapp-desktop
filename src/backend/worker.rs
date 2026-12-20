@@ -12366,16 +12366,31 @@ impl Worker {
                 None
             }
         });
-        // Map IDs earlier builds invented to real WhatsApp catalog IDs;
-        // receivers silently ignore unknown scheme/stock IDs, so the
-        // theme only ever changed locally.
-        let scheme = scheme.map(|scheme| match scheme.as_str() {
-            "Default-Green@Minimal" => "WhatsApp-Green@Minimal".to_owned(),
-            "Royal-Purple@Tonal" => "Tyrian-Purple@Minimal".to_owned(),
-            "Rose-Pink@Tonal" => "Pink@Minimal".to_owned(),
-            "Sunset-Orange@Tonal" => "Sunset-Orange@Minimal".to_owned(),
-            "Teal@Minimal" => "Merino-Teal@Minimal".to_owned(),
-            _ => scheme,
+        // Only WhatsApp's own shared-theme presets may go out; IDs
+        // earlier builds invented are mapped to the nearest real
+        // preset, and anything else is dropped rather than sent,
+        // because receivers silently ignore unknown scheme IDs.
+        let scheme = scheme.and_then(|scheme| {
+            Some(
+                match scheme.as_str() {
+                    "Default-Blue@Minimal"
+                    | "Default-Blue@Tonal@Minimal"
+                    | "Emerald@Minimal"
+                    | "Emerald@Tonal@Minimal"
+                    | "Pink@Minimal"
+                    | "Red@Minimal"
+                    | "Royal-Blue@Minimal"
+                    | "Tyrian-Purple@Minimal"
+                    | "WhatsApp-Green@Minimal" => scheme.as_str(),
+                    "Default-Green@Minimal" => "WhatsApp-Green@Minimal",
+                    "Royal-Purple@Tonal" => "Tyrian-Purple@Minimal",
+                    "Rose-Pink@Tonal" => "Pink@Minimal",
+                    "Sunset-Orange@Minimal" | "Sunset-Orange@Tonal" => "Red@Minimal",
+                    "Merino-Teal@Minimal" | "Teal@Minimal" => "Emerald@Minimal",
+                    _ => return None,
+                }
+                .to_owned(),
+            )
         });
         // Always send both halves: receivers may drop a partial theme.
         let wallpaper = wallpaper.or_else(|| {
@@ -18842,6 +18857,44 @@ fn clear_boundary(read: crate::archive::Result<Vec<Message>>) -> Option<i64> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn only_whatsapps_own_theme_presets_go_out() {
+        // Every preset WhatsApp itself ships passes through unchanged.
+        for preset in [
+            "Default-Blue@Minimal",
+            "Default-Blue@Tonal@Minimal",
+            "Emerald@Minimal",
+            "Emerald@Tonal@Minimal",
+            "Pink@Minimal",
+            "Red@Minimal",
+            "Royal-Blue@Minimal",
+            "Tyrian-Purple@Minimal",
+            "WhatsApp-Green@Minimal",
+        ] {
+            let theme = Worker::decode_chat_theme(preset);
+            assert_eq!(theme.color_scheme_id.as_deref(), Some(preset));
+            assert!(theme.wallpaper.is_some(), "both halves go out");
+        }
+        // IDs earlier builds invented map to the nearest real preset.
+        assert_eq!(
+            Worker::decode_chat_theme("Sunset-Orange@Minimal")
+                .color_scheme_id
+                .as_deref(),
+            Some("Red@Minimal")
+        );
+        assert_eq!(
+            Worker::decode_chat_theme("Merino-Teal@Minimal")
+                .color_scheme_id
+                .as_deref(),
+            Some("Emerald@Minimal")
+        );
+        // Anything unknown is dropped, never sent.
+        assert_eq!(
+            Worker::decode_chat_theme("Made-Up@Minimal").color_scheme_id,
+            None
+        );
+    }
 
     #[test]
     fn only_chat_history_chunks_say_history_is_loading() {

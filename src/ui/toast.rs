@@ -3,8 +3,10 @@
 //! chat window but frameless and never taking the keyboard until clicked.
 //!
 //! The window exists only while a toast does, and only while the main
-//! window does: hidden in the tray, messages go to the desktop's
-//! notifications instead (see `App::maybe_notify`). Its place is the
+//! window does — minimized counts, hidden in the tray does not:
+//! hidden, messages go to the desktop's notifications instead (see
+//! `App::maybe_notify`). It is drawn from the logic pass, so a
+//! minimized main window that is not drawing still shows its toasts. Its place is the
 //! primary monitor's corner — egui reports a monitor's size, never where
 //! it sits among the others — and on Wayland the compositor places it,
 //! as it places every window.

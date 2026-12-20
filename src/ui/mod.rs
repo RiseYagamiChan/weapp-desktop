@@ -52,10 +52,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let ctx = &ctx;
     track_keyboard_focus(ctx);
-    // The desktop toasts live in their own window, over whatever this one
-    // shows, the lock screen included: theirs already says no more than
-    // the lock allows.
-    toast::show(app, ctx);
+    // The desktop toasts live in their own window, drawn from the
+    // logic pass (`App::background_frame`) so a minimized window's
+    // toasts still reach the screen.
     info::release_thumbnails(app, ctx);
     picker::release_gif_animations(app, ctx);
     // The message list sets it again when it is drawn with focus.

@@ -4682,6 +4682,18 @@ msgstr "tidak terhubung"
 msgid "Loading local themes…"
 msgstr "Memuat tema lokal…"
 
+msgid "Emerald"
+msgstr "Zamrud"
+
+msgid "Soft blue"
+msgstr "Biru lembut"
+
+msgid "Soft emerald"
+msgstr "Zamrud lembut"
+
+msgid "Royal blue"
+msgstr "Biru royal"
+
 msgid "Green"
 msgstr "Hijau"
 
