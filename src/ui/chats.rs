@@ -2178,12 +2178,33 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     ui.ctx()
         .data_mut(|data| data.insert_temp(pin_row_rect_id(&chat.id), (rect, frame)));
     let drag_id = egui::Id::unique("pin-drag");
-    let dragging = ui.ctx().data(|data| data.get_temp::<String>(drag_id));
-    // The picture editor covers the window and takes the pointer; its
-    // crop drags must not also reorder the pins hidden under it, which
-    // reading the raw pointer here would happily do.
+    let mut dragging = ui.ctx().data(|data| data.get_temp::<String>(drag_id));
+    // A viewer or editor covers the window and takes the pointer; its
+    // pan/crop drags must not also reorder the pins hidden under it, which
+    // reading the raw pointer here would happily do. The photo viewer's
+    // zoom pan dragged the pinned row's ghost along over the picture.
+    let covered = app.picture_edit.is_some()
+        || app.image_preview.is_some()
+        || app.pdf_viewer.is_some()
+        || app.sheet_viewer.is_some()
+        || app.sticker_view.is_some()
+        || app.camera.is_some()
+        || app.dialog.is_some();
+    if covered {
+        // A drag that somehow began before the cover opened ends here:
+        // no ghost, no reorder, the banner stays where it belongs.
+        ui.ctx().data_mut(|data| {
+            if data.get_temp::<String>(drag_id).as_deref() == Some(chat.id.as_str()) {
+                data.remove::<String>(drag_id);
+            }
+            data.remove::<f32>(egui::Id::unique(("pin-drag-start", &chat.id)));
+        });
+        if dragging.as_deref() == Some(chat.id.as_str()) {
+            dragging = None;
+        }
+    }
     let can_drag = app.is_pinned(chat)
-        && app.picture_edit.is_none()
+        && !covered
         && app.search.trim().is_empty()
         && !app.show_archived
         && !app.locked_folder_open();

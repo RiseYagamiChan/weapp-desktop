@@ -113,6 +113,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
             let mut body = ui.new_child(UiBuilder::new().max_rect(stage));
             body.set_clip_rect(stage);
+            // Panning a zoomed photo is controlled, never slippery: no
+            // kinetic coast after release and no rubber-band past edges.
+            body.style_mut().spacing.scroll.kinetic.decay_time = 0.0;
+            body.style_mut().spacing.scroll.kinetic.rubber_band = false;
             // The file on screen is the preview's, not the album item's: a clip
             // opened from the message menu is shown before the album arrives,
             // and the album may never hold that message at all.
@@ -166,6 +170,21 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     (&message, preview.card()),
                     strip_rect,
                     &mut actions,
+                );
+            }
+            // Hand cursor over the photo stage, grabbing while panning —
+            // never the four-arrow move cursor.
+            if !clip
+                && ui
+                    .input(|input| input.pointer.hover_pos())
+                    .is_some_and(|pos| stage.contains(pos))
+            {
+                ui.ctx().set_cursor_icon(
+                    if ui.input(|input| input.pointer.primary_down()) {
+                        egui::CursorIcon::Grabbing
+                    } else {
+                        egui::CursorIcon::Grab
+                    },
                 );
             }
             backdrop_clicked = backdrop.clicked();
