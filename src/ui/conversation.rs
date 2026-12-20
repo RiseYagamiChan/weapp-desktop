@@ -2364,9 +2364,15 @@ fn prefix_composer_lines(
     let range =
         egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
     let chars: Vec<char> = app.composer.chars().collect();
+    // The stored cursor can outlive the text it pointed into (backspace
+    // deleting formatting markers, a shorter draft restored): clamp it,
+    // or slicing below panics and the app crashes.
     let (start, end) = match range {
         Some(range) => {
-            let (a, b) = (range.primary.index.0, range.secondary.index.0);
+            let (a, b) = (
+                range.primary.index.0.min(chars.len()),
+                range.secondary.index.0.min(chars.len()),
+            );
             (a.min(b), a.max(b))
         }
         None => (chars.len(), chars.len()),
@@ -2406,9 +2412,15 @@ fn wrap_composer(app: &mut App, ui: &mut egui::Ui, id: egui::Id, marker: &str) {
     let range =
         egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
     let chars: Vec<char> = app.composer.chars().collect();
+    // The stored cursor can outlive the text it pointed into (backspace
+    // deleting formatting markers, a shorter draft restored): clamp it,
+    // or slicing below panics and the app crashes.
     let (start, end) = match range {
         Some(range) => {
-            let (a, b) = (range.primary.index.0, range.secondary.index.0);
+            let (a, b) = (
+                range.primary.index.0.min(chars.len()),
+                range.secondary.index.0.min(chars.len()),
+            );
             (a.min(b), a.max(b))
         }
         None => (chars.len(), chars.len()),

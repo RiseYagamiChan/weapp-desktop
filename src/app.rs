@@ -2439,6 +2439,10 @@ impl App {
             self.search.clear();
             self.search_hits.clear();
         }
+        // Reopening returns to the chat, never to a document viewer left
+        // open (and possibly stuck) from before the window went away.
+        self.pdf_viewer = None;
+        self.sheet_viewer = None;
         self.window_hidden = true;
         self.window_focused = false;
         self.hide_intent = false;
