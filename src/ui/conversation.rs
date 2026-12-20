@@ -95,7 +95,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             })
             .inner;
         let review = attachment_review(app, ui, &chat);
-        composer(app, ui, &chat, review);
+        if !discussion_open(ui, &chat.id) {
+            composer(app, ui, &chat, review);
+        }
         if review.is_some() {
             super::attachment_preview::show(app, ui);
             return;
@@ -115,7 +117,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::voice_bar::show(app, ui);
     pin_banner(app, ui, &chat);
     let review = attachment_review(app, ui, &chat);
-    composer(app, ui, &chat, review);
+    if !discussion_open(ui, &chat.id) {
+        composer(app, ui, &chat, review);
+    }
     if review.is_some() {
         super::attachment_preview::show(app, ui);
     } else {
@@ -4373,6 +4377,29 @@ struct RepliesPanel {
     message: String,
 }
 
+fn discussion_open(ui: &egui::Ui, chat: &ChatId) -> bool {
+    ui.ctx()
+        .data(|data| data.get_temp::<RepliesPanel>(replies_panel_id()))
+        .is_some_and(|panel| &panel.chat == chat)
+}
+
+/// The message's own words, exactly: full text or caption, never a
+/// truncated preview summary.
+fn exact_content(message: &Message, locale: crate::i18n::Locale) -> String {
+    use crate::model::Content;
+    let text = match &message.content {
+        Content::Text { text, .. } | Content::Interactive { text, .. } => Some(text.clone()),
+        Content::Image { caption, .. }
+        | Content::Video { caption, .. }
+        | Content::Document { caption, .. } => caption.clone(),
+        _ => None,
+    };
+    text.filter(|text| !text.trim().is_empty())
+        .unwrap_or_else(|| message.summary_in(locale))
+        .trim_end()
+        .to_owned()
+}
+
 fn replies_panel_id() -> egui::Id {
     egui::Id::unique("replies-panel")
 }
@@ -4403,7 +4430,7 @@ fn replies_panel(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     app.display_name_or(&m.sender, m.sender_name.as_deref())
                 };
-                (m.id.clone(), m.sender.clone(), who, m.summary_in(app.locale), m.timestamp, m.from_me)
+                (m.id.clone(), m.sender.clone(), who, exact_content(m, app.locale), m.timestamp, m.from_me)
             };
             (
                 conversation.messages.iter().find(|m| m.id == panel.message).map(row),
@@ -4451,7 +4478,33 @@ fn replies_panel(app: &mut App, ui: &mut egui::Ui) {
                             .corner_radius(CornerRadius::same(12))
                             .inner_margin(Margin::symmetric(12, 8))
                             .show(ui, |ui| {
-                                ui.set_max_width((rect.width() * 0.62).max(220.0));
+                                // Sized to its content, not the room:
+                                // a short reply is a short bubble.
+                                let max_width = (rect.width() * 0.62).max(220.0);
+                                let body = ui.painter().layout(
+                                    summary.clone(),
+                                    theme::regular(14.5),
+                                    palette.text,
+                                    max_width - 24.0,
+                                );
+                                let who_width = ui
+                                    .painter()
+                                    .layout_no_wrap(who.clone(), theme::semibold(13.0), palette.accent)
+                                    .size()
+                                    .x;
+                                let time_width = ui
+                                    .painter()
+                                    .layout_no_wrap(
+                                        crate::util::clock(*at),
+                                        theme::regular(11.0),
+                                        palette.secondary,
+                                    )
+                                    .size()
+                                    .x;
+                                ui.set_width(
+                                    (body.size().x.max(who_width).max(time_width) + 2.0)
+                                        .min(max_width - 24.0),
+                                );
                                 theme::text(ui, who, theme::semibold(13.0), palette.accent);
                                 ui.add(egui::Label::new(egui::RichText::new(summary).font(theme::regular(14.5)).color(palette.text)).wrap());
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4472,6 +4525,21 @@ fn replies_panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                 });
                 ui.add_space(8.0);
+                if let Some(row) = &original {
+                    // The one bottom composer always replies quoted
+                    // to the original; say so above it.
+                    egui::Frame::new()
+                        .fill(palette.surface)
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.set_width((rect.width() - 48.0).max(160.0));
+                            theme::text(ui, &row.2, theme::semibold(12.0), palette.accent);
+                            let first = row.3.lines().next().unwrap_or_default();
+                            ui.add(egui::Label::new(egui::RichText::new(first).font(theme::regular(12.5)).color(palette.secondary)).truncate());
+                        });
+                    ui.add_space(6.0);
+                }
                 ui.horizontal(|ui| {
                     let draft_id = replies_panel_id().with("draft");
                     let mut draft = ctx.data(|data| data.get_temp::<String>(draft_id)).unwrap_or_default();
@@ -9903,6 +9971,33 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
         Content::Location { .. } | Content::LiveLocation { .. }
     ) {
         return Some(LOCATION_CARD_WIDTH.min(cap));
+    }
+    if let Content::Contact { display_name, vcard } = &message.content {
+        // Compact, sized to the card's own lines (icon + name/number,
+        // buttons below), never the whole bubble cap.
+        let details = shared_contact_details(vcard, display_name);
+        let name = details
+            .as_ref()
+            .map_or(display_name.as_str(), |contact| contact.name.as_str());
+        let measure = |text: &str, font: egui::FontId| {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
+                .size()
+                .x
+        };
+        let mut width = measure(name, theme::medium(14.0));
+        if let Some(contact) = details.as_ref() {
+            width = width.max(measure(&shared_contact_number(contact), theme::regular(12.5)));
+            if contact.account.is_some() {
+                let buttons = measure(
+                    &crate::i18n::gettext(view.locale, "Chat"),
+                    theme::medium(13.0),
+                ) + measure(&crate::i18n::gettext(view.locale, "Add"), theme::medium(13.0))
+                    + 72.0;
+                width = width.max(buttons);
+            }
+        }
+        return Some((width + 34.0).clamp(180.0_f32.min(cap), 300.0_f32.min(cap)));
     }
     if let Content::Interactive {
         card: Some(card), ..

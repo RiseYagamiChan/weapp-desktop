@@ -101,6 +101,7 @@ pub struct Account {
     pub poll_draft: PollDraft,
     /// What the location dialog has to read, cleared when it opens.
     pub location_draft: String,
+    pub contact_search_draft: String,
     pub contact_name_draft: String,
     pub contact_phone_draft: String,
     pub poll_creating: bool,
@@ -307,6 +308,7 @@ impl Account {
             sticker_link: String::new(),
             poll_draft: Default::default(),
             location_draft: String::new(),
+            contact_search_draft: String::new(),
             contact_name_draft: String::new(),
             contact_phone_draft: String::new(),
             poll_creating: false,

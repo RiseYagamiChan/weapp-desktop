@@ -7,6 +7,8 @@ use crate::geo;
 use crate::model::Action;
 use crate::theme::{self, Icon};
 
+use super::widgets;
+
 pub fn send(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     let palette = app.palette;
     ui.horizontal(|ui| {
@@ -127,33 +129,57 @@ pub fn send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         });
     });
     ui.add_space(8.0);
-    let mut known: Vec<(String, String)> = app
+    let search_hint = crate::i18n::gettext(app.locale, "Search");
+    ui.add(
+        egui::TextEdit::singleline(&mut app.contact_search_draft)
+            .id_salt("send-contact-search")
+            .hint_text(search_hint.as_ref())
+            .char_limit(80)
+            .font(theme::regular(14.0))
+            .desired_width(f32::INFINITY),
+    );
+    ui.add_space(8.0);
+    let query = app.contact_search_draft.trim().to_lowercase();
+    let query_digits: String = query.chars().filter(|c| c.is_ascii_digit()).collect();
+    let mut known: Vec<(String, String, String)> = app
         .contacts
         .values()
         .filter_map(|contact| {
             let name = contact.display_name()?.to_owned();
             let phone: String = contact.id.chars().take_while(|c| c.is_ascii_digit()).collect();
-            (!phone.is_empty()).then_some((name, phone))
+            if phone.is_empty() {
+                return None;
+            }
+            let matches = query.is_empty()
+                || name.to_lowercase().contains(&query)
+                || (!query_digits.is_empty() && phone.contains(&query_digits));
+            matches.then_some((contact.id.clone(), name, phone))
         })
         .collect();
-    known.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-    known.dedup();
+    known.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    known.dedup_by(|a, b| a.2 == b.2);
     if !known.is_empty() {
         egui::ScrollArea::vertical()
-            .max_height(220.0)
+            .max_height(260.0)
             .id_salt("send-contact-list")
             .show(ui, |ui| {
-                for (name, phone) in known.iter().take(100) {
+                for (id, name, phone) in known.iter().take(200) {
                     let (rect, response) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 36.0),
+                        egui::vec2(ui.available_width(), 48.0),
                         egui::Sense::click(),
                     );
                     if response.hovered() {
                         ui.painter()
-                            .rect_filled(rect, egui::CornerRadius::same(6), palette.surface_hover);
+                            .rect_filled(rect, egui::CornerRadius::same(8), palette.surface_hover);
                     }
+                    let picture = app.avatar(id);
+                    let avatar = egui::Rect::from_center_size(
+                        egui::pos2(rect.left() + 8.0 + 18.0, rect.center().y),
+                        egui::Vec2::splat(36.0),
+                    );
+                    widgets::paint_avatar(ui, &palette, avatar, name, id, picture.as_deref());
                     ui.painter().text(
-                        rect.left_center() + egui::vec2(8.0, 0.0),
+                        egui::pos2(avatar.right() + 10.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         name,
                         theme::semibold(13.5),

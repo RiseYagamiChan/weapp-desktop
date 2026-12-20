@@ -1,13 +1,19 @@
-# We-App v0.24.40
+# We-App v0.24.41
 
 ## Yang baru
-- Tidak ada fitur baru di versi ini, fokusnya perbaikan di bawah.
+- Klik kanan akun di daftar akun: daftarnya tetap terbuka, dan "Buka di jendela baru" membuka akun itu di jendelanya sendiri, jadi dua akun bisa jalan di dua jendela dalam satu aplikasi.
+- Kirim kontak sekarang ada pencarian nama/nomor dan foto profil tiap kontak.
 
 ## Perbaikan
-- Chat kontak privasi yang masih tampil "Tidak diketahui" sekarang ditanyakan nomornya lewat jalur kontak resmi WhatsApp setiap tersambung, lalu chatnya digabungkan ke chat nomor orang tersebut. Cara lama menanyakannya tidak dijawab server, jadi namanya tidak pernah muncul.
+- Chat kontak privasi yang belum menyatu: jawaban WhatsApp yang menyebut nomor lebih dulu dan id bentuk hosted sekarang sama-sama terbaca, jadi chatnya bisa digabungkan ke chat orangnya.
+- Ruang diskusi (Lihat balasan): bubble ukurannya mengikuti isi, pesan asli tampil persis isinya, dan hanya ada satu kolom tulis di bawah yang otomatis mengutip pesan asli.
+- Bubble kartu kontak lebih ringkas dan rapi, tidak melebar kosong.
 
 ## What's new
-- No new features in this version; it focuses on the fix below.
+- Right-click an account in the account list: the list stays open, and "Open in new window" opens that account in its own window, so two accounts run in two windows in one app.
+- Sending a contact now has name/number search and each contact's profile photo.
 
 ## Fixes
-- Privacy-contact chats still showing "Unknown" now ask WhatsApp for the number through its official contact lookup on every connection, then merge into that person's chat. The old way of asking went unanswered, so the name never appeared.
+- Privacy-contact chats that still had not merged: WhatsApp answers naming the number first and hosted-form ids are now both read, so the chat can merge into the person's chat.
+- Discussion room (View replies): bubbles size to their content, the original message shows its exact content, and there is a single bottom composer that automatically quotes the original.
+- Contact-card bubbles are compact and tidy instead of wide and empty.

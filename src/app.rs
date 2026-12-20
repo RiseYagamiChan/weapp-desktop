@@ -508,6 +508,33 @@ pub struct UnreadRow {
     pub open: bool,
 }
 
+/// One account window's own page and overlays.
+pub(crate) struct AccountWindowUi {
+    page: Page,
+    label_filter: Option<String>,
+    info: Option<InfoPanel>,
+    dialog: Option<crate::model::Dialog>,
+    picker: Option<PickerTab>,
+}
+
+impl Default for AccountWindowUi {
+    fn default() -> Self {
+        Self { page: Page::Chats, label_filter: None, info: None, dialog: None, picker: None }
+    }
+}
+
+/// The main window's state held aside while an account window draws.
+pub struct AccountWindowFrame {
+    id: AccountId,
+    main: usize,
+    page: Page,
+    label_filter: Option<String>,
+    info: Option<InfoPanel>,
+    dialog: Option<crate::model::Dialog>,
+    picker: Option<PickerTab>,
+    actions_start: usize,
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub settings: Settings,
@@ -734,6 +761,12 @@ pub struct App {
     /// Chat shown alone in its own resizable window (right-click >
     /// Open in new window), if any.
     pub popout_chat: Option<ChatId>,
+    /// Accounts opened in their own window, beside the main window's
+    /// account: two accounts, two windows, one app.
+    pub account_windows: Vec<AccountId>,
+    /// Each account window's own page/dialog/picker/info, swapped in
+    /// while that window draws so windows never share them.
+    pub(crate) account_window_ui: HashMap<AccountId, AccountWindowUi>,
     /// The popout window's own scroll state, swapped in while it draws so
     /// it never fights the main window over stick-to-bottom.
     pub popout_scroll_to_bottom: bool,
@@ -1848,6 +1881,8 @@ impl App {
             next_pending_id: 0,
             composer_tools_open: false,
             popout_chat: None,
+            account_windows: Vec::new(),
+            account_window_ui: HashMap::new(),
             popout_scroll_to_bottom: true,
             popout_at_bottom: true,
             popout_rows: HashMap::new(),
@@ -2098,6 +2133,91 @@ impl App {
         self.prefilled
             .as_ref()
             .is_some_and(|(prefilled_chat, prefilled)| prefilled_chat == chat && prefilled == text)
+    }
+
+    /// Opens `id` in its own window (or focuses the one already open).
+    pub fn open_account_window(&mut self, id: AccountId) {
+        if !self.account_windows.contains(&id) {
+            self.account_windows.push(id);
+        }
+    }
+
+    /// Queues an action to apply under account `id`, not the main
+    /// window's account.
+    pub fn queue_account_action(&mut self, id: AccountId, action: Action) {
+        self.deferred_account_actions.push((id, action));
+    }
+
+    pub fn close_account_window(&mut self, id: &AccountId) {
+        self.account_windows.retain(|open| open != id);
+        self.account_window_ui.remove(id);
+    }
+
+    /// Swaps the window state to account `id`'s own, for drawing its
+    /// window; `end_account_window` swaps the main window's back and
+    /// routes the actions that window queued to that account.
+    pub fn begin_account_window(&mut self, id: &AccountId) -> Option<AccountWindowFrame> {
+        let index = self.accounts.iter().position(|account| &account.id == id)?;
+        self.park_composer();
+        let stored = self.account_window_ui.remove(id).unwrap_or_default();
+        let frame = AccountWindowFrame {
+            id: id.clone(),
+            main: self.active,
+            page: std::mem::replace(&mut self.page, stored.page),
+            label_filter: std::mem::replace(&mut self.label_filter, stored.label_filter),
+            info: std::mem::replace(&mut self.info, stored.info),
+            dialog: std::mem::replace(&mut self.dialog, stored.dialog),
+            picker: std::mem::replace(&mut self.picker, stored.picker),
+            actions_start: self.actions.len(),
+        };
+        self.active = index;
+        if self.label_filter.is_none() {
+            self.label_filter = self.remembered_label();
+        }
+        self.restore_composer();
+        Some(frame)
+    }
+
+    pub fn end_account_window(&mut self, frame: AccountWindowFrame) {
+        let queued: Vec<Action> = self.actions.drain(frame.actions_start..).collect();
+        self.park_composer();
+        let stored = AccountWindowUi {
+            page: std::mem::replace(&mut self.page, frame.page),
+            label_filter: std::mem::replace(&mut self.label_filter, frame.label_filter),
+            info: std::mem::replace(&mut self.info, frame.info),
+            dialog: std::mem::replace(&mut self.dialog, frame.dialog),
+            picker: std::mem::replace(&mut self.picker, frame.picker),
+        };
+        self.account_window_ui.insert(frame.id.clone(), stored);
+        self.active = frame.main;
+        self.restore_composer();
+        for action in queued {
+            match action {
+                // Switching inside an account window switches that
+                // window's account, not the main window's. Switching
+                // to the main window's account closes this window:
+                // that account is already on screen there.
+                Action::SwitchAccount(next) => {
+                    if next == self.account().id {
+                        self.close_account_window(&frame.id);
+                    } else if let Some(slot) =
+                        self.account_windows.iter_mut().find(|open| **open == frame.id)
+                    {
+                        *slot = next;
+                    }
+                }
+                // Adding an account and logging out are main-window
+                // flows (linking screen, unlink confirmation).
+                Action::AddAccount => self.actions.push(Action::AddAccount),
+                Action::ShowDialog(crate::model::Dialog::ConfirmUnlink) => {
+                    self.close_account_window(&frame.id);
+                    self.actions.push(Action::SwitchAccount(frame.id.clone()));
+                    self.actions
+                        .push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
+                }
+                other => self.deferred_account_actions.push((frame.id.clone(), other)),
+            }
+        }
     }
 
     /// Parks the current account's text, mentions and attachments before switching accounts.
@@ -4517,7 +4637,7 @@ impl App {
                 continue;
             }
             let origin = self.accounts[index].id.clone();
-            let live = index == real_active;
+            let live = index == real_active || self.account_windows.contains(&origin);
             self.all_unread_stale = true;
             let pending_before = self.actions.len();
             self.active = index;
@@ -8621,9 +8741,21 @@ impl App {
                 continue;
             };
             let previous = self.active;
+            if index != previous {
+                self.park_composer();
+            }
             self.active = index;
+            if index != previous {
+                self.restore_composer();
+            }
             self.apply(action, ctx);
+            if index != previous {
+                self.park_composer();
+            }
             self.active = previous;
+            if index != previous {
+                self.restore_composer();
+            }
         }
         let mut actions = std::mem::take(&mut self.actions);
         while !actions.is_empty() {
@@ -10958,6 +11090,7 @@ impl App {
                     self.location_draft.clear();
                 }
                 if matches!(&dialog, Dialog::SendContact(_)) {
+                    self.contact_search_draft.clear();
                     self.contact_name_draft.clear();
                     self.contact_phone_draft.clear();
                 }

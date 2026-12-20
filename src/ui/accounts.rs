@@ -142,21 +142,34 @@ fn menu(app: &mut App, button: &egui::Response) {
         egui::Popup::open_id(&button.ctx, popup_id);
     }
     let entries = entries(app);
-    egui::Popup::menu(button)
+    let row_menu_open = button
+        .ctx
+        .data(|data| data.get_temp::<RowMenu>(row_menu_id()).is_some());
+    let popup = egui::Popup::menu(button)
         .id(popup_id)
         .width(MENU_WIDTH)
         .frame(widgets::menu_frame(&palette))
         // Rows and items close the menu themselves; the bell leaves it open,
         // so it shows what changed.
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        // While an account's right-click menu is up, the list stays
+        // open under it; clicks are judged below against both rects.
+        .close_behavior(if row_menu_open {
+            egui::PopupCloseBehavior::IgnoreClicks
+        } else {
+            egui::PopupCloseBehavior::CloseOnClickOutside
+        })
         .show(|ui| {
             for entry in &entries {
                 match account_row(app, ui, entry) {
-                    Some(RowClick::Bell) => app.actions.push(Action::SetAccountNotifications(
+                    Some(RowClick::Bell) => {
+                        ui.ctx().data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
+                        app.actions.push(Action::SetAccountNotifications(
                         entry.id.clone(),
                         entry.muted,
-                    )),
+                    ))
+                    }
                     Some(RowClick::Row) => {
+                        ui.ctx().data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
                         if !entry.current {
                             app.actions.push(Action::SwitchAccount(entry.id.clone()));
                         }
@@ -175,21 +188,40 @@ fn menu(app: &mut App, button: &egui::Response) {
                 app.actions.push(Action::AddAccount);
             }
         });
+    if row_menu_open {
+        // A click outside both the list and the account menu closes
+        // both; a click on either leaves the list where it is.
+        let menu_rect = button
+            .ctx
+            .data(|data| data.get_temp::<Rect>(row_menu_id().with("rect")));
+        let clicked_outside = button.ctx.input(|input| {
+            input.pointer.primary_clicked()
+                && input.pointer.interact_pos().is_some_and(|at| {
+                    popup
+                        .as_ref()
+                        .is_none_or(|popup| !popup.response.rect.contains(at))
+                        && menu_rect.is_none_or(|rect| !rect.contains(at))
+                })
+        });
+        if clicked_outside {
+            egui::Popup::close_id(&button.ctx, popup_id);
+            button
+                .ctx
+                .data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
+        }
+    }
     row_menu(app, button);
 }
 
-/// The account row whose context menu is open, kept outside the switcher
-/// popup: a menu opened from inside that popup never shows, because
-/// opening it closes the popup it was drawn in. Right-clicking a row
-/// closes the switcher and records the row here; `row_menu` then draws
-/// the menu at the top level, where a chat row's menu lives.
+/// The account row whose context menu is open. It is drawn as a plain
+/// overlay area, not a popup: opening a popup would close the account
+/// list under it, and the list must stay open while this menu is up.
 #[derive(Clone)]
 struct RowMenu {
     id: AccountId,
     me: String,
     current: bool,
     at: egui::Pos2,
-    shown: bool,
 }
 
 fn row_menu_id() -> egui::Id {
@@ -198,76 +230,66 @@ fn row_menu_id() -> egui::Id {
 
 fn row_menu(app: &mut App, button: &egui::Response) {
     let ctx = button.ctx.clone();
-    let Some(mut pending) = ctx.data(|data| data.get_temp::<RowMenu>(row_menu_id())) else {
+    let Some(pending) = ctx.data(|data| data.get_temp::<RowMenu>(row_menu_id())) else {
         return;
     };
-    let menu_id = row_menu_id().with("popup");
-    if pending.shown && !egui::Popup::is_id_open(&ctx, menu_id) {
-        ctx.data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
-        return;
-    }
-    if !pending.shown {
-        pending.shown = true;
-        ctx.data_mut(|data| data.insert_temp(row_menu_id(), pending.clone()));
-        fastframe_ui::Menu::open_at(&ctx, menu_id, pending.at);
-    }
+    let palette = app.palette;
     let locale = app.locale;
+    let screen = ctx.content_rect();
+    let at = pos2(
+        pending.at.x.min(screen.right() - 232.0).max(screen.left() + 4.0),
+        pending.at.y.min(screen.bottom() - 176.0).max(screen.top() + 4.0),
+    );
     let mut chosen = false;
-    let menu = fastframe_ui::Menu::new().id(menu_id).min_width(220.0);
-    // Drawn on the avatar button's response only as the focus home; it
-    // opens from `open_at` above, not from a click on the avatar.
-    menu.show_context(button, |menu| {
-        if super::menu::item(menu, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
-            if !pending.current {
-                app.actions.push(Action::SwitchAccount(pending.id.clone()));
-            }
-            if !pending.me.is_empty() {
-                app.popout_chat = Some(pending.me.clone());
-                app.actions.push(Action::OpenChat(pending.me.clone()));
-            }
-            chosen = true;
-            menu.ui().close();
-        }
-        if super::menu::item(menu, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
-            let phone: String = pending.me.chars().take_while(|c| c.is_ascii_digit()).collect();
-            if !phone.is_empty() {
-                app.actions.push(Action::CopyText(phone));
-            }
-            chosen = true;
-            menu.ui().close();
-        }
-        if super::menu::item(menu, Some(Icon::CheckCheck), &gettext(locale, "Mark all chats as read")) {
-            if !pending.current {
-                app.actions.push(Action::SwitchAccount(pending.id.clone()));
-            }
-            let unread: Vec<_> = app
-                .accounts
-                .iter()
-                .find(|account| account.id == pending.id)
-                .map(|account| {
-                    account
-                        .chats
+    let area = egui::Area::new(row_menu_id().with("overlay"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .show(&ctx, |ui| {
+            ui.set_width(220.0);
+            widgets::menu_frame(&palette).show(ui, |ui| {
+                if widgets::menu_item(ui, &palette, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
+                    // That account in its own window; the main window
+                    // keeps its account, so two accounts run in two
+                    // windows in the one app.
+                    app.open_account_window(pending.id.clone());
+                    chosen = true;
+                }
+                if widgets::menu_item(ui, &palette, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
+                    let phone: String = pending.me.chars().take_while(|c| c.is_ascii_digit()).collect();
+                    if !phone.is_empty() {
+                        app.actions.push(Action::CopyText(phone));
+                    }
+                    chosen = true;
+                }
+                if widgets::menu_item(ui, &palette, Some(Icon::CheckCheck), &gettext(locale, "Mark all chats as read")) {
+                    let unread: Vec<_> = app
+                        .accounts
                         .iter()
-                        .filter(|chat| chat.looks_unread())
-                        .map(|chat| chat.id.clone())
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            for id in unread {
-                app.actions.push(Action::MarkRead(id));
-            }
-            chosen = true;
-            menu.ui().close();
-        }
-        if super::menu::item(menu, Some(Icon::LogOut), &gettext(locale, "Log out")) {
-            if !pending.current {
-                app.actions.push(Action::SwitchAccount(pending.id.clone()));
-            }
-            app.actions.push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
-            chosen = true;
-            menu.ui().close();
-        }
-    });
+                        .find(|account| account.id == pending.id)
+                        .map(|account| {
+                            account
+                                .chats
+                                .iter()
+                                .filter(|chat| chat.looks_unread())
+                                .map(|chat| chat.id.clone())
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    for id in unread {
+                        app.queue_account_action(pending.id.clone(), Action::MarkRead(id));
+                    }
+                    chosen = true;
+                }
+                if widgets::menu_item(ui, &palette, Some(Icon::LogOut), &gettext(locale, "Log out")) {
+                    if !pending.current {
+                        app.actions.push(Action::SwitchAccount(pending.id.clone()));
+                    }
+                    app.actions.push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
+                    chosen = true;
+                }
+            });
+        });
+    ctx.data_mut(|data| data.insert_temp(row_menu_id().with("rect"), area.response.rect));
     if chosen {
         ctx.data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
     }
@@ -403,8 +425,8 @@ fn account_row(app: &mut App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowCli
             ui.painter().galley(pos2(x, y), detail, palette.secondary);
         }
     }
-    // Right-click an account row: record it and close the switcher;
-    // `row_menu` draws that account's menu outside this popup.
+    // Right-click an account row: record it; `row_menu` draws that
+    // account's menu over the still-open list.
     let right_clicked = ui.input(|input| {
         input.pointer.secondary_clicked()
             && input
@@ -424,11 +446,9 @@ fn account_row(app: &mut App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowCli
                     me: entry.me.clone(),
                     current: entry.current,
                     at,
-                    shown: false,
                 },
             )
         });
-        ui.close();
         return None;
     }
     let bell_clicked = bell.clicked();

@@ -4258,7 +4258,14 @@ impl Worker {
     // --- ids -------------------------------------------------------------
 
     fn learn_lid(&mut self, lid: &str, pn: &str) {
-        if lid.is_empty() || pn.is_empty() {
+        // Bare user parts only: a full JID or device suffix here would
+        // file the mapping under a key nothing ever looks up, leaving
+        // the chat a "privacy contact" forever.
+        let lid = lid.split('@').next().unwrap_or_default();
+        let lid = lid.split(':').next().unwrap_or_default();
+        let pn = pn.split('@').next().unwrap_or_default();
+        let pn = pn.split(':').next().unwrap_or_default();
+        if lid.is_empty() || pn.is_empty() || lid == pn {
             return;
         }
         if self.lid_to_pn.get(lid).is_some_and(|known| known == pn) {
@@ -4480,6 +4487,16 @@ impl Worker {
         }
     }
 
+    /// (lid, pn) bare user parts from a contact answer, whichever
+    /// side the answer named first.
+    fn lid_pn_pair(jid: &Jid, lid: Option<&Jid>, pn: Option<&Jid>) -> Option<(String, String)> {
+        if jid.is_lid() || jid.server.is_lid_family() {
+            pn.map(|pn| (jid.user_base().to_owned(), pn.user_base().to_owned()))
+        } else {
+            lid.map(|lid| (lid.user_base().to_owned(), jid.user_base().to_owned()))
+        }
+    }
+
     /// Re-asks the library for the number behind every archived privacy-id
     /// chat that still has no mapping. Resolution used to run only when a
     /// new message arrived, so a chat filed while the mapping was missing
@@ -4502,6 +4519,10 @@ impl Worker {
                     .contains_key(chat.id.split('@').next().unwrap_or_default())
             })
             .filter_map(|chat| chat.id.parse::<Jid>().ok())
+            // `@hosted.lid` is the same privacy id in hosted form;
+            // the contact lookup rejects it and would fail the whole
+            // batch, so ask in plain `@lid` form.
+            .map(|jid| Jid::lid(jid.user_base().to_owned()))
             .take(100)
             .collect();
         if jids.is_empty() {
@@ -4533,9 +4554,14 @@ impl Worker {
                 match client.contacts().is_on_whatsapp(&unresolved).await {
                     Ok(results) => {
                         for result in &results {
-                            if let Some(pn) = &result.pn_jid {
-                                mappings
-                                    .push((result.jid.user.to_string(), pn.user.to_string()));
+                            // The answer may name either side first:
+                            // LID jid + pn_jid, or PN jid + lid.
+                            if let Some(pair) = Self::lid_pn_pair(
+                                &result.jid,
+                                result.lid.as_ref(),
+                                result.pn_jid.as_ref(),
+                            ) {
+                                mappings.push(pair);
                             }
                         }
                         log::info!(
@@ -4557,9 +4583,12 @@ impl Worker {
                     match client.contacts().get_user_info(&still).await {
                         Ok(info) => {
                             for entry in info.values() {
-                                if let Some(pn) = &entry.pn_jid {
-                                    mappings
-                                        .push((entry.jid.user.to_string(), pn.user.to_string()));
+                                if let Some(pair) = Self::lid_pn_pair(
+                                    &entry.jid,
+                                    entry.lid.as_ref(),
+                                    entry.pn_jid.as_ref(),
+                                ) {
+                                    mappings.push(pair);
                                 }
                             }
                             log::info!("lid user info: {} mappings", mappings.len());

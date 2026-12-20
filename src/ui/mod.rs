@@ -147,6 +147,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     announce(app, ctx);
     window_chrome(app, ui);
     popout_window(app, ctx);
+    account_windows(app, ctx);
 }
 
 /// The chat opened in its own window: the full room alone, freely
@@ -230,6 +231,64 @@ fn popout_window(app: &mut App, ctx: &egui::Context) {
     );
     if close {
         app.popout_chat = None;
+    }
+}
+
+/// Each extra account in its own window: the full room (rail, list,
+/// conversation) for that account, while the main window keeps its
+/// own account. Two accounts, two windows, one app.
+fn account_windows(app: &mut App, ctx: &egui::Context) {
+    for id in app.account_windows.clone() {
+        let Some(index) = app.accounts.iter().position(|account| account.id == id) else {
+            app.close_account_window(&id);
+            continue;
+        };
+        let title = app.accounts[index].display_label(app.locale);
+        let mut close = false;
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of(("weapp-account", id.as_str())),
+            egui::ViewportBuilder::default()
+                .with_title(format!("{title} — We-App"))
+                .with_inner_size([1100.0, 760.0])
+                .with_min_inner_size([720.0, 480.0])
+                .with_resizable(true)
+                .with_icon(egui::IconData {
+                    rgba: crate::util::app_icon_rgba(64),
+                    width: 64,
+                    height: 64,
+                }),
+            |ctx, _class| {
+                if ctx.input(|input| input.viewport().close_requested()) {
+                    close = true;
+                }
+                let Some(frame) = app.begin_account_window(&id) else {
+                    close = true;
+                    return;
+                };
+                if !app.is_linked() {
+                    egui::CentralPanel::default()
+                        .frame(Frame::new().fill(app.palette.window))
+                        .show(ctx, |ui| login::show(app, ui));
+                } else {
+                    egui::CentralPanel::default()
+                        .frame(Frame::new().fill(app.palette.window))
+                        .show(ctx, |ui| {
+                            ui.push_id(("weapp-account-window", id.as_str()), |ui| {
+                                main_view(app, ui, false);
+                            });
+                        });
+                    picker::show(app, ctx);
+                    dialogs::show(app, ctx);
+                    image_preview::show(app, ctx);
+                    pdf_viewer::show(app, ctx);
+                    sheet_viewer::show(app, ctx);
+                }
+                app.end_account_window(frame);
+            },
+        );
+        if close {
+            app.close_account_window(&id);
+        }
     }
 }
 
