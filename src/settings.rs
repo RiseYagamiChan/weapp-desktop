@@ -705,6 +705,9 @@ pub struct Settings {
     /// Chat pins with a chosen duration: chat id -> unpin time (unix secs).
     #[serde(default)]
     pub pin_until: HashMap<String, i64>,
+    /// PDF floating panel width the reader dragged it to.
+    #[serde(default)]
+    pub pdf_panel_width: Option<f32>,
     /// Filter chip order (keys), draggable in the chat list.
     #[serde(default)]
     pub chip_order: Vec<String>,
@@ -1001,6 +1004,7 @@ impl Default for Settings {
             local_pins: Vec::new(),
             pin_order: Vec::new(),
             pin_until: HashMap::new(),
+            pdf_panel_width: None,
             chip_order: Vec::new(),
             custom_titlebar: false,
             interface_language: None,

@@ -26,6 +26,17 @@ pub fn is_pdf_document(file_name: &str, path: Option<&Path>) -> bool {
 /// extractable text (a scan, a picture) comes back empty rather than
 /// failing the whole document.
 pub fn extract_pages(path: &Path) -> Result<Vec<String>, String> {
+    // Positioned glyphs first: table columns survive as tabs.
+    if let Ok(bytes) = std::fs::read(path)
+        && let Ok(pdf) = hayro::hayro_syntax::Pdf::new(bytes)
+    {
+        let pages: Vec<String> = (0..pdf.pages().len())
+            .map(|page| glyphs_to_text(&page_glyphs(&pdf, page)).trim().to_owned())
+            .collect();
+        if pages.iter().any(|page| !page.is_empty()) {
+            return Ok(pages);
+        }
+    }
     pdf_extract::extract_text_by_pages(path)
         .map(|pages| {
             pages
@@ -428,6 +439,13 @@ pub fn glyphs_to_text(glyphs: &[TextGlyph]) -> String {
                 text.push('\n');
                 line_end = 0.0;
             }
+            Some(_) if glyph.x > line_end + glyph.height * 1.4 => {
+                // A wide gap is a table column break: keep it as a tab
+                // so Word conversion can rebuild the table.
+                if !text.ends_with('\t') && !text.ends_with('\n') {
+                    text.push('\t');
+                }
+            }
             Some(_) if glyph.x > line_end + glyph.height * 0.18 && !text.ends_with(' ') => {
                 text.push(' ');
             }
@@ -783,11 +801,40 @@ pub fn pages_to_docx(pages: &[String]) -> Result<Vec<u8>, String> {
         if index > 0 {
             body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
         }
-        for line in page.lines() {
+        let lines: Vec<&str> = page.lines().collect();
+        let mut at = 0;
+        while at < lines.len() {
+            // Consecutive tab-separated lines are a table: emit a real
+            // Word table with borders, not loose paragraphs.
+            if lines[at].contains('\t') {
+                let start = at;
+                while at < lines.len() && lines[at].contains('\t') {
+                    at += 1;
+                }
+                if at - start >= 2 {
+                    body.push_str(
+                        "<w:tbl><w:tblPr><w:tblBorders>                         <w:top w:val=\"single\" w:sz=\"4\"/><w:left w:val=\"single\" w:sz=\"4\"/>                         <w:bottom w:val=\"single\" w:sz=\"4\"/><w:right w:val=\"single\" w:sz=\"4\"/>                         <w:insideH w:val=\"single\" w:sz=\"4\"/><w:insideV w:val=\"single\" w:sz=\"4\"/>                         </w:tblBorders></w:tblPr>",
+                    );
+                    for row in &lines[start..at] {
+                        body.push_str("<w:tr>");
+                        for cell in row.split('\t') {
+                            body.push_str(&format!(
+                                "<w:tc><w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
+                                xml_escape(cell.trim())
+                            ));
+                        }
+                        body.push_str("</w:tr>");
+                    }
+                    body.push_str("</w:tbl><w:p/>");
+                    continue;
+                }
+                at = start;
+            }
             body.push_str(&format!(
                 "<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-                xml_escape(line)
+                xml_escape(lines[at].replace('\t', "  ").trim())
             ));
+            at += 1;
         }
         if page.trim().is_empty() {
             body.push_str("<w:p/>");
@@ -1154,18 +1201,40 @@ pub fn source_pages(path: &Path, bytes: &[u8]) -> Result<Vec<String>, String> {
                 let xml = String::from_utf8_lossy(&zip_read(bytes, &name)?).into_owned();
                 let mut rows = Vec::new();
                 for row in xml.split("</row>") {
-                    let mut cells = Vec::new();
+                    // Place each cell at its real column (r="C3"), padding
+                    // gaps, so sparse sheets keep their table shape.
+                    let mut cells: Vec<String> = Vec::new();
                     for cell in row.split("<c ").skip(1) {
+                        let column = cell
+                            .split("r=\"")
+                            .nth(1)
+                            .map(|rest| {
+                                rest.chars()
+                                    .take_while(|c| c.is_ascii_alphabetic())
+                                    .fold(0usize, |acc, c| {
+                                        acc * 26 + (c.to_ascii_uppercase() as usize - 64)
+                                    })
+                            })
+                            .filter(|col| *col > 0)
+                            .map(|col| col - 1)
+                            .unwrap_or(cells.len());
                         let value = xml_texts(cell, "v").into_iter().next().unwrap_or_default();
                         let inline = xml_texts(cell, "t").join("");
-                        if !inline.is_empty() {
-                            cells.push(inline);
+                        let text = if !inline.is_empty() {
+                            inline
                         } else if cell.contains("t=\"s\"") {
                             let index: usize = value.parse().unwrap_or(usize::MAX);
-                            cells.push(shared.get(index).cloned().unwrap_or_default());
+                            shared.get(index).cloned().unwrap_or_default()
                         } else {
-                            cells.push(value);
+                            value
+                        };
+                        if cells.len() <= column {
+                            cells.resize(column + 1, String::new());
                         }
+                        cells[column] = text.replace(['\t', '\n'], " ");
+                    }
+                    while cells.last().is_some_and(|c| c.is_empty()) {
+                        cells.pop();
                     }
                     if cells.iter().any(|c| !c.is_empty()) {
                         rows.push(cells.join("\t"));
@@ -1378,6 +1447,29 @@ fn pptx_package(slides: &[Vec<u8>], media: &[Vec<u8>]) -> Result<Vec<u8>, String
 }
 
 fn pages_to_xlsx(pages: &[String]) -> Result<Vec<u8>, String> {
+    // Column widths from the widest cell, so the sheet opens tidy.
+    let mut widths: Vec<usize> = Vec::new();
+    for page in pages {
+        for line in page.lines() {
+            for (col, cell) in line.split('\t').enumerate() {
+                if widths.len() <= col {
+                    widths.resize(col + 1, 10);
+                }
+                widths[col] = widths[col].max(cell.chars().count() + 2).min(48);
+            }
+        }
+    }
+    let cols: String = widths
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            format!(
+                "<col min=\"{}\" max=\"{}\" width=\"{w}\" customWidth=\"1\"/>",
+                i + 1,
+                i + 1
+            )
+        })
+        .collect();
     let mut rows = String::new();
     let mut row_at = 0usize;
     for page in pages {
@@ -1405,7 +1497,7 @@ fn pages_to_xlsx(pages: &[String]) -> Result<Vec<u8>, String> {
     let sheet = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-         <sheetData>{rows}</sheetData></worksheet>"
+         <cols>{cols}</cols><sheetData>{rows}</sheetData></worksheet>"
     );
     let workbook = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
         <workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" \

@@ -6202,7 +6202,7 @@ msgid "Wynnie's model is busy right now (error {code}), even after retrying on a
 msgstr "Model Wynnie lagi sibuk banget sekarang (error {code}), padahal sudah dicoba lagi pakai model yang lebih sepi. Coba lagi sebentar lagi ya."
 
 msgid "Rendered in We-App, page as it looks."
-msgstr "Ditampilkan di We-App, halaman apa adanya."
+msgstr "Dibuka di We-App"
 
 msgid "This page could not be drawn or read. Save it or open it in another app to see it as it looks."
 msgstr "Halaman ini tidak bisa digambar atau dibaca. Simpan atau buka di aplikasi lain untuk melihat tampilan aslinya."
