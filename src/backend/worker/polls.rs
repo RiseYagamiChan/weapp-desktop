@@ -609,15 +609,21 @@ impl Worker {
             {
                 return None;
             }
-            let (creator, secret) = self.archive.poll_key(&chat, &id).ok()??;
-            let creator = Self::jid_of(&creator)?;
             let names: Vec<_> = choices
                 .iter()
                 .map(|&index| options[index].clone())
                 .collect();
-            Some((client, jid, creator, secret, names))
+            if chat.ends_with("@newsletter") {
+                // Channel polls are plaintext: no secret, vote by the
+                // poll's server id (history_order) with option hashes.
+                let server_id = u64::try_from(row.history_order?).ok()?;
+                return Some((client, jid, None, Vec::new(), names, Some(server_id)));
+            }
+            let (creator, secret) = self.archive.poll_key(&chat, &id).ok()??;
+            let creator = Self::jid_of(&creator)?;
+            Some((client, jid, Some(creator), secret, names, None))
         })();
-        let Some((client, jid, creator, secret, names)) = prepared else {
+        let Some((client, jid, creator, secret, names, server_id)) = prepared else {
             self.emit(Event::PollVoted {
                 chat,
                 message: id,
@@ -636,15 +642,31 @@ impl Worker {
         let locale = self.locale;
         tokio::spawn(async move {
             let at = jiff::Timestamp::now().as_millisecond();
-            let result = client
-                .polls()
-                .vote_raw(jid, &id, &creator, &secret, &names)
-                .await
-                .map(|sent| sent.message_id.into_string())
-                .map_err(|_| {
-                    crate::i18n::gettext(locale, "Could not send your vote. Please try again.")
-                        .into_owned()
-                });
+            let result = match (server_id, creator) {
+                (Some(server_id), _) => {
+                    let hashes: Vec<[u8; 32]> = names
+                        .iter()
+                        .map(|name| whatsapp_rust::wacore::poll::compute_option_hash(name))
+                        .collect();
+                    client
+                        .newsletter()
+                        .send_poll_vote_raw(&jid, server_id, &hashes)
+                        .await
+                        .map(|sent| sent.to_string())
+                        .map_err(|error| error.to_string())
+                }
+                (None, Some(creator)) => client
+                    .polls()
+                    .vote_raw(jid, &id, &creator, &secret, &names)
+                    .await
+                    .map(|sent| sent.message_id.into_string())
+                    .map_err(|error| error.to_string()),
+                (None, None) => Err("poll creator missing".to_owned()),
+            }
+            .map_err(|_| {
+                crate::i18n::gettext(locale, "Could not send your vote. Please try again.")
+                    .into_owned()
+            });
             let _ = commands.send(Command::PollVoted {
                 chat,
                 message: id,
