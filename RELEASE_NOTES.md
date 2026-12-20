@@ -1,10 +1,11 @@
-# We-App v0.24.30
+# We-App v0.24.31
 
 ## Yang baru
 - Tombol Detail di penampil PDF sekarang beneran tampil: nama/jenis/ukuran/halaman/hash + cek keamanan file berbahaya/APK menyamar
 - Lebar panel PDF: grip titik di tepi kanan lebih kelihatan dan drag-nya mengikuti posisi mouse, tersimpan
 - Footer PDF jadi "Dibuka di We-App"
 - Penonton status: tiap penonton kelihatan berapa kali dilihat, termasuk 1x
+- Penonton status yang paling baru di atas
 - Jam di semua tempat format 24 jam, nggak ada AM/PM lagi
 - Label status tag grup diperbaiki, nggak tampil sebagai status pribadi lagi
 

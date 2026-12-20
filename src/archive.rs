@@ -3902,7 +3902,7 @@ impl Archive {
         rows.collect()
     }
 
-    /// Who saw the status post `id`, earliest first.
+    /// Who saw the status post `id`, newest first.
     /// The filed message id of a channel post by its server id
     /// (`history_order`), for live counter updates.
     pub fn channel_message_by_server_id(
@@ -3922,7 +3922,7 @@ impl Archive {
 
     pub fn status_viewers(&self, id: &str) -> Result<Vec<StatusViewer>> {
         let mut statement = self.connection.prepare(
-            "SELECT viewer, viewer_name, at, views FROM status_viewers WHERE status_id = ?1 ORDER BY at, viewer",
+            "SELECT viewer, viewer_name, at, views FROM status_viewers WHERE status_id = ?1 ORDER BY at DESC, viewer",
         )?;
         let rows = statement.query_map(params![id], |row| {
             Ok(StatusViewer {
@@ -3938,7 +3938,7 @@ impl Archive {
 
     /// One row per person: a viewer filed once under their privacy id and
     /// once under their number (before the mapping was learned) merges
-    /// into the number, view counts summed, earliest time kept.
+    /// into the number, view counts summed, latest time kept.
     fn merge_viewer_aliases(&self, viewers: Vec<StatusViewer>) -> Vec<StatusViewer> {
         let lids: std::collections::HashMap<String, String> =
             self.lids().unwrap_or_default().into_iter().collect();
@@ -3952,7 +3952,7 @@ impl Archive {
             match merged.iter_mut().find(|kept| kept.id == viewer.id) {
                 Some(kept) => {
                     kept.views += viewer.views;
-                    kept.at = kept.at.min(viewer.at);
+                    kept.at = kept.at.max(viewer.at);
                     if kept.name.is_none() {
                         kept.name = viewer.name;
                     }
@@ -3960,14 +3960,14 @@ impl Archive {
                 None => merged.push(viewer),
             }
         }
-        merged.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+        merged.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
         merged
     }
 
     /// Every status post's viewers, by post id.
     fn all_status_viewers(&self) -> Result<std::collections::HashMap<String, Vec<StatusViewer>>> {
         let mut statement = self.connection.prepare(
-            "SELECT status_id, viewer, viewer_name, at, views FROM status_viewers ORDER BY at, viewer",
+            "SELECT status_id, viewer, viewer_name, at, views FROM status_viewers ORDER BY at DESC, viewer",
         )?;
         let rows = statement.query_map([], |row| {
             Ok((
