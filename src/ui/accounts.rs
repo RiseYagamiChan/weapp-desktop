@@ -226,7 +226,7 @@ enum RowClick {
 /// chats, a check on the one on screen, and a bell that mutes its
 /// notifications. The bell shows while the account is muted, or while the
 /// row is pointed at or the bell has the keyboard focus.
-fn account_row(app: &App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowClick> {
+fn account_row(app: &mut App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowClick> {
     let palette = app.palette;
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
@@ -342,6 +342,33 @@ fn account_row(app: &App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowClick> 
         if let Some(detail) = detail {
             ui.painter().galley(pos2(x, y), detail, palette.secondary);
         }
+    }
+    // Right-click an account row: open that account in its own window
+    // (switch to it, then pop its own chat out), like a chat row's menu.
+    {
+        let locale = app.locale;
+        let menu = fastframe_ui::Menu::new()
+            .id(response.id.with("account-popup"))
+            .min_width(220.0);
+        menu.show_context(&response, |menu| {
+            if super::menu::item(menu, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
+                if !entry.current {
+                    app.actions.push(Action::SwitchAccount(entry.id.clone()));
+                }
+                if !entry.me.is_empty() {
+                    app.popout_chat = Some(entry.me.clone());
+                    app.actions.push(Action::OpenChat(entry.me.clone()));
+                }
+                menu.ui().close();
+            }
+            if super::menu::item(menu, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
+                let phone: String = entry.me.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !phone.is_empty() {
+                    app.actions.push(Action::CopyText(phone));
+                }
+                menu.ui().close();
+            }
+        });
     }
     let bell_clicked = bell.clicked();
     bell.on_hover_text(bell_label(app, entry))
