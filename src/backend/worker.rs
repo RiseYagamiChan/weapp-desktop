@@ -4363,7 +4363,7 @@ impl Worker {
 
     /// Returns the archive id for a JID, resolving known privacy ids.
     fn canonical(&self, jid: &Jid) -> String {
-        if jid.is_lid()
+        if jid.server.is_lid_family()
             && let Some(pn) = self.lid_to_pn.get(jid.user_base())
         {
             let pn = format!("{pn}@s.whatsapp.net");
@@ -4455,7 +4455,7 @@ impl Worker {
     /// Server updates and the blocklist may name a privacy id before a message
     /// teaches the UI its mapping. Consult the library's persisted mapping too.
     async fn canonical_sync_chat(&mut self, jid: &Jid) -> String {
-        if jid.is_lid()
+        if jid.server.is_lid_family()
             && !self.lid_to_pn.contains_key(jid.user_base())
             && let Some(client) = self.client.clone()
         {
@@ -4474,7 +4474,7 @@ impl Worker {
     /// chat is split in two and the half under the privacy id can only be
     /// called "Unknown" (#1257).
     async fn resolve_lid_chat(&mut self, chat: &Jid) {
-        if !chat.is_lid() || self.lid_to_pn.contains_key(chat.user_base()) {
+        if !chat.server.is_lid_family() || self.lid_to_pn.contains_key(chat.user_base()) {
             return;
         }
         let Some(client) = self.client.clone() else {
@@ -4510,20 +4510,31 @@ impl Worker {
         let Ok(chats) = self.archive.chats() else {
             return;
         };
+        // Direct privacy chats and every group member still addressed
+        // by a privacy id: members showed as "Privacy contact" en
+        // masse once WhatsApp addressed groups by LID, because only
+        // direct chats were ever asked for their number.
+        let mut seen = std::collections::HashSet::new();
         let jids: Vec<Jid> = chats
             .into_iter()
-            .filter(|chat| chat.id.contains("@lid") || chat.id.ends_with(".lid"))
-            .filter(|chat| {
+            .flat_map(|chat| {
+                let mut ids = vec![chat.id.clone()];
+                ids.extend(chat.participants.iter().cloned());
+                ids
+            })
+            .filter(|id| id.contains("@lid") || id.ends_with(".lid"))
+            .filter(|id| {
                 !self
                     .lid_to_pn
-                    .contains_key(chat.id.split('@').next().unwrap_or_default())
+                    .contains_key(id.split('@').next().unwrap_or_default())
             })
-            .filter_map(|chat| chat.id.parse::<Jid>().ok())
+            .filter_map(|id| id.parse::<Jid>().ok())
             // `@hosted.lid` is the same privacy id in hosted form;
             // the contact lookup rejects it and would fail the whole
             // batch, so ask in plain `@lid` form.
             .map(|jid| Jid::lid(jid.user_base().to_owned()))
-            .take(100)
+            .filter(|jid| seen.insert(jid.user_base().to_owned()))
+            .take(500)
             .collect();
         if jids.is_empty() {
             return;
@@ -4550,8 +4561,8 @@ impl Worker {
                 .filter(|jid| !mappings.iter().any(|(lid, _)| lid == &jid.user_base()))
                 .cloned()
                 .collect();
-            if !unresolved.is_empty() {
-                match client.contacts().is_on_whatsapp(&unresolved).await {
+            for unresolved in unresolved.chunks(100) {
+                match client.contacts().is_on_whatsapp(unresolved).await {
                     Ok(results) => {
                         for result in &results {
                             // The answer may name either side first:

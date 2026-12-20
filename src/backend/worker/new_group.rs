@@ -211,7 +211,7 @@ impl Worker {
 /// A JID under its canonical chat id: a privacy id under its phone number
 /// once the mapping is known.
 pub(super) fn canonical_jid(jid: &Jid, lids: &HashMap<String, String>) -> String {
-    if jid.is_lid()
+    if jid.server.is_lid_family()
         && let Some(pn) = lids.get(jid.user_base())
     {
         return format!("{pn}@s.whatsapp.net");
@@ -231,7 +231,7 @@ pub(super) fn known_numbers(participants: &[GroupParticipant]) -> Vec<(String, S
                 .lid
                 .as_ref()
                 .or(Some(&participant.jid))
-                .filter(|jid| jid.is_lid())?;
+                .filter(|jid| jid.server.is_lid_family())?;
             Some((lid.user_base().to_owned(), phone.user_base().to_owned()))
         })
         .collect()

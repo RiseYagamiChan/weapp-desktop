@@ -1806,6 +1806,23 @@ impl Archive {
             "UPDATE statuses SET sender = ?2 WHERE sender = ?1",
             params![lid_chat, phone_chat],
         )?;
+        // Group members and senders filed under the privacy id take
+        // the number too, or the group keeps calling them
+        // "Privacy contact" after the mapping is known.
+        let hosted_chat = format!("{lid}@hosted.lid");
+        let members_changed = self.connection.execute(
+            "UPDATE messages SET sender = ?3 WHERE sender IN (?1, ?2)",
+            params![lid_chat, hosted_chat, phone_chat],
+        )?;
+        let members_changed = members_changed + self.connection.execute(
+            "UPDATE chats SET participants = REPLACE(REPLACE(participants, ?1, ?3), ?2, ?3)
+             WHERE participants LIKE '%' || ?1 || '%' OR participants LIKE '%' || ?2 || '%'",
+            params![
+                format!("\"{lid_chat}\""),
+                format!("\"{hosted_chat}\""),
+                format!("\"{phone_chat}\"")
+            ],
+        )?;
         let removed = self.connection.execute(
             "DELETE FROM messages WHERE chat IN (?1, ?2) AND id IN
              (SELECT id FROM message_removals WHERE chat = ?1
@@ -1963,7 +1980,7 @@ impl Archive {
         self.purge_chat_rows(&lid_chat)?;
         transaction.execute("DELETE FROM chats WHERE id = ?1", params![lid_chat])?;
         transaction.commit()?;
-        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || restored > 0)
+        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || restored > 0 || members_changed > 0)
     }
 
     /// Both copies of each message that merging `from` into `to` meets and
