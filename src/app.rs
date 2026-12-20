@@ -3734,6 +3734,13 @@ impl App {
             None if crate::model::is_bot(id) => {
                 crate::i18n::gettext(self.locale, "AI assistant").into_owned()
             }
+            // A privacy-id (@lid) contact whose number WhatsApp has not
+            // shared yet: say so, rather than a bare "Unknown" that reads
+            // like a stranger or a bug. The worker retries the mapping on
+            // every connection, so the real name/number replaces this.
+            None if id.ends_with("@lid") => {
+                crate::i18n::gettext(self.locale, "Privacy contact").into_owned()
+            }
             None => crate::i18n::gettext(self.locale, "Unknown").into_owned(),
         }
     }
@@ -30314,7 +30321,7 @@ mod tests {
             app.display_name("393331234567@s.whatsapp.net"),
             "+39 333 123 4567"
         );
-        assert_eq!(app.display_name("42@lid"), "Unknown");
+        assert_eq!(app.display_name("42@lid"), "Privacy contact");
         app.contacts.insert(
             "42@lid".into(),
             Contact {
@@ -30356,7 +30363,7 @@ mod tests {
             .push(Chat::new("42@lid".into(), "+1 555 123 4567".into()));
         assert_eq!(app.display_name("42@lid"), "+1 555 123 4567");
         app.chats.push(Chat::new("43@lid".into(), "43".into()));
-        assert_eq!(app.display_name("43@lid"), "Unknown");
+        assert_eq!(app.display_name("43@lid"), "Privacy contact");
     }
 
     #[test]

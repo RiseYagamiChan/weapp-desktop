@@ -853,6 +853,12 @@ pub enum Command {
         names: Vec<(String, String, String)>,
         failed: bool,
     },
+    /// Internal: privacy-id to phone-number mappings re-asked on connect
+    /// for archived @lid chats that still show no name.
+    LidMappings {
+        generation: u64,
+        mappings: Vec<(String, String)>,
+    },
     /// Internal: the one-time replay of the phone's stars, for those made
     /// before ZapFast followed them, finished.
     StarsRecovered {

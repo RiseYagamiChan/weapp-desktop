@@ -4810,6 +4810,9 @@ msgstr "Asisten AI"
 msgid "Unknown"
 msgstr "Tidak diketahui"
 
+msgid "Privacy contact"
+msgstr "Kontak privasi"
+
 msgid "Could not refresh communities: {error}"
 msgstr "Tidak bisa memuat ulang komunitas: {error}"
 

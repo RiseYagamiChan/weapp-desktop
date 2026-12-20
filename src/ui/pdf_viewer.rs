@@ -811,29 +811,103 @@ fn show_document(
     if viewer.toc_open && pages > 0 {
         let area = egui::Rect::from_min_size(
             ui.min_rect().min + egui::vec2(10.0, 10.0),
-            egui::vec2(150.0, (body_height - 20.0).max(120.0)),
+            egui::vec2(196.0, (body_height - 20.0).max(120.0)),
         );
         let mut jump = None;
+        // Make textures for landed thumbnails before borrowing the viewer.
+        for page in 0..pages {
+            if viewer.thumb_textures.get(page).is_some_and(|t| t.is_none())
+                && let Some(Some(image)) = viewer.thumbs.get(page)
+            {
+                let texture = ui.ctx().load_texture(
+                    format!("pdf-thumb-{page}"),
+                    image.clone(),
+                    egui::TextureOptions::LINEAR,
+                );
+                if let Some(slot) = viewer.thumb_textures.get_mut(page) {
+                    *slot = Some(texture);
+                }
+            }
+        }
+        let current = viewer.page;
+        let textures: Vec<Option<egui::TextureHandle>> = viewer.thumb_textures.clone();
         ui.new_child(egui::UiBuilder::new().max_rect(area)).vertical(|ui| {
             Frame::new()
                 .fill(palette.surface)
                 .stroke(Stroke::new(1.0, palette.outline))
                 .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(8))
+                .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_width(134.0);
-                    theme::text(ui, "Daftar Isi", theme::semibold(13.0), palette.text);
+                    ui.set_width(176.0);
+                    theme::text(ui, "Daftar Isi", theme::semibold(15.0), palette.text);
+                    ui.add_space(6.0);
                     egui::ScrollArea::vertical()
-                        .max_height((body_height - 70.0).max(80.0))
+                        .max_height((body_height - 80.0).max(80.0))
                         .show(ui, |ui| {
-                            for page in 0..pages {
-                                let label = format!("Halaman {}", page + 1);
-                                if theme::soft_button(ui, palette, None, &label, page == viewer.page)
-                                    .clicked()
-                                {
-                                    jump = Some(page);
+                            ui.vertical_centered(|ui| {
+                                for page in 0..pages {
+                                    let selected = page == current;
+                                    let thumb_w = 140.0;
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        egui::vec2(thumb_w, thumb_w * 1.3),
+                                        egui::Sense::click(),
+                                    );
+                                    let painter = ui.painter();
+                                    painter.rect_filled(
+                                        rect,
+                                        CornerRadius::same(4),
+                                        egui::Color32::WHITE,
+                                    );
+                                    if let Some(Some(texture)) = textures.get(page) {
+                                        let size = texture.size_vec2();
+                                        let scale = (rect.width() / size.x)
+                                            .min(rect.height() / size.y);
+                                        let drawn = egui::Rect::from_center_size(
+                                            rect.center(),
+                                            size * scale,
+                                        );
+                                        painter.image(
+                                            texture.id(),
+                                            drawn,
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(0.0, 0.0),
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            egui::Color32::WHITE,
+                                        );
+                                    }
+                                    painter.rect_stroke(
+                                        rect,
+                                        CornerRadius::same(4),
+                                        Stroke::new(
+                                            if selected { 3.0 } else { 1.0 },
+                                            if selected {
+                                                palette.accent
+                                            } else {
+                                                palette.outline
+                                            },
+                                        ),
+                                        egui::StrokeKind::Outside,
+                                    );
+                                    if response.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if response.clicked() {
+                                        jump = Some(page);
+                                    }
+                                    theme::text(
+                                        ui,
+                                        format!("{}", page + 1),
+                                        theme::medium(12.5),
+                                        if selected {
+                                            palette.accent
+                                        } else {
+                                            palette.secondary
+                                        },
+                                    );
+                                    ui.add_space(8.0);
                                 }
-                            }
+                            });
                         });
                 });
         });

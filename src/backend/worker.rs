@@ -4480,6 +4480,51 @@ impl Worker {
         }
     }
 
+    /// Re-asks the library for the number behind every archived privacy-id
+    /// chat that still has no mapping. Resolution used to run only when a
+    /// new message arrived, so a chat filed while the mapping was missing
+    /// (only our own undecryptable phone messages, say) stayed "Unknown"
+    /// across restarts forever. Runs on every connection; learning a
+    /// mapping merges the chat into the person's number chat.
+    fn resolve_unknown_lid_chats(&mut self) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let Ok(chats) = self.archive.chats() else {
+            return;
+        };
+        let jids: Vec<Jid> = chats
+            .into_iter()
+            .filter(|chat| chat.id.ends_with("@lid"))
+            .filter(|chat| {
+                !self
+                    .lid_to_pn
+                    .contains_key(chat.id.split('@').next().unwrap_or_default())
+            })
+            .filter_map(|chat| chat.id.parse::<Jid>().ok())
+            .take(100)
+            .collect();
+        if jids.is_empty() {
+            return;
+        }
+        let commands = self.commands.clone();
+        let generation = self.privacy_generation;
+        tokio::spawn(async move {
+            let mut mappings = Vec::new();
+            for jid in jids {
+                if let Ok(Some(entry)) = client.get_lid_pn_entry(&jid).await {
+                    mappings.push((entry.lid.to_string(), entry.phone_number.to_string()));
+                }
+            }
+            if !mappings.is_empty() {
+                let _ = commands.send(Command::LidMappings {
+                    generation,
+                    mappings,
+                });
+            }
+        });
+    }
+
     fn jid_of(id: &str) -> Option<Jid> {
         id.parse().ok()
     }
@@ -4998,6 +5043,7 @@ impl Worker {
                 self.recover_favorites();
                 self.recover_first_names();
                 self.ask_bot_names();
+                self.resolve_unknown_lid_chats();
                 self.recover_stars();
                 self.recover_link_previews();
                 let _ = self.archive.retry_poll_votes();
@@ -9576,6 +9622,16 @@ impl Worker {
                 names,
                 failed,
             } => self.bot_names(generation, names, failed),
+            Command::LidMappings {
+                generation,
+                mappings,
+            } => {
+                if generation == self.privacy_generation {
+                    for (lid, pn) in mappings {
+                        self.learn_lid(&lid, &pn);
+                    }
+                }
+            }
             Command::StarsRecovered { complete } => self.stars_recovered(complete),
             Command::ImportStickerUrl { url } => {
                 let commands = self.commands.clone();

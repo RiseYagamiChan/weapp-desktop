@@ -260,6 +260,25 @@ pub fn can_open_attachment(path: &Path) -> bool {
 /// Detail + safety report for a file: name/type/size/hash and warnings
 /// (extension vs magic, embedded scripts/macros/links, disguised APK
 /// with suspicious permissions). Returns (lines, dangerous).
+/// A real embedded file, structurally: an EmbeddedFile stream object,
+/// the EmbeddedFiles name tree, or an /EF reference to one. The bare
+/// word in page text (a text-only PDF talking about attachments, or a
+/// generator's metadata) is not an attachment and must not caution.
+fn pdf_has_embedded_file(text: &str) -> bool {
+    [
+        "/Type/EmbeddedFile",
+        "/Type /EmbeddedFile",
+        "/EmbeddedFiles",
+        "/EF<<",
+        "/EF <<",
+        "/EF ",
+        "/EF\n",
+        "/EF\r",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
 pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, u8) {
     use sha2::Digest;
     let bytes = std::fs::read(path).unwrap_or_default();
@@ -336,7 +355,7 @@ pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, u8) {
         // File sisipan saja bukan berarti berbahaya (PDF normal
         // sering punya lampiran): kuning, kecuali isinya payload
         // executable/script.
-        if text.contains("/EmbeddedFile") {
+        if pdf_has_embedded_file(&text) {
             let payload = [".exe", ".apk", ".bat", ".ps1", ".vbs", ".js"]
                 .iter()
                 .any(|needle| text.to_lowercase().contains(needle));
@@ -548,6 +567,15 @@ mod tests {
         assert_eq!(plain_file_name(joined), joined);
         assert!(external_url("https://example.com/\u{202E}fdp.exe").is_none());
         assert!(preview_url("example.com/\u{2067}x").is_none());
+    }
+
+    #[test]
+    fn pdf_caution_needs_a_real_embedded_file_not_the_word() {
+        assert!(!pdf_has_embedded_file("%PDF text about /EmbeddedFile here"));
+        assert!(!pdf_has_embedded_file("%PDF /FontFile2 stream"));
+        assert!(pdf_has_embedded_file("<< /Type /EmbeddedFile /Length 3 >>"));
+        assert!(pdf_has_embedded_file("/Names << /EmbeddedFiles << >> >>"));
+        assert!(pdf_has_embedded_file("/EF << /F 12 0 R >>"));
     }
 
     #[test]

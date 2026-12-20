@@ -248,16 +248,23 @@ pub fn without_command(text: &str, command: &Command) -> String {
 /// the text fallback, never a crash: the render runs inside
 /// `catch_unwind` on the viewer's own thread.
 pub fn render_page(bytes: &[u8], page: usize) -> Result<egui::ColorImage, String> {
+    render_page_scaled(bytes, page, 1600.0)
+}
+
+/// One page rendered about `target_width` pixels across (thumbnails).
+pub fn render_page_scaled(
+    bytes: &[u8],
+    page: usize,
+    target_width: f32,
+) -> Result<egui::ColorImage, String> {
     let owned = bytes.to_vec();
     let rendered = std::panic::catch_unwind(move || {
         let pdf = hayro::hayro_syntax::Pdf::new(owned).map_err(|error| format!("{error:?}"))?;
         let pages = pdf.pages();
         let page = pages.get(page).ok_or("no such page")?;
         let (width, _height) = page.render_dimensions();
-        // About 1600px across: crisp at the viewer's width and zoomed
-        // in a step, without a huge bitmap for a poster-sized page.
         let scale = if width > 0.0 {
-            (1600.0 / width).clamp(1.0, 3.0)
+            (target_width / width).clamp(0.1, 3.0)
         } else {
             2.0
         };
@@ -538,6 +545,12 @@ pub struct Viewer {
     pub tools_open: bool,
     pub detail_open: bool,
     pub toc_open: bool,
+    /// Daftar Isi page thumbnails, rendered small on their own thread
+    /// when the sidebar first opens; `None` per page until it lands.
+    pub thumbs: Vec<Option<egui::ColorImage>>,
+    pub thumb_textures: Vec<Option<egui::TextureHandle>>,
+    thumbs_requested: bool,
+    thumb_answer: Option<std::sync::mpsc::Receiver<Vec<Option<egui::ColorImage>>>>,
     /// Custom compress target, kilobytes.
     pub compress_kb: u32,
     pub convert_to: String,
@@ -581,6 +594,10 @@ impl Viewer {
             tools_open: false,
             detail_open: false,
             toc_open: false,
+            thumbs: Vec::new(),
+            thumb_textures: Vec::new(),
+            thumbs_requested: false,
+            thumb_answer: None,
             compress_kb: 500,
             convert_to: "docx".to_owned(),
             tool_status: None,
@@ -708,6 +725,44 @@ impl Viewer {
                 }
             }
         }
+        if let Some(answer) = &self.thumb_answer {
+            match answer.try_recv() {
+                Ok(thumbs) => {
+                    self.thumb_textures = thumbs.iter().map(|_| None).collect();
+                    self.thumbs = thumbs;
+                    self.thumb_answer = None;
+                    arrived = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.thumb_answer = None;
+                }
+            }
+        }
+        if self.toc_open && !self.thumbs_requested && self.page_count() > 0 {
+            self.thumbs_requested = true;
+            let (sender, answer) = std::sync::mpsc::channel();
+            self.thumb_answer = Some(answer);
+            let path = self.path.clone();
+            let held = self.bytes.clone();
+            let count = self.page_count();
+            std::thread::Builder::new()
+                .name("pdf-thumbs".to_owned())
+                .spawn(move || {
+                    let bytes = match held {
+                        Some(bytes) => Some(bytes),
+                        None => std::fs::read(&path).ok().map(std::sync::Arc::new),
+                    };
+                    let thumbs = match bytes {
+                        Some(bytes) => (0..count)
+                            .map(|page| render_page_scaled(&bytes, page, 260.0).ok())
+                            .collect(),
+                        None => vec![None; count],
+                    };
+                    let _ = sender.send(thumbs);
+                })
+                .ok();
+        }
         if let Some(answer) = &self.tool_answer {
             match answer.try_recv() {
                 Ok(result) => {
@@ -778,7 +833,7 @@ impl Viewer {
 
     /// Whether a render or extraction is still on its way.
     pub fn busy(&self) -> bool {
-        self.answer.is_some() || self.text_answer.is_some() || self.tool_answer.is_some()
+        self.answer.is_some() || self.text_answer.is_some() || self.tool_answer.is_some() || self.thumb_answer.is_some()
     }
 }
 
