@@ -11729,35 +11729,31 @@ fn context_menu_items(
                 ui.close();
             }
         } else {
-            // One Pin button; clicking it unfolds WhatsApp's
-            // duration choices (permanent first) under it.
-            let expanded_id = egui::Id::unique(("pin-durations", &message.id));
-            let mut expanded =
-                ui.memory(|memory| memory.data.get_temp::<bool>(expanded_id).unwrap_or(false));
-            if item(ui, Icon::Pin, "Pin") {
-                expanded = !expanded;
-                ui.memory_mut(|memory| memory.data.insert_temp(expanded_id, expanded));
-            }
-            if expanded {
-                for (label, duration_secs) in [
-                    ("Pin forever", 0_u32),
-                    ("Pin for 24 hours", 86_400),
-                    ("Pin for 7 days", 604_800),
-                    ("Pin for 30 days", 2_592_000),
-                ] {
-                    let label = crate::i18n::gettext(view.locale, label);
-                    if item(ui, Icon::Pin, &format!("    {label}")) {
+            // Pin with a right-arrow submenu of durations, like the
+            // voice speed menu.
+            let durations: Vec<(String, u32)> = [
+                ("Pin forever", 0_u32),
+                ("Pin for 24 hours", 86_400),
+                ("Pin for 7 days", 604_800),
+                ("Pin for 30 days", 2_592_000),
+            ]
+            .into_iter()
+            .map(|(label, secs)| (crate::i18n::gettext(view.locale, label).into_owned(), secs))
+            .collect();
+            let labels: Vec<&str> = durations.iter().map(|(label, _)| label.as_str()).collect();
+            widgets::submenu(ui, &palette, Icon::Pin, "Pin", &labels, |ui| {
+                for (label, duration_secs) in &durations {
+                    if widgets::menu_item(ui, &palette, Some(Icon::Pin), label) {
                         actions.push(Action::SetMessagePinned {
                             chat: chat.clone(),
                             message: message.id.clone(),
                             pinned: true,
-                            duration_secs,
+                            duration_secs: *duration_secs,
                         });
-                        ui.memory_mut(|memory| memory.data.insert_temp(expanded_id, false));
                         ui.close();
                     }
                 }
-            }
+            });
         }
     }
     if crate::app::can_select(&message.content)

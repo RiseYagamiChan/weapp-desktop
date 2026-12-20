@@ -3750,22 +3750,32 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     {
         app.actions.push(Action::MarkUnread(chat.id.clone()));
     }
-    let pin_label = if app.is_pinned(chat) {
-        crate::i18n::gettext(locale, "Unpin")
+    if app.is_pinned(chat) {
+        let pin_label = crate::i18n::gettext(locale, "Unpin");
+        if super::menu::item(ui, Some(Icon::PinOff), pin_label.as_ref()) {
+            app.actions.push(Action::SetPinned(chat.id.clone(), false));
+        }
     } else {
-        crate::i18n::gettext(locale, "Pin to top")
-    };
-    if super::menu::item(
-        ui,
-        Some(if app.is_pinned(chat) {
-            Icon::PinOff
-        } else {
-            Icon::Pin
-        }),
-        pin_label.as_ref(),
-    ) {
-        app.actions
-            .push(Action::SetPinned(chat.id.clone(), !app.is_pinned(chat)));
+        // Pin with a right-arrow submenu of durations, like the voice
+        // speed menu below.
+        let pin_label = crate::i18n::gettext(locale, "Pin to top");
+        let durations: Vec<(String, u32)> = [
+            ("Pin forever", 0_u32),
+            ("Pin for 24 hours", 86_400),
+            ("Pin for 7 days", 604_800),
+            ("Pin for 30 days", 2_592_000),
+        ]
+        .into_iter()
+        .map(|(label, secs)| (crate::i18n::gettext(locale, label).into_owned(), secs))
+        .collect();
+        super::menu::submenu(ui, Icon::Pin, &pin_label, |ui| {
+            for (label, secs) in &durations {
+                if super::menu::item(ui, Some(Icon::Pin), label) {
+                    app.actions.push(Action::PinChatFor(chat.id.clone(), *secs));
+                    ui.close();
+                }
+            }
+        });
     }
     // Channels cannot be favorites, as on the phone.
     if !chat.is_channel() {

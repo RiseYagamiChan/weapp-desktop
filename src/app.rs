@@ -10760,6 +10760,7 @@ impl App {
                     order.retain(|id| id != &chat);
                     self.settings.pin_order = order;
                     self.settings.local_pins.retain(|id| id != &chat);
+                    self.settings.pin_until.remove(&chat);
                     if let Some(known) = self.chat_mut(&chat) {
                         known.pinned = false;
                         known.pinned_at = 0;
@@ -10770,6 +10771,17 @@ impl App {
                     }
                     self.reconcile_pins();
                 }
+            }
+            Action::PinChatFor(chat, duration_secs) => {
+                self.apply(Action::SetPinned(chat.clone(), true), ctx);
+                if duration_secs == 0 {
+                    self.settings.pin_until.remove(&chat);
+                } else {
+                    self.settings
+                        .pin_until
+                        .insert(chat, crate::util::now() + i64::from(duration_secs));
+                }
+                self.mark_settings_dirty();
             }
             Action::MovePinned { chat, to } => {
                 let mut order = self.pin_order();
@@ -13537,6 +13549,18 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         self.settle_pending_reply();
+        // Timed chat pins let go when their duration runs out.
+        let expired: Vec<String> = self
+            .settings
+            .pin_until
+            .iter()
+            .filter(|(_, until)| **until <= crate::util::now())
+            .map(|(chat, _)| chat.clone())
+            .collect();
+        for chat in expired {
+            self.settings.pin_until.remove(&chat);
+            self.apply(Action::SetPinned(chat, false), ctx);
+        }
         self.copy_rows
             .lock()
             .unwrap_or_else(|p| p.into_inner())

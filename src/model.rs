@@ -3943,6 +3943,9 @@ pub enum Action {
     /// Clears a chat's messages here and on the phone, keeping the chat.
     ClearChat(ChatId),
     SetPinned(ChatId, bool),
+    /// Pins a chat for a chosen duration (0 = forever); We-App unpins
+    /// it when the time runs out.
+    PinChatFor(ChatId, u32),
     /// Drags a pinned chat to a new place in the pinned order (0 is the
     /// top). The order is We-App's own; the first pins up to WhatsApp's
     /// limit stay synced to WhatsApp, the rest stay local, so crossing

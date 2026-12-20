@@ -1,6 +1,6 @@
 //! User preferences stored in JSON.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -702,6 +702,9 @@ pub struct Settings {
     /// under the ordered model); the list then falls back to pin time.
     #[serde(default)]
     pub pin_order: Vec<String>,
+    /// Chat pins with a chosen duration: chat id -> unpin time (unix secs).
+    #[serde(default)]
+    pub pin_until: HashMap<String, i64>,
     /// Filter chip order (keys), draggable in the chat list.
     #[serde(default)]
     pub chip_order: Vec<String>,
@@ -997,6 +1000,7 @@ impl Default for Settings {
             menu_blur: true,
             local_pins: Vec::new(),
             pin_order: Vec::new(),
+            pin_until: HashMap::new(),
             chip_order: Vec::new(),
             custom_titlebar: false,
             interface_language: None,
