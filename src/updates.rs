@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// How often the app asks GitHub whether a newer release exists.
-pub const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 const REPO: &str = "RiseYagamiChan/weapp-desktop";
 const ASSET: &str = "We-App.exe";

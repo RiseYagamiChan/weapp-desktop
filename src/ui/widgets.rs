@@ -1794,8 +1794,11 @@ pub fn bubble_shape(
     screen: egui::Rangef,
 ) -> egui::Shape {
     match palette.bubbles {
-        // Discord draws no bubble: the message lies on the chat background.
-        theme::BubbleStyle::Flat => return egui::Shape::Noop,
+        // Discord's flat look, with a thin bubble behind the words so a
+        // run of messages does not blur together on the black chat.
+        theme::BubbleStyle::Flat => {
+            return egui::Shape::rect_filled(rect, CornerRadius::same(8), fill.gamma_multiply(0.65));
+        }
         // LINE and Instagram: one rounded fill, no tail, no shadow.
         theme::BubbleStyle::Rounded => {
             return egui::Shape::rect_filled(rect, CornerRadius::same(ROUNDED_BUBBLE_RADIUS), fill);

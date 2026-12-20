@@ -107,6 +107,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // A vibrant window is flat, as Messages is: no shadows over the chat.
         gemini_panel(app, ui);
         translate_panel(app, ui);
+        replies_panel(app, ui);
         return;
     }
     let header = header(app, ui, &chat);
@@ -142,6 +143,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     gemini_panel(app, ui);
     translate_panel(app, ui);
+    replies_panel(app, ui);
 }
 
 /// Height of the pinned-message line under the header. It is one line
@@ -4360,6 +4362,78 @@ fn translate_panel(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+#[derive(Clone)]
+struct RepliesPanel {
+    chat: ChatId,
+    message: String,
+}
+
+fn replies_panel_id() -> egui::Id {
+    egui::Id::unique("replies-panel")
+}
+
+/// Every loaded reply to one message, newest last; clicking one jumps to
+/// it in the chat. Only replies already loaded can list, as with search.
+fn replies_panel(app: &mut App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let Some(panel) = ctx.data(|data| data.get_temp::<RepliesPanel>(replies_panel_id())) else {
+        return;
+    };
+    if app.open_chat.as_deref() != Some(panel.chat.as_str()) {
+        ctx.data_mut(|data| data.remove::<RepliesPanel>(replies_panel_id()));
+        return;
+    }
+    let replies: Vec<(String, String, String, i64)> = app
+        .conversations
+        .get(&panel.chat)
+        .map(|conversation| {
+            conversation
+                .messages
+                .iter()
+                .filter(|m| m.quoted.as_ref().is_some_and(|q| q.id == panel.message))
+                .map(|m| {
+                    let who = if m.from_me {
+                        crate::i18n::gettext(app.locale, "You").into_owned()
+                    } else {
+                        app.display_name_or(&m.sender, m.sender_name.as_deref())
+                    };
+                    (m.id.clone(), who, m.summary_in(app.locale), m.timestamp)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let palette = app.palette;
+    let mut open = true;
+    egui::Window::new(
+        crate::i18n::ngettext(app.locale, "View {count} reply", "View {count} replies", replies.len() as u32)
+            .replace("{count}", &replies.len().to_string()),
+    )
+    .id(replies_panel_id().with("window"))
+    .open(&mut open)
+    .collapsible(false)
+    .resizable(true)
+    .default_width(360.0)
+    .frame(widgets::menu_frame(&palette))
+    .show(&ctx, |ui| {
+        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            for (id, who, summary, _at) in &replies {
+                let label = format!("{who}: {summary}");
+                if ui.add(egui::Button::new(label).frame(false)).clicked() {
+                    app.actions.push(Action::OpenMessage {
+                        chat: panel.chat.clone(),
+                        message: id.clone(),
+                    });
+                    ctx.data_mut(|data| data.remove::<RepliesPanel>(replies_panel_id()));
+                }
+                ui.separator();
+            }
+        });
+    });
+    if !open || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        ctx.data_mut(|data| data.remove::<RepliesPanel>(replies_panel_id()));
+    }
+}
+
 fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let Some(mut panel) = ctx.data(|data| data.get_temp::<GeminiPanel>(gemini_panel_id())) else {
@@ -5329,6 +5403,8 @@ struct View<'a> {
     /// Admin channel-post metrics for this chat, by message id.
     channel_insights:
         Option<&'a std::collections::HashMap<(ChatId, String), crate::model::ChannelInsights>>,
+    /// How many loaded messages reply to each message, for "View N replies".
+    reply_counts: &'a HashMap<String, usize>,
     reaction: Option<&'a str>,
     /// The reaction picker was opened from the message's context menu.
     reaction_menu: bool,
@@ -5833,6 +5909,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             palette.chat = color.gamma_multiply(if palette.dark { 0.18 } else { 0.12 });
         }
     }
+    let reply_counts: HashMap<String, usize> = {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for message in &conversation.messages {
+            if let Some(quoted) = &message.quoted {
+                *counts.entry(quoted.id.clone()).or_default() += 1;
+            }
+        }
+        counts
+    };
     let view = View {
         palette,
         locale: app.locale,
@@ -5864,6 +5949,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             .get(&chat.id)
             .map_or(&[][..], |rows| rows.as_slice()),
         channel_insights: Some(&app.channel_insights),
+        reply_counts: &reply_counts,
         reaction: app
             .reaction_target
             .as_ref()
@@ -11246,6 +11332,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
     [
         gettext(locale, "Reply"),
         gettext(locale, "Reply privately"),
+        gettext(locale, "View {count} replies"),
         gettext(locale, "Star"),
         gettext(locale, "Unstar"),
         gettext(locale, "Pin message"),
@@ -11312,6 +11399,7 @@ pub(crate) fn list_menu(
     let names_or = |id: &str, hint: Option<&str>| app.display_name_or(id, hint);
     let mention_names = |id: &str| app.mention_name(id);
     let avatars = HashMap::new();
+    let reply_counts = HashMap::new();
     let keyboard_navigation = std::cell::Cell::new(false);
     let view = View {
         palette: app.palette,
@@ -11350,6 +11438,7 @@ pub(crate) fn list_menu(
         pins: app.pins.get(&message.chat),
         pin_notices: &[],
         channel_insights: None,
+        reply_counts: &reply_counts,
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
 }
@@ -11712,6 +11801,23 @@ fn context_menu_items(
             chat: chat.clone(),
             message: message.id.clone(),
         });
+    }
+    // Only when somebody actually replied: "Lihat 4 balasan".
+    if !matches!(origin, MenuOrigin::List)
+        && let Some(&count) = view.reply_counts.get(&message.id)
+        && count > 0
+    {
+        let label = crate::i18n::ngettext(view.locale, "View {count} reply", "View {count} replies", count as u32)
+            .replace("{count}", &count.to_string());
+        if item(ui, Icon::Reply, &label) {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(
+                    replies_panel_id(),
+                    RepliesPanel { chat: chat.clone(), message: message.id.clone() },
+                );
+            });
+            ui.close();
+        }
     }
     let starred = view.starred.is_some_and(|ids| ids.contains(&message.id));
     let star_label = if starred {
@@ -17137,6 +17243,33 @@ fn chat_of(chat: &ChatId) -> &str {
 
 #[cfg(test)]
 mod tests {
+    /// Backspacing through a formatted channel post full of emoji —
+    /// every intermediate buffer, including half-deleted ZWJ/flag/skin
+    /// sequences inside the markers — lays out without panicking.
+    #[test]
+    fn backspacing_formatted_emoji_never_panics() {
+        let palette = crate::theme::Palette::dark();
+        let base = egui::TextFormat::simple(theme::regular(BODY_SIZE), palette.text);
+        let full = "*halo \u{1f600}\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{1f1ee}\u{1f1e9} \u{1f44d}\u{1f3fd} _miring \u{2764}\u{fe0f}_ dunia*";
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // Every prefix (backspace from the end) and every single-char
+            // deletion (backspace with the caret anywhere).
+            let chars: Vec<char> = full.chars().collect();
+            for cut in 0..=chars.len() {
+                let prefix: String = chars[..cut].iter().collect();
+                let styles = composer_styles(&prefix, &base, &palette);
+                let _ = crate::bidi::layout_editor_styled(ui, &prefix, &base, 300.0, true, &styles);
+                if cut < chars.len() {
+                    let deleted: String = chars[..cut].iter().chain(&chars[cut + 1..]).collect();
+                    let styles = composer_styles(&deleted, &base, &palette);
+                    let _ = crate::bidi::layout_editor_styled(ui, &deleted, &base, 300.0, true, &styles);
+                }
+            }
+        });
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn shift_enter_continues_bullet_and_numbered_lists() {
         assert_eq!(next_list_item("- halo", 6), Some(("\n- ".into(), 0)));
@@ -19138,6 +19271,7 @@ END:VCARD"
         let names_or = |id: &str, hint: Option<&str>| app.display_name_or(id, hint);
         let mention_names = |id: &str| app.mention_name(id);
         let avatars = HashMap::new();
+        let reply_counts = HashMap::new();
         let keyboard_navigation = std::cell::Cell::new(false);
         let view = View {
             palette: Palette::dark(),
@@ -19174,6 +19308,7 @@ END:VCARD"
             pins: None,
             pin_notices: &[],
             channel_insights: None,
+            reply_counts: &reply_counts,
         };
         check(&view);
     }

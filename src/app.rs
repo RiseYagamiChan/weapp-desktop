@@ -8220,14 +8220,24 @@ impl App {
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
-        if self.settings.check_for_updates
-            && !self.backend.is_offline()
-            && self
+        // The update check talks to GitHub, not WhatsApp, so a backend
+        // still connecting (offline) must not hold it back: that delayed
+        // the popup long after opening. And wake ourselves for the next
+        // check, so an idle or minimised window still gets it on time
+        // instead of whenever something else repaints.
+        if self.settings.check_for_updates {
+            let due = self
                 .last_update_check
-                .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL)
-        {
-            self.last_update_check = Some(now);
-            self.backend.send(Command::CheckForUpdates);
+                .is_none_or(|at| at.elapsed() >= crate::updates::CHECK_INTERVAL);
+            if due {
+                self.last_update_check = Some(now);
+                self.backend.send(Command::CheckForUpdates);
+            }
+            let wait = self.last_update_check.map_or(
+                Duration::from_secs(30),
+                |at| crate::updates::CHECK_INTERVAL.saturating_sub(at.elapsed()),
+            );
+            ctx.request_repaint_after(wait.min(Duration::from_secs(60)).max(Duration::from_secs(1)));
         }
         self.maybe_download_update();
         if self.settings_dirty && self.last_settings_save.elapsed() > SETTINGS_SAVE_DELAY {

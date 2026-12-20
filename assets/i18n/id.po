@@ -6260,3 +6260,17 @@ msgstr "Langit"
 
 msgid "Cream"
 msgstr "Krem"
+
+msgid "View {count} reply"
+msgid_plural "View {count} replies"
+msgstr[0] "Lihat {count} balasan"
+msgstr[1] "Lihat {count} balasan"
+
+msgid "Copy phone number"
+msgstr "Salin nomor telepon"
+
+msgid "Mark all chats as read"
+msgstr "Tandai semua chat sudah dibaca"
+
+msgid "Log out"
+msgstr "Keluar dari akun"

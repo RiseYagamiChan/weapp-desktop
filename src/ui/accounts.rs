@@ -63,7 +63,43 @@ pub fn avatar_button(app: &mut App, ui: &mut egui::Ui, size: f32) -> egui::Respo
         app.actions.push(Action::CycleAccount(step));
     }
     menu(app, &response);
+    profile_menu(app, &response);
     response
+}
+
+/// Right-click on our own avatar: a small menu like a chat row's.
+/// Labels follow the app language.
+fn profile_menu(app: &mut App, button: &egui::Response) {
+    let locale = app.locale;
+    let menu = fastframe_ui::Menu::new()
+        .id(button.id.with("profile-popup"))
+        .min_width(220.0);
+    menu.show_context(button, |menu| {
+        if super::menu::item(menu, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
+            if let Some(me) = app.me.clone() {
+                app.popout_chat = Some(me.clone());
+                app.actions.push(Action::OpenChat(me));
+            }
+            menu.ui().close();
+        }
+        if super::menu::item(menu, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
+            if let Some(phone) = app.account().phone() {
+                app.actions.push(Action::CopyText(phone));
+            }
+            menu.ui().close();
+        }
+        if super::menu::item(menu, Some(Icon::CheckCheck), &gettext(locale, "Mark all chats as read")) {
+            let unread: Vec<_> = app.chats.iter().filter(|c| c.looks_unread()).map(|c| c.id.clone()).collect();
+            for id in unread {
+                app.actions.push(Action::MarkRead(id));
+            }
+            menu.ui().close();
+        }
+        if super::menu::item(menu, Some(Icon::LogOut), &gettext(locale, "Log out")) {
+            app.actions.push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
+            menu.ui().close();
+        }
+    });
 }
 
 /// Which way the wheel asks to move among the accounts, with the pointer on
