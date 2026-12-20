@@ -480,6 +480,39 @@ pub fn phishing_reasons(value: &str) -> Vec<String> {
     reasons
 }
 
+/// Anti-virtex: abnormal stacked combining marks / invisible unicode
+/// floods that lag or crash renderers. Normal accented text passes.
+pub fn is_virtex(text: &str) -> bool {
+    let mut combining_run = 0usize;
+    let mut combining = 0usize;
+    let mut invisible = 0usize;
+    let mut total = 0usize;
+    for c in text.chars() {
+        total += 1;
+        let code = c as u32;
+        let is_combining = (0x300..=0x36f).contains(&code)
+            || (0x1ab0..=0x1aff).contains(&code)
+            || (0x1dc0..=0x1dff).contains(&code)
+            || (0x20d0..=0x20ff).contains(&code)
+            || (0xfe20..=0xfe2f).contains(&code);
+        if is_combining {
+            combining += 1;
+            combining_run += 1;
+            if combining_run >= 8 {
+                return true;
+            }
+        } else {
+            combining_run = 0;
+        }
+        if disguises(c) || code == 0x034f || (0xe0000..=0xe01ef).contains(&code) {
+            invisible += 1;
+        }
+    }
+    total > 200 && (combining * 3 > total || invisible * 2 > total)
+        || invisible > 100
+        || combining > 300
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

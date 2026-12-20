@@ -98,6 +98,14 @@ pub fn layout(
     style: &Style,
     max_width: f32,
 ) -> Text {
+    // Anti-virtex: never lay out the raw stacked/invisible flood.
+    let safe;
+    let text = if crate::safety::is_virtex(text) {
+        safe = "Pesan ini disembunyikan demi keamanan (virtex). Hapus pesan atau blokir pengirim lewat menu pesan.".to_owned();
+        &safe
+    } else {
+        text
+    };
     let prepared = prepared(ui, text, mentions, style);
     let mut job = prepared.job.clone();
     job.wrap.max_width = max_width;
