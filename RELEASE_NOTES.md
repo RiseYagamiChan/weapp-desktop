@@ -1,6 +1,8 @@
-# We-App v0.24.41
+# We-App v0.24.42
 
 ## Yang baru
+- Grup yang baru dimasuki dan belum ada riwayatnya kini menampilkan kartu bergabung seperti di WhatsApp: foto grup, jumlah anggota dan kontak, pembuat grup, dan deskripsinya.
+- Jendela akun kedua sekarang bisa menutup ruang chat: tombol kembali tampil di header dan tombol Esc bekerja di jendela itu.
 - Klik kanan akun di daftar akun: daftarnya tetap terbuka, dan "Buka di jendela baru" membuka akun itu di jendelanya sendiri, jadi dua akun bisa jalan di dua jendela dalam satu aplikasi.
 - Kirim kontak sekarang ada pencarian nama/nomor dan foto profil tiap kontak.
 
@@ -11,6 +13,8 @@
 - Bubble kartu kontak lebih ringkas dan rapi, tidak melebar kosong.
 
 ## What's new
+- A newly joined group with no history yet now shows the join card like WhatsApp: group picture, member and contact counts, the group creator, and its description.
+- The second account window can now close the chat room: a back button in the header, and Escape works in that window.
 - Right-click an account in the account list: the list stays open, and "Open in new window" opens that account in its own window, so two accounts run in two windows in one app.
 - Sending a contact now has name/number search and each contact's profile photo.
 

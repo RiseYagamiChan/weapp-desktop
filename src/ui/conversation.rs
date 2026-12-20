@@ -471,6 +471,10 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             let room = super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT);
             ui.add_space(room.top);
             let narrow = super::narrow(ui.ctx());
+            // An account window is never narrow (its minimum width
+            // forbids it), so without this it had no visible way to
+            // close the chat room: Back shows there too.
+            let show_back = narrow || app.account_windows.contains(&app.account().id);
             let row = ui.horizontal(|ui| {
                 // Give both rows a fixed height so their contents align.
                 ui.set_min_height(HEADER_ROW);
@@ -503,7 +507,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 let community = app.community_of_chat(chat).cloned();
                 let community_button = if community.is_some() { 1.0 } else { 0.0 };
                 let extra = room.right + caption_gap(room.right);
-                let buttons = if narrow { 3.0 } else { 2.0 } + call_buttons + community_button;
+                let buttons = if show_back { 3.0 } else { 2.0 } + call_buttons + community_button;
                 // In a narrow pane, or on vibrant glass, which takes more room,
                 // Search and the call buttons go into More rather than push
                 // the name under them.
@@ -999,7 +1003,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     }
                     // A narrow window shows the list or the chat, not both;
                     // this is the way back to the list.
-                    if narrow {
+                    if show_back {
                         if palette.vibrant() {
                             ui.add_space(BUTTON_GAP);
                         }
@@ -6469,7 +6473,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     if under > 0.0 {
                         ui.add_space(under);
                     }
-                    top_of_history(ui, view.locale, &palette, &conversation, chat, &mut actions);
+                    top_of_history(ui, &view, &conversation, &mut actions);
                     let mut previous: Option<&Message> = None;
                     let mut day_separator_top = f32::NEG_INFINITY;
                     // The pin notices still to place, in time order. Each one
@@ -7788,12 +7792,13 @@ fn floating_circle(ui: &egui::Ui, palette: &Palette, rect: Rect, hovered: bool) 
 /// Loading state above the oldest visible message.
 fn top_of_history(
     ui: &mut egui::Ui,
-    locale: crate::i18n::Locale,
-    palette: &Palette,
+    view: &View<'_>,
     conversation: &Conversation,
-    _chat: &Chat,
     _actions: &mut [Action],
 ) {
+    let locale = view.locale;
+    let palette = &view.palette;
+    let chat = view.chat;
     ui.vertical_centered(|ui| {
         if !conversation.complete {
             if conversation.loading_older {
@@ -7821,6 +7826,147 @@ fn top_of_history(
                     palette,
                     &crate::i18n::gettext(locale, "Loading messages from your phone…"),
                 );
+            } else if chat.is_group() && !chat.left {
+                // A group just joined, with no history yet: the join
+                // card WhatsApp shows — group picture, how many
+                // members and contacts, who created it, and the
+                // description — instead of a bare empty room.
+                let width = (ui.available_width() - 32.0).clamp(260.0, 560.0);
+                egui::Frame::new()
+                    .fill(palette.surface)
+                    .corner_radius(CornerRadius::same(24))
+                    .inner_margin(Margin::symmetric(28, 26))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 56.0);
+                        ui.vertical_centered(|ui| {
+                            let picture = view
+                                .avatars
+                                .get(&chat.id)
+                                .and_then(|picture| picture.as_deref());
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(84.0), Sense::hover());
+                            widgets::paint_avatar(
+                                ui,
+                                palette,
+                                rect,
+                                &chat.name,
+                                &chat.id,
+                                picture,
+                            );
+                            ui.add_space(16.0);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(crate::i18n::gettext(
+                                        locale,
+                                        "You joined this group",
+                                    ))
+                                    .font(theme::semibold(19.0))
+                                    .color(palette.text),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(8.0);
+                            let members = chat.participants.len();
+                            let contacts = chat
+                                .participants
+                                .iter()
+                                .filter(|id| view.contacts.contains_key(*id))
+                                .count();
+                            let mut line = crate::i18n::ngettext(
+                                locale,
+                                "{count} member",
+                                "{count} members",
+                                members as u32,
+                            )
+                            .replace("{count}", &members.to_string());
+                            if members > 0 {
+                                line.push_str(", ");
+                                if contacts == 0 {
+                                    line.push_str(&crate::i18n::gettext(locale, "no contacts"));
+                                } else {
+                                    line.push_str(
+                                        &crate::i18n::ngettext(
+                                            locale,
+                                            "{count} contact",
+                                            "{count} contacts",
+                                            contacts as u32,
+                                        )
+                                        .replace("{count}", &contacts.to_string()),
+                                    );
+                                }
+                            }
+                            if let Some(creator) = chat
+                                .group_settings
+                                .as_ref()
+                                .and_then(|settings| settings.super_admins.first())
+                            {
+                                line.push_str(" · ");
+                                line.push_str(
+                                    &crate::i18n::gettext(locale, "Group created by {name}")
+                                        .replace("{name}", &(view.names_or)(creator, None)),
+                                );
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(line)
+                                        .font(theme::regular(14.0))
+                                        .color(palette.secondary),
+                                )
+                                .wrap(),
+                            );
+                            if let Some(description) = chat
+                                .group_description
+                                .as_deref()
+                                .filter(|text| !text.trim().is_empty())
+                            {
+                                ui.add_space(16.0);
+                                let expanded_id =
+                                    egui::Id::unique(("join-card-description", &chat.id));
+                                let expanded = ui
+                                    .ctx()
+                                    .data(|data| data.get_temp::<bool>(expanded_id))
+                                    .unwrap_or(false);
+                                let long = description.chars().count() > 220
+                                    || description.lines().count() > 4;
+                                let shown: String = if long && !expanded {
+                                    description.chars().take(220).collect::<String>()
+                                        + "…"
+                                } else {
+                                    description.to_owned()
+                                };
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(shown)
+                                            .font(theme::regular(15.0))
+                                            .color(palette.text),
+                                    )
+                                    .wrap(),
+                                );
+                                if long {
+                                    let label = if expanded {
+                                        crate::i18n::gettext(locale, "Less")
+                                    } else {
+                                        crate::i18n::gettext(locale, "More")
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(label)
+                                                    .font(theme::medium(14.0))
+                                                    .color(palette.accent),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        ui.ctx().data_mut(|data| {
+                                            data.insert_temp(expanded_id, !expanded)
+                                        });
+                                    }
+                                }
+                            }
+                        });
+                    });
             } else {
                 widgets::chip(
                     ui,

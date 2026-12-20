@@ -265,6 +265,10 @@ fn account_windows(app: &mut App, ctx: &egui::Context) {
                     close = true;
                     return;
                 };
+                // This window has its own keyboard: Escape closing
+                // the chat (and every other shortcut) must work
+                // here, not only in the main window.
+                keys::handle(app, ctx);
                 if !app.is_linked() {
                     egui::CentralPanel::default()
                         .frame(Frame::new().fill(app.palette.window))

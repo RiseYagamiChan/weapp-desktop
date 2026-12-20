@@ -6289,3 +6289,12 @@ msgstr "Pencarian terakhir"
 
 msgid "Clear history"
 msgstr "Hapus riwayat"
+
+msgid "You joined this group"
+msgstr "Anda bergabung ke grup ini"
+
+msgid "no contacts"
+msgstr "tidak ada kontak"
+
+msgid "Group created by {name}"
+msgstr "Grup dibuat oleh {name}"
