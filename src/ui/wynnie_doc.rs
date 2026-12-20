@@ -46,7 +46,7 @@ pub fn side_panel(
         ui.set_height(height);
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.horizontal(|ui| {
-            theme::icon(ui, Icon::MessageCircle, 17.0, palette.accent);
+            theme::wynnie_mascot(ui, 26.0);
             theme::text(
                 ui,
                 gettext(locale, "Ask Wynnie"),

@@ -1369,6 +1369,35 @@ pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
 /// Stored base64 so it travels as text.
 const LOGO_PNG_B64: &str = include_str!("../assets/weapp-logo.png.b64");
 
+/// Wynnie's mascot, exactly as Wynne supplied it (only resized).
+const WYNNIE_PNG_B64: &str = include_str!("../assets/wynnie-mascot.png.b64");
+
+fn wynnie_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("wynnie-mascot-png");
+    if let Some(texture) = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let bytes = base64_decode(WYNNIE_PNG_B64)?;
+    let picture = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (width, height) = picture.dimensions();
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [width as usize, height as usize],
+        picture.as_raw(),
+    );
+    let texture = ctx.load_texture("wynnie-mascot", image, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+/// Draws Wynnie's mascot icon at `size` points.
+pub fn wynnie_mascot(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    if let Some(texture) = wynnie_texture(ui.ctx()) {
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+    }
+}
+
 fn logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let id = egui::Id::unique("weapp-logo-png");
     if let Some(texture) = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {

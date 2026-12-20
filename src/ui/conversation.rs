@@ -4450,7 +4450,7 @@ fn gemini_panel(app: &mut App, ui: &mut egui::Ui) {
         .show(&ctx, |ui| {
             ui.set_width(width);
             ui.horizontal(|ui| {
-                theme::icon(ui, Icon::MessageCircle, 17.0, palette.accent);
+                theme::wynnie_mascot(ui, 26.0);
                 theme::text(
                     ui,
                     crate::i18n::gettext(locale, "Ask Wynnie"),
