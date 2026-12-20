@@ -79,7 +79,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::AddGroupMembers(_) => 420.0,
                 Dialog::ConfirmResetInviteLink(_)
                 | Dialog::ConfirmRemoveMember { .. }
-                | Dialog::ConfirmJoinCallLink { .. } => 380.0,
+                | Dialog::ConfirmJoinCallLink { .. }
+                | Dialog::PhishingWarning { .. } => 420.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
             match dialog {
@@ -156,6 +157,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::ConfirmJoinCallLink { token, video } => {
                     confirm_join_call_link(app, ui, token, video)
+                }
+                Dialog::PhishingWarning { url, reasons } => {
+                    phishing_warning(app, ui, &url, &reasons)
                 }
             }
         });
@@ -1787,6 +1791,44 @@ fn confirm_reset_invite_link(app: &mut App, ui: &mut egui::Ui, chat: &str) {
 
 /// Asks before joining a call link: the message, button or preview that
 /// held it may have said anything, and joining turns on the microphone.
+fn phishing_warning(app: &mut App, ui: &mut egui::Ui, url: &str, reasons: &[String]) {
+    let palette = app.palette;
+    title(ui, app, "Link ini mencurigakan");
+    theme::paragraph(
+        ui,
+        "Jangan masukkan password, PIN, atau kode OTP di situs ini sebelum yakin. Alasannya:",
+        theme::regular(13.5),
+        palette.danger,
+    );
+    for reason in reasons {
+        theme::paragraph(
+            ui,
+            format!("• {reason}"),
+            theme::regular(13.0),
+            palette.text,
+        );
+    }
+    theme::paragraph(ui, url.to_owned(), theme::regular(12.0), palette.secondary);
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if theme::soft_button(ui, &palette, None, "Salin link", false).clicked() {
+            app.actions.push(Action::CopyText(url.to_owned()));
+        }
+        if theme::soft_button(ui, &palette, None, "Salin laporan", false).clicked() {
+            app.actions.push(Action::CopyText(format!(
+                "Laporan link mencurigakan: {url}\n{}",
+                reasons.join("\n")
+            )));
+        }
+        if theme::soft_button(ui, &palette, None, "Tetap buka", false).clicked() {
+            app.actions.push(Action::OpenUrlAnyway(url.to_owned()));
+        }
+        if theme::soft_button(ui, &palette, None, "Batal", true).clicked() {
+            app.actions.push(Action::CloseDialog);
+        }
+    });
+}
+
 fn confirm_join_call_link(app: &mut App, ui: &mut egui::Ui, token: String, video: bool) {
     let palette = app.palette;
     let locale = app.locale;

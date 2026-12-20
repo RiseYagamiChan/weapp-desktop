@@ -405,6 +405,81 @@ pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, bool) {
     (lines, dangerous)
 }
 
+/// Phishing signs in a link: brand impersonation on a non-official
+/// domain, brand buried in a subdomain, URL shorteners, IP hosts,
+/// punycode. Empty = nothing suspicious found.
+pub fn phishing_reasons(value: &str) -> Vec<String> {
+    let Ok(url) = reqwest::Url::parse(value.trim()) else {
+        return Vec::new();
+    };
+    let Some(host) = url.host_str() else {
+        return Vec::new();
+    };
+    let host = host.to_lowercase();
+    let mut reasons = Vec::new();
+    const BRANDS: &[(&str, &[&str])] = &[
+        ("dana", &["dana.id"]),
+        ("ovo", &["ovo.id"]),
+        ("gopay", &["gopay.co.id", "gojek.com"]),
+        ("shopeepay", &["shopee.co.id", "shopeepay.co.id"]),
+        ("bca", &["bca.co.id", "klikbca.com"]),
+        ("bri", &["bri.co.id"]),
+        ("bni", &["bni.co.id"]),
+        ("mandiri", &["bankmandiri.co.id", "livin.id"]),
+        ("whatsapp", &["whatsapp.com", "whatsapp.net"]),
+        ("telegram", &["telegram.org", "t.me"]),
+        ("google", &["google.com", "google.co.id"]),
+        ("netflix", &["netflix.com"]),
+        ("paypal", &["paypal.com"]),
+    ];
+    for (brand, official) in BRANDS {
+        if host.contains(brand)
+            && !official
+                .iter()
+                .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+        {
+            reasons.push(format!(
+                "mengaku/mirip {brand} tapi domainnya bukan domain resmi {brand} ({})",
+                official.join(", ")
+            ));
+        }
+    }
+    const SHORTENERS: &[&str] = &[
+        "bit.ly",
+        "tinyurl.com",
+        "s.id",
+        "t.co",
+        "cutt.ly",
+        "rebrand.ly",
+        "shorturl.at",
+        "rb.gy",
+        "is.gd",
+        "v.gd",
+        "ow.ly",
+        "buff.ly",
+        "lnkd.in",
+        "sourl.id",
+        "shorten.id",
+    ];
+    if SHORTENERS.iter().any(|domain| host == *domain) {
+        reasons.push("link pendek (shortener), tujuan aslinya disembunyikan".to_owned());
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        reasons.push("domainnya alamat IP, bukan nama situs".to_owned());
+    }
+    if host.contains("xn--") {
+        reasons.push("domain punycode, bisa meniru huruf situs resmi".to_owned());
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() >= 4 {
+        reasons.push("subdomain bertumpuk, ciri situs samaran".to_owned());
+    }
+    if url.scheme() == "http" && BRANDS.iter().any(|(brand, _)| host.contains(brand)) {
+        reasons.push("memakai http tanpa enkripsi untuk situs keuangan/akun".to_owned());
+    }
+    reasons
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3149,6 +3149,11 @@ pub enum Dialog {
     /// Asks before joining a call link, whose text or button may say
     /// something else, since joining turns on the microphone (and the
     /// camera for a video link).
+    /// Warns before opening a suspicious link, with the reasons.
+    PhishingWarning {
+        url: String,
+        reasons: Vec<String>,
+    },
     ConfirmJoinCallLink {
         token: String,
         video: bool,
@@ -3711,6 +3716,8 @@ pub enum Action {
         files: Vec<(PathBuf, String)>,
     },
     OpenUrl(String),
+    /// Opens a link the phishing warning already showed.
+    OpenUrlAnyway(String),
     /// Joins a call link once its confirmation is accepted.
     JoinCallLink {
         token: String,

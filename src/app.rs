@@ -9661,7 +9661,12 @@ impl App {
                     self.dialog = Some(Dialog::JoinGroup);
                     self.backend.send(Command::PreviewInvite(code));
                 } else if let Some(url) = crate::safety::external_url(&url) {
-                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                    let reasons = crate::safety::phishing_reasons(&url);
+                    if reasons.is_empty() {
+                        ctx.open_url(egui::OpenUrl::new_tab(url));
+                    } else {
+                        self.dialog = Some(Dialog::PhishingWarning { url, reasons });
+                    }
                 } else {
                     self.toast_error(crate::i18n::gettext(
                         self.locale,
@@ -9678,6 +9683,12 @@ impl App {
                     self.dialog = None;
                 }
                 self.join_call_link(token, video);
+            }
+            Action::OpenUrlAnyway(url) => {
+                self.dialog = None;
+                if let Some(url) = crate::safety::external_url(&url) {
+                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                }
             }
             Action::CopyText(text) => {
                 ctx.copy_text(text);
