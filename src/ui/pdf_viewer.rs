@@ -482,6 +482,17 @@ fn show_document(
                         if theme::soft_button(
                             ui,
                             palette,
+                            Some(Icon::ListChecks),
+                            "Daftar Isi",
+                            viewer.toc_open,
+                        )
+                        .clicked()
+                        {
+                            viewer.toc_open = !viewer.toc_open;
+                        }
+                        if theme::soft_button(
+                            ui,
+                            palette,
                             Some(Icon::Info),
                             "Detail",
                             viewer.detail_open,
@@ -802,6 +813,42 @@ fn show_document(
         (output.state.clamped_offset().x - pan_by.x).max(0.0),
         (output.state.clamped_offset().y - pan_by.y).max(0.0),
     ];
+
+    if viewer.toc_open && pages > 0 {
+        let area = egui::Rect::from_min_size(
+            ui.min_rect().min + egui::vec2(10.0, 10.0),
+            egui::vec2(150.0, (body_height - 20.0).max(120.0)),
+        );
+        let mut jump = None;
+        ui.new_child(egui::UiBuilder::new().max_rect(area)).vertical(|ui| {
+            Frame::new()
+                .fill(palette.surface)
+                .stroke(Stroke::new(1.0, palette.outline))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_width(134.0);
+                    theme::text(ui, "Daftar Isi", theme::semibold(13.0), palette.text);
+                    egui::ScrollArea::vertical()
+                        .max_height((body_height - 70.0).max(80.0))
+                        .show(ui, |ui| {
+                            for page in 0..pages {
+                                let label = format!("Halaman {}", page + 1);
+                                if theme::soft_button(ui, palette, None, &label, page == viewer.page)
+                                    .clicked()
+                                {
+                                    jump = Some(page);
+                                }
+                            }
+                        });
+                });
+        });
+        if let Some(page) = jump {
+            viewer.page = page;
+            viewer.selection = None;
+            viewer.scroll_offset = [0.0, 0.0];
+        }
+    }
 
     // Footer: page turns, and the honest limit of the view.
     Frame::new()
