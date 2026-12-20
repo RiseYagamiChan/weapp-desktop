@@ -6935,6 +6935,15 @@ impl App {
                     self.restore_text(&chat, spot);
                 }
             }
+            Unsent::Contact { name, phone } => {
+                if open && self.dialog.is_none() {
+                    self.contact_name_draft = name;
+                    self.contact_phone_draft = phone;
+                    self.dialog = Some(Dialog::SendContact(chat));
+                } else {
+                    self.restore_text(&chat, format!("{name} {phone}"));
+                }
+            }
             Unsent::Voice(samples) => {
                 self.unsent_voice = Some((chat, samples));
                 self.focus_composer = open;
@@ -7849,6 +7858,20 @@ impl App {
 
     /// Sends the spot the dialog read. A refusal brings the dialog back with
     /// the spot in it, since the composer cannot hold one.
+    /// Remembers the current chat search, newest first, once a chat is
+    /// opened from it. Kept on this device only, at most ten terms.
+    fn record_search_history(&mut self) {
+        let term = self.search.trim().to_owned();
+        if term.is_empty() {
+            return;
+        }
+        let history = &mut self.settings.search_history;
+        history.retain(|saved| saved != &term);
+        history.insert(0, term);
+        history.truncate(10);
+        self.mark_settings_dirty();
+    }
+
     fn send_location(
         &mut self,
         chat: ChatId,
@@ -8664,7 +8687,7 @@ impl App {
             return;
         };
         let reply_send = match &action {
-            Action::SendText { chat, quoting, .. } | Action::SendLocation { chat, quoting, .. } => {
+            Action::SendText { chat, quoting, .. } | Action::SendLocation { chat, quoting, .. } | Action::SendContact { chat, quoting, .. } => {
                 Some((chat.as_str(), quoting.as_ref()))
             }
             Action::SendPending { chat, .. } => Some((chat.as_str(), self.reply_to.as_ref())),
@@ -8692,6 +8715,10 @@ impl App {
                     latitude: *latitude,
                     longitude: *longitude,
                 },
+                Action::SendContact { name, phone, .. } => Unsent::Contact {
+                    name: name.clone(),
+                    phone: phone.clone(),
+                },
                 _ => Unsent::Text(String::new()),
             };
             self.send_refused(chat, Some(target), unsent, Refusal::QuoteUnavailable);
@@ -8701,6 +8728,7 @@ impl App {
             Action::SendText { chat, .. }
             | Action::SendGroupStatus { chat, .. }
             | Action::SendLocation { chat, .. }
+            | Action::SendContact { chat, .. }
             | Action::ReplyInteractive { chat, .. }
             | Action::CreatePoll { chat, .. }
             | Action::VotePoll { chat, .. }
@@ -8807,6 +8835,7 @@ impl App {
                 self.apply(Action::Open(page), ctx);
             }
             Action::OpenChat(id) => {
+                self.record_search_history();
                 // A chat where someone mentioned us opens at the mention, as
                 // on WhatsApp, rather than at the first unread message.
                 let mention = self
@@ -9166,6 +9195,31 @@ impl App {
                 self.reply_to = None;
                 self.location_draft.clear();
                 self.dialog = None;
+            }
+            Action::SendContact {
+                chat,
+                name,
+                phone,
+                quoting,
+            } => {
+                self.backend.send(Command::SendContact {
+                    chat,
+                    name,
+                    phone,
+                    quoting,
+                });
+                self.follow_outgoing();
+                self.reply_to = None;
+                self.contact_name_draft.clear();
+                self.contact_phone_draft.clear();
+                self.dialog = None;
+            }
+            Action::RemoveSearchHistory(term) => {
+                match term {
+                    Some(term) => self.settings.search_history.retain(|saved| saved != &term),
+                    None => self.settings.search_history.clear(),
+                }
+                self.mark_settings_dirty();
             }
             Action::RefreshPoll { chat, message } => {
                 if let Some(row) = self
@@ -10902,6 +10956,10 @@ impl App {
                 }
                 if matches!(&dialog, Dialog::SendLocation(_)) {
                     self.location_draft.clear();
+                }
+                if matches!(&dialog, Dialog::SendContact(_)) {
+                    self.contact_name_draft.clear();
+                    self.contact_phone_draft.clear();
                 }
                 if let Dialog::Forward { chat, messages } = &dialog {
                     self.forward_search.clear();

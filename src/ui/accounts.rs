@@ -63,43 +63,7 @@ pub fn avatar_button(app: &mut App, ui: &mut egui::Ui, size: f32) -> egui::Respo
         app.actions.push(Action::CycleAccount(step));
     }
     menu(app, &response);
-    profile_menu(app, &response);
     response
-}
-
-/// Right-click on our own avatar: a small menu like a chat row's.
-/// Labels follow the app language.
-fn profile_menu(app: &mut App, button: &egui::Response) {
-    let locale = app.locale;
-    let menu = fastframe_ui::Menu::new()
-        .id(button.id.with("profile-popup"))
-        .min_width(220.0);
-    menu.show_context(button, |menu| {
-        if super::menu::item(menu, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
-            if let Some(me) = app.me.clone() {
-                app.popout_chat = Some(me.clone());
-                app.actions.push(Action::OpenChat(me));
-            }
-            menu.ui().close();
-        }
-        if super::menu::item(menu, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
-            if let Some(phone) = app.account().phone() {
-                app.actions.push(Action::CopyText(phone));
-            }
-            menu.ui().close();
-        }
-        if super::menu::item(menu, Some(Icon::CheckCheck), &gettext(locale, "Mark all chats as read")) {
-            let unread: Vec<_> = app.chats.iter().filter(|c| c.looks_unread()).map(|c| c.id.clone()).collect();
-            for id in unread {
-                app.actions.push(Action::MarkRead(id));
-            }
-            menu.ui().close();
-        }
-        if super::menu::item(menu, Some(Icon::LogOut), &gettext(locale, "Log out")) {
-            app.actions.push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
-            menu.ui().close();
-        }
-    });
 }
 
 /// Which way the wheel asks to move among the accounts, with the pointer on
@@ -211,6 +175,102 @@ fn menu(app: &mut App, button: &egui::Response) {
                 app.actions.push(Action::AddAccount);
             }
         });
+    row_menu(app, button);
+}
+
+/// The account row whose context menu is open, kept outside the switcher
+/// popup: a menu opened from inside that popup never shows, because
+/// opening it closes the popup it was drawn in. Right-clicking a row
+/// closes the switcher and records the row here; `row_menu` then draws
+/// the menu at the top level, where a chat row's menu lives.
+#[derive(Clone)]
+struct RowMenu {
+    id: AccountId,
+    me: String,
+    current: bool,
+    at: egui::Pos2,
+    shown: bool,
+}
+
+fn row_menu_id() -> egui::Id {
+    egui::Id::unique("account-row-menu")
+}
+
+fn row_menu(app: &mut App, button: &egui::Response) {
+    let ctx = button.ctx.clone();
+    let Some(mut pending) = ctx.data(|data| data.get_temp::<RowMenu>(row_menu_id())) else {
+        return;
+    };
+    let menu_id = row_menu_id().with("popup");
+    if pending.shown && !egui::Popup::is_id_open(&ctx, menu_id) {
+        ctx.data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
+        return;
+    }
+    if !pending.shown {
+        pending.shown = true;
+        ctx.data_mut(|data| data.insert_temp(row_menu_id(), pending.clone()));
+        fastframe_ui::Menu::open_at(&ctx, menu_id, pending.at);
+    }
+    let locale = app.locale;
+    let mut chosen = false;
+    let menu = fastframe_ui::Menu::new().id(menu_id).min_width(220.0);
+    // Drawn on the avatar button's response only as the focus home; it
+    // opens from `open_at` above, not from a click on the avatar.
+    menu.show_context(button, |menu| {
+        if super::menu::item(menu, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
+            if !pending.current {
+                app.actions.push(Action::SwitchAccount(pending.id.clone()));
+            }
+            if !pending.me.is_empty() {
+                app.popout_chat = Some(pending.me.clone());
+                app.actions.push(Action::OpenChat(pending.me.clone()));
+            }
+            chosen = true;
+            menu.ui().close();
+        }
+        if super::menu::item(menu, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
+            let phone: String = pending.me.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !phone.is_empty() {
+                app.actions.push(Action::CopyText(phone));
+            }
+            chosen = true;
+            menu.ui().close();
+        }
+        if super::menu::item(menu, Some(Icon::CheckCheck), &gettext(locale, "Mark all chats as read")) {
+            if !pending.current {
+                app.actions.push(Action::SwitchAccount(pending.id.clone()));
+            }
+            let unread: Vec<_> = app
+                .accounts
+                .iter()
+                .find(|account| account.id == pending.id)
+                .map(|account| {
+                    account
+                        .chats
+                        .iter()
+                        .filter(|chat| chat.looks_unread())
+                        .map(|chat| chat.id.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            for id in unread {
+                app.actions.push(Action::MarkRead(id));
+            }
+            chosen = true;
+            menu.ui().close();
+        }
+        if super::menu::item(menu, Some(Icon::LogOut), &gettext(locale, "Log out")) {
+            if !pending.current {
+                app.actions.push(Action::SwitchAccount(pending.id.clone()));
+            }
+            app.actions.push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
+            chosen = true;
+            menu.ui().close();
+        }
+    });
+    if chosen {
+        ctx.data_mut(|data| data.remove::<RowMenu>(row_menu_id()));
+    }
 }
 
 /// What was clicked in an account row.
@@ -343,32 +403,33 @@ fn account_row(app: &mut App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowCli
             ui.painter().galley(pos2(x, y), detail, palette.secondary);
         }
     }
-    // Right-click an account row: open that account in its own window
-    // (switch to it, then pop its own chat out), like a chat row's menu.
-    {
-        let locale = app.locale;
-        let menu = fastframe_ui::Menu::new()
-            .id(response.id.with("account-popup"))
-            .min_width(220.0);
-        menu.show_context(&response, |menu| {
-            if super::menu::item(menu, Some(Icon::ExternalLink), &gettext(locale, "Open in new window")) {
-                if !entry.current {
-                    app.actions.push(Action::SwitchAccount(entry.id.clone()));
-                }
-                if !entry.me.is_empty() {
-                    app.popout_chat = Some(entry.me.clone());
-                    app.actions.push(Action::OpenChat(entry.me.clone()));
-                }
-                menu.ui().close();
-            }
-            if super::menu::item(menu, Some(Icon::Copy), &gettext(locale, "Copy phone number")) {
-                let phone: String = entry.me.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if !phone.is_empty() {
-                    app.actions.push(Action::CopyText(phone));
-                }
-                menu.ui().close();
-            }
+    // Right-click an account row: record it and close the switcher;
+    // `row_menu` draws that account's menu outside this popup.
+    let right_clicked = ui.input(|input| {
+        input.pointer.secondary_clicked()
+            && input
+                .pointer
+                .interact_pos()
+                .is_some_and(|at| rect.contains(at))
+    });
+    if right_clicked {
+        let at = ui
+            .input(|input| input.pointer.interact_pos())
+            .unwrap_or_else(|| rect.left_bottom());
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                row_menu_id(),
+                RowMenu {
+                    id: entry.id.clone(),
+                    me: entry.me.clone(),
+                    current: entry.current,
+                    at,
+                    shown: false,
+                },
+            )
         });
+        ui.close();
+        return None;
     }
     let bell_clicked = bell.clicked();
     bell.on_hover_text(bell_label(app, entry))

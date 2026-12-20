@@ -1,21 +1,17 @@
-# We-App v0.24.38
+# We-App v0.24.39
 
 ## Yang baru
-- Lihat balasan: pesan yang punya balasan kini bisa dibuka sebagai ruang diskusi, lengkap dengan bubble, foto profil, jam, dan kolom balas. Tekan Esc atau tombol kembali untuk keluar.
-- Klik kanan foto profil akun, atau baris akun di daftar akun, untuk membuka akun tersebut di jendela baru, dan klik kanan profil untuk membuka jendela baru, menyalin nomor, menandai semua chat sudah dibaca, atau keluar dari akun.
-- Tema Discord kini memakai bubble tipis agar percakapan lebih mudah dibaca.
+- Riwayat pencarian chat: pencarian terakhirmu muncul di bawah kolom pencarian, tinggal klik buat mencari lagi, dan bisa dihapus satu-satu atau semuanya.
+- Kirim kontak dari menu lampiran: pilih kontak yang sudah ada, atau isi nama dan nomor sendiri, lalu terkirim sebagai kartu kontak.
+- Menu akun sekarang cukup dari baris akun: klik kanan baris akun untuk membuka akun itu di jendela baru, menyalin nomor, menandai semua chat sudah dibaca, atau keluar dari akun.
 
 ## Perbaikan
-- Popup update muncul tepat waktu dan menampilkan catatan rilis aslinya, bukan teks generik.
-- Chat kontak privasi yang masih tampil "Tidak diketahui" kini dicarikan nomornya ke WhatsApp setiap tersambung, lalu digabungkan ke chat orang tersebut.
-- Menghapus spasi di antara format teks dan emoji pada caption tidak lagi membuat aplikasi tertutup.
+- Menu klik kanan baris akun sebelumnya tidak muncul; sekarang tampil dengan benar. Klik kanan foto profil yang lama dihapus supaya tidak dobel.
 
 ## What's new
-- View replies opens a discussion room with bubbles, avatars, times and a reply composer; Esc or back exits.
-- Right-click your profile for a new window, copy number, mark all read, or log out.
-- Discord theme gets a subtle bubble.
+- Chat search history: recent searches appear under the search field, click to search again, remove one or clear all.
+- Send a contact from the attachment menu: pick a known contact or type a name and number, sent as a contact card.
+- The account menu now lives on the account row: right-click a row to open that account in a new window, copy its number, mark all chats as read, or log out.
 
 ## Fixes
-- The update popup arrives on time with the real release notes.
-- Privacy-contact chats still showing "Unknown" are resolved and merged.
-- Deleting the space between formatted text and an emoji in a caption no longer closes the app.
+- The account-row right-click menu did not appear before; it shows properly now. The old profile right-click menu is removed so there is only one.

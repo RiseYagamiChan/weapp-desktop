@@ -410,6 +410,53 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         app.focus_search = false;
         response.request_focus();
     }
+    // Recent searches, while the field is empty and focused: click one
+    // to search it again, the cross forgets it.
+    if app.search.trim().is_empty()
+        && response.has_focus()
+        && !app.settings.search_history.is_empty()
+    {
+        let history = app.settings.search_history.clone();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            theme::text(
+                ui,
+                crate::i18n::gettext(app.locale, "Recent searches"),
+                theme::semibold(12.0),
+                palette.secondary,
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let clear = crate::i18n::gettext(app.locale, "Clear history");
+                if theme::link(ui, clear.as_ref(), theme::regular(12.0), palette.link).clicked() {
+                    app.actions.push(Action::RemoveSearchHistory(None));
+                }
+            });
+        });
+        for term in history {
+            ui.horizontal(|ui| {
+                theme::icon(ui, Icon::Clock, 14.0, palette.dim);
+                let label = theme::link(ui, &term, theme::regular(13.0), palette.text);
+                if label.clicked() {
+                    app.actions.push(Action::Search(term.clone()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::X,
+                        12.0,
+                        palette.dim,
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "Remove"),
+                    )
+                    .clicked()
+                    {
+                        app.actions
+                            .push(Action::RemoveSearchHistory(Some(term.clone())));
+                    }
+                });
+            });
+        }
+    }
     filter_chips(app, ui);
 }
 

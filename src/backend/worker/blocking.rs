@@ -181,6 +181,12 @@ impl Worker {
                     caption,
                 },
             ),
+            Command::SendContact {
+                chat,
+                name,
+                phone,
+                quoting,
+            } => (chat, quoting, Unsent::Contact { name, phone }),
             Command::SendVoice {
                 chat,
                 samples,

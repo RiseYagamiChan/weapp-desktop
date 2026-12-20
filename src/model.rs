@@ -3108,6 +3108,8 @@ pub enum Dialog {
     CreatePoll(ChatId),
     /// Picks the spot to send, from coordinates or a map link.
     SendLocation(ChatId),
+    /// Picks a contact to send as a contact card.
+    SendContact(ChatId),
     PollResults {
         chat: ChatId,
         message: String,
@@ -3507,6 +3509,15 @@ pub enum Action {
         /// Quoted message, in this chat or, for a private reply, in its group.
         quoting: Option<ReplyTarget>,
     },
+    /// Sends a contact card (name and phone number) to a chat.
+    SendContact {
+        chat: ChatId,
+        name: String,
+        phone: String,
+        quoting: Option<ReplyTarget>,
+    },
+    /// Removes one recent chat search, or all of them when `None`.
+    RemoveSearchHistory(Option<String>),
     ReplyInteractive {
         chat: ChatId,
         message: String,

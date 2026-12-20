@@ -3886,6 +3886,11 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::SendLocation(chat.id.clone())));
                 }
+                let send_contact = crate::i18n::gettext(app.locale, "Send contact");
+                if widgets::menu_item(ui, &app.palette, Some(Icon::User), &send_contact) {
+                    app.actions
+                        .push(Action::ShowDialog(Dialog::SendContact(chat.id.clone())));
+                }
                 if chat.is_group() {
                     let group_status =
                         crate::i18n::gettext(app.locale, "Group status (from message box)");

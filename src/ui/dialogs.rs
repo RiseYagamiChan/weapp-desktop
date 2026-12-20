@@ -69,7 +69,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 }
                 Dialog::CreatePoll(_) => 420.0,
                 Dialog::AnswerChannelQuestion { .. } => 420.0,
-                Dialog::SendLocation(_) => 420.0,
+                Dialog::SendLocation(_) | Dialog::SendContact(_) => 420.0,
                 Dialog::PollResults { .. }
                 | Dialog::InteractiveList { .. }
                 | Dialog::MessageInfo { .. } => {
@@ -91,6 +91,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     question,
                 } => answer_channel_question(app, ui, &chat, &message, &question),
                 Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
+                Dialog::SendContact(chat) => super::locations::send_contact(app, ui, &chat),
                 Dialog::PollResults { chat, message } => {
                     super::polls::results(app, ui, &chat, &message)
                 }

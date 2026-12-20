@@ -695,6 +695,9 @@ pub struct Settings {
     pub menu_blur: bool,
     /// Extra pinned chats kept only in We-App (beyond WhatsApp's limit),
     /// never synced to WhatsApp. Newest first.
+    /// Recent chat searches, newest first, kept only on this device.
+    #[serde(default)]
+    pub search_history: Vec<String>,
     #[serde(default)]
     pub local_pins: Vec<String>,
     /// The pinned chats' order in the list, top first, synced and local
@@ -1001,6 +1004,7 @@ impl Default for Settings {
             logo_choice: LogoChoice::WeApp,
             ui_design: UiDesign::Web,
             menu_blur: true,
+            search_history: Vec::new(),
             local_pins: Vec::new(),
             pin_order: Vec::new(),
             pin_until: HashMap::new(),

@@ -6274,3 +6274,18 @@ msgstr "Tandai semua chat sudah dibaca"
 
 msgid "Log out"
 msgstr "Keluar dari akun"
+
+msgid "Send contact"
+msgstr "Kirim kontak"
+
+msgid "Contact name"
+msgstr "Nama kontak"
+
+msgid "Phone number"
+msgstr "Nomor telepon"
+
+msgid "Recent searches"
+msgstr "Pencarian terakhir"
+
+msgid "Clear history"
+msgstr "Hapus riwayat"

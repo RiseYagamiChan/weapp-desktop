@@ -336,6 +336,12 @@ pub enum Command {
         longitude: f64,
         quoting: Option<crate::model::ReplyTarget>,
     },
+    SendContact {
+        chat: ChatId,
+        name: String,
+        phone: String,
+        quoting: Option<crate::model::ReplyTarget>,
+    },
     ReplyInteractive {
         chat: ChatId,
         message: String,
@@ -2157,6 +2163,11 @@ pub enum Unsent {
     Location {
         latitude: f64,
         longitude: f64,
+    },
+    /// The contact card that was to be sent, so the dialog can return.
+    Contact {
+        name: String,
+        phone: String,
     },
     Voice(Vec<f32>),
     Files {

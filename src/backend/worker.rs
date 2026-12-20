@@ -8997,6 +8997,7 @@ impl Worker {
             | Command::SendSticker { chat, .. }
             | Command::SendGif { chat, .. }
             | Command::SendLocation { chat, .. }
+            | Command::SendContact { chat, .. }
             | Command::CreatePoll { chat, .. } => Some(chat),
             // A batch goes to every recipient or to none of them.
             Command::Forward { to_chats, .. } => to_chats
@@ -9274,6 +9275,12 @@ impl Worker {
                 longitude,
                 quoting,
             } => self.send_location(chat, latitude, longitude, quoting),
+            Command::SendContact {
+                chat,
+                name,
+                phone,
+                quoting,
+            } => self.send_contact(chat, name, phone, quoting),
             Command::ReplyInteractive {
                 chat,
                 message,
@@ -12671,6 +12678,69 @@ impl Worker {
 
     /// Sends a spot as a location, keeping the row locally the way a phone
     /// does, so the bubble shows before the phone acknowledges it.
+    fn send_contact(
+        &mut self,
+        chat: ChatId,
+        name: String,
+        phone: String,
+        quoting: Option<crate::model::ReplyTarget>,
+    ) {
+        let unsent = || Unsent::Contact {
+            name: name.clone(),
+            phone: phone.clone(),
+        };
+        let (context, shown) = match self.quote_target(&chat, quoting.as_ref()) {
+            Ok(Some((context, shown))) => (Some(context), Some(shown)),
+            Ok(None) => (None, None),
+            Err(reason) => {
+                self.refuse(chat, quoting, unsent(), reason);
+                return;
+            }
+        };
+        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+            self.refuse(chat, quoting, unsent(), Refusal::Offline);
+            return;
+        };
+        let vcard = contact_vcard(&name, &phone);
+        let mut message = outgoing_contact(&name, &vcard, context);
+        let expiration = self.apply_ephemeral(&chat, &mut message);
+        let id = client.generate_message_id().into_string();
+        let row = Message {
+            id: id.clone(),
+            chat: chat.clone(),
+            sender: self.me(),
+            sender_name: None,
+            from_me: true,
+            timestamp: crate::util::now(),
+            content: Content::Contact {
+                display_name: name,
+                vcard,
+            },
+            status: Delivery::Pending,
+            delivered_at: None,
+            read_at: None,
+            quoted: shown,
+            reactions: Vec::new(),
+            history_order: None,
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            forwarded_channel: None,
+            thumbnail: None,
+        };
+        self.store_message(row, Some(message.encode_to_vec()), None);
+        tokio::spawn(send_outgoing(
+            client,
+            self.commands.clone(),
+            chat,
+            jid,
+            id,
+            message,
+            expiration,
+            None,
+        ));
+    }
+
     fn send_location(
         &mut self,
         chat: ChatId,
@@ -16276,6 +16346,32 @@ fn silence_everyone(context: &mut wa::ContextInfo) {
 /// A location message: the coordinates and nothing else, because a computer
 /// has no place name to send. A quote rides inside the location, where a
 /// phone puts it.
+/// A vCard 3.0 card for `name` at `phone`, as WhatsApp's own contact
+/// cards carry it: the number digits double as the WhatsApp id.
+fn contact_vcard(name: &str, phone: &str) -> String {
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    let name = name.replace(['\n', '\r'], " ");
+    format!(
+        "BEGIN:VCARD\nVERSION:3.0\nN:;{name};;;\nFN:{name}\nTEL;type=CELL;type=VOICE;waid={digits}:+{digits}\nEND:VCARD"
+    )
+}
+
+fn outgoing_contact(
+    name: &str,
+    vcard: &str,
+    context: Option<wa::ContextInfo>,
+) -> wa::Message {
+    let mut message = wa::Message::default();
+    let mut contact = wa::message::ContactMessage::default();
+    contact.display_name = Some(name.to_owned());
+    contact.vcard = Some(vcard.to_owned());
+    message.contact_message = MessageField::some(contact);
+    if let Some(context) = context {
+        let _ = message.set_context_info(context);
+    }
+    message
+}
+
 fn outgoing_location(
     latitude: f64,
     longitude: f64,
