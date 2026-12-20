@@ -268,8 +268,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if !viewer.fullscreen {
         let rect = response.response.rect;
         let edge = egui::Rect::from_min_max(
-            egui::pos2(rect.right() - 26.0, rect.top() + 60.0),
-            egui::pos2(rect.right(), rect.bottom() - 60.0),
+            egui::pos2(rect.right() - 34.0, rect.bottom() - 34.0),
+            egui::pos2(rect.right(), rect.bottom()),
         );
         let handle_ui = egui::Ui::new(
             ctx.clone(),
@@ -290,30 +290,24 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             palette.secondary.gamma_multiply(0.55)
         };
         let painter = ctx.layer_painter(response.response.layer_id);
-        painter.rect_filled(
-            egui::Rect::from_center_size(
-                egui::pos2(rect.right() - 13.0, rect.center().y),
-                egui::vec2(14.0, 84.0),
-            ),
-            7,
-            palette.surface,
-        );
-        for step in -2..=2 {
-            painter.circle_filled(
-                egui::pos2(rect.right() - 13.0, rect.center().y + step as f32 * 14.0),
-                2.8,
-                colour,
+        for step in 0..3 {
+            let offset = 8.0 + step as f32 * 7.0;
+            painter.line_segment(
+                [
+                    egui::pos2(rect.right() - offset, rect.bottom() - 4.0),
+                    egui::pos2(rect.right() - 4.0, rect.bottom() - offset),
+                ],
+                Stroke::new(2.0, colour),
             );
         }
         if handle.hovered() || handle.dragged() {
-            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeNorthWest);
         }
         if handle.dragged() {
-            let pointer_x = handle
-                .interact_pointer_pos()
-                .map(|pos| pos.x)
-                .unwrap_or(rect.right());
-            let new_width = ((pointer_x - rect.center().x) * 2.0)
+            // Delta-based: size follows the drag smoothly, no jump
+            // to the pointer position.
+            let delta = handle.drag_delta();
+            let new_width = (rect.width() + delta.x * 2.0)
                 .clamp(420.0, (screen.width() - 24.0).max(420.0));
             viewer.panel_width = Some(new_width);
             app.settings.pdf_panel_width = Some(new_width);
@@ -1035,15 +1029,15 @@ fn show_detail(
     palette: &theme::Palette,
     pages: usize,
 ) {
-    let (mut lines, dangerous) = crate::safety::file_report(&viewer.path, &viewer.name);
+    let (mut lines, level) = crate::safety::file_report(&viewer.path, &viewer.name);
     if pages > 0 {
         lines.push(format!("Halaman: {pages}"));
     }
     Frame::new()
-        .fill(if dangerous {
-            palette.danger.gamma_multiply(0.14)
-        } else {
-            palette.surface
+        .fill(match level {
+            2 => palette.danger.gamma_multiply(0.14),
+            1 => palette.warning.gamma_multiply(0.14),
+            _ => palette.surface,
         })
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(10, 8))
@@ -1052,16 +1046,16 @@ fn show_detail(
                 ui.spacing_mut().item_spacing.y = 3.0;
                 theme::text(
                     ui,
-                    if dangerous {
-                        "BERBAHAYA: jangan dibuka di aplikasi lain / jangan diinstall"
-                    } else {
-                        "Detail file — tidak ditemukan tanda berbahaya"
+                    match level {
+                        2 => "BERBAHAYA: jangan dibuka di aplikasi lain / jangan diinstall",
+                        1 => "HATI-HATI: ada sisipan, periksa dulu",
+                        _ => "Detail file — tidak ditemukan tanda berbahaya",
                     },
                     theme::semibold(13.0),
-                    if dangerous {
-                        palette.danger
-                    } else {
-                        palette.accent
+                    match level {
+                        2 => palette.danger,
+                        1 => palette.warning,
+                        _ => palette.accent,
                     },
                 );
                 for line in lines {

@@ -260,7 +260,7 @@ pub fn can_open_attachment(path: &Path) -> bool {
 /// Detail + safety report for a file: name/type/size/hash and warnings
 /// (extension vs magic, embedded scripts/macros/links, disguised APK
 /// with suspicious permissions). Returns (lines, dangerous).
-pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, bool) {
+pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, u8) {
     use sha2::Digest;
     let bytes = std::fs::read(path).unwrap_or_default();
     let ext = Path::new(shown_name)
@@ -295,9 +295,11 @@ pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, bool) {
                 .collect::<String>()
         ),
     ];
-    let mut dangerous = false;
+    // 0 aman, 1 hati-hati (kuning), 2 berbahaya (merah).
+    let mut level = 0u8;
+    let mut caution = false;
     let mut warn = |lines: &mut Vec<String>, text: &str| {
-        dangerous = true;
+        level = 2;
         lines.push(format!("PERINGATAN: {text}"));
     };
     // Extension vs magic mismatch.
@@ -326,10 +328,23 @@ pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, bool) {
             ("/JavaScript", "PDF berisi JavaScript"),
             ("/OpenAction", "PDF menjalankan aksi saat dibuka"),
             ("/Launch", "PDF mencoba menjalankan program lain"),
-            ("/EmbeddedFile", "PDF berisi file sisipan"),
         ] {
             if text.contains(needle) {
                 warn(&mut lines, label);
+            }
+        }
+        // File sisipan saja bukan berarti berbahaya (PDF normal
+        // sering punya lampiran): kuning, kecuali isinya payload
+        // executable/script.
+        if text.contains("/EmbeddedFile") {
+            let payload = [".exe", ".apk", ".bat", ".ps1", ".vbs", ".js"]
+                .iter()
+                .any(|needle| text.to_lowercase().contains(needle));
+            if payload {
+                warn(&mut lines, "PDF berisi file sisipan executable/script");
+            } else {
+                caution = true;
+                lines.push("HATI-HATI: PDF berisi file sisipan, periksa sebelum membuka sisipannya".to_owned());
             }
         }
         let links = text.matches("/URI").count();
@@ -399,10 +414,13 @@ pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, bool) {
             }
         }
     }
-    if !dangerous {
+    if level == 0 && caution {
+        level = 1;
+    }
+    if level == 0 {
         lines.push("Tidak ditemukan tanda berbahaya dari cek dasar ini.".to_owned());
     }
-    (lines, dangerous)
+    (lines, level)
 }
 
 /// Phishing signs in a link: brand impersonation on a non-official
