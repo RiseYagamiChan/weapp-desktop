@@ -6268,6 +6268,12 @@ impl Worker {
         // entry in the Updates feed, however it arrived (a member's post,
         // or our own from the phone in a device-sent wrapper).
         if crate::model::ChatKind::from_id(&chat) == crate::model::ChatKind::Group
+            && group_status_mention(message.base_message())
+        {
+            self.note_group_status_mention(info, &chat);
+            return;
+        }
+        if crate::model::ChatKind::from_id(&chat) == crate::model::ChatKind::Group
             && group_status_inner(message).is_some()
         {
             self.ingest_group_status(message, info, &chat);

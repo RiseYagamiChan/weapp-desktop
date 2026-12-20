@@ -119,6 +119,63 @@ impl Worker {
         self.emit(Event::Statuses(statuses));
     }
 
+
+    /// The group gets a notice when someone mentions it in their
+    /// status; the status itself may carry no group mention we can
+    /// read. Tag that sender's status near the notice (or remember
+    /// it for a status still on its way), so it never reads as a
+    /// personal status.
+    pub(super) fn note_group_status_mention(&mut self, info: &MessageInfo, group: &str) {
+        let sender = self.canonical(&info.source.sender);
+        let name = self
+            .archive
+            .chat(group)
+            .ok()
+            .flatten()
+            .map(|chat| chat.name)
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| group.to_owned());
+        let at = info.timestamp.as_secs().max(0) as u64;
+        let mut pending: Vec<(String, String, u64)> = self
+            .archive
+            .meta("group_status_mention_pending")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        pending.retain(|(_, _, when)| at.abs_diff(*when) < 86_400);
+        pending.push((sender.clone(), name.clone(), at));
+        if let Ok(raw) = serde_json::to_string(&pending) {
+            let _ = self.archive.set_meta("group_status_mention_pending", &raw);
+        }
+        for mut status in self.archive.statuses().unwrap_or_default() {
+            if status.sender == sender
+                && status.group.is_none()
+                && status.timestamp.abs_diff(at as i64) < 900
+                && !status.tagged_groups.contains(&name)
+            {
+                status.tagged_groups.push(name.clone());
+                let _ = self.archive.put_status(&status);
+            }
+        }
+        self.emit_statuses();
+    }
+
+    fn pending_group_mentions(&self, sender: &str, at: u64) -> Vec<String> {
+        let pending: Vec<(String, String, u64)> = self
+            .archive
+            .meta("group_status_mention_pending")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        pending
+            .into_iter()
+            .filter(|(who, _, when)| who == sender && at.abs_diff(*when) < 900)
+            .map(|(_, name, _)| name)
+            .collect()
+    }
+
     /// Files one incoming (or phone-sent) status post.
     pub(super) fn ingest_status(&mut self, message: &Arc<wa::Message>, info: &MessageInfo) {
         let sender = if info.source.is_from_me {
@@ -283,6 +340,14 @@ impl Worker {
         } else {
             Vec::new()
         };
+        let mut tagged_groups = tagged_groups;
+        if group.is_none() {
+            for name in self.pending_group_mentions(&sender, info.timestamp.as_secs().max(0) as u64) {
+                if !tagged_groups.contains(&name) {
+                    tagged_groups.push(name);
+                }
+            }
+        }
         let status = StatusUpdate {
             id: info.id.to_string(),
             sender: sender.clone(),

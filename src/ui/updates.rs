@@ -67,8 +67,7 @@ fn kind_label(locale: Locale, status: &StatusUpdate) -> String {
     match status.kind() {
         StatusKind::Personal => gettext(locale, "Personal status").into_owned(),
         StatusKind::Group => gettext(locale, "Group status").into_owned(),
-        StatusKind::GroupTagged => gettext(locale, "Tagged group: {name}")
-            .replace("{name}", &status.tagged_groups.join(", ")),
+        StatusKind::GroupTagged => "@ Menyebut grup Anda".to_owned(),
     }
 }
 
