@@ -257,6 +257,154 @@ pub fn can_open_attachment(path: &Path) -> bool {
     )
 }
 
+/// Detail + safety report for a file: name/type/size/hash and warnings
+/// (extension vs magic, embedded scripts/macros/links, disguised APK
+/// with suspicious permissions). Returns (lines, dangerous).
+pub fn file_report(path: &Path, shown_name: &str) -> (Vec<String>, bool) {
+    use sha2::Digest;
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let ext = Path::new(shown_name)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let magic = if bytes.starts_with(b"%PDF") {
+        "PDF"
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        "ZIP/Office/APK"
+    } else if bytes.starts_with(b"MZ") {
+        "Windows EXE/DLL"
+    } else if bytes.starts_with(&[0x7f, b'E', b'L', b'F']) {
+        "Linux ELF"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "PNG"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "JPEG"
+    } else {
+        "tidak dikenal"
+    };
+    let mut lines = vec![
+        format!("Nama: {shown_name}"),
+        format!("Ekstensi: .{ext}"),
+        format!("Isi sebenarnya (magic): {magic}"),
+        format!("Ukuran: {} byte", bytes.len()),
+        format!(
+            "SHA-256: {}",
+            sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        ),
+    ];
+    let mut dangerous = false;
+    let mut warn = |lines: &mut Vec<String>, text: &str| {
+        dangerous = true;
+        lines.push(format!("PERINGATAN: {text}"));
+    };
+    // Extension vs magic mismatch.
+    let mismatch = match ext.as_str() {
+        "pdf" => magic != "PDF",
+        "docx" | "xlsx" | "pptx" | "apk" | "zip" => magic != "ZIP/Office/APK",
+        "png" => magic != "PNG",
+        "jpg" | "jpeg" => magic != "JPEG",
+        _ => false,
+    };
+    if mismatch {
+        warn(
+            &mut lines,
+            "ekstensi tidak cocok dengan isi file, bisa jadi file samaran",
+        );
+    }
+    if magic == "Windows EXE/DLL" || magic == "Linux ELF" {
+        warn(
+            &mut lines,
+            "ini file program yang bisa dijalankan, bukan dokumen",
+        );
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    if magic == "PDF" {
+        for (needle, label) in [
+            ("/JavaScript", "PDF berisi JavaScript"),
+            ("/OpenAction", "PDF menjalankan aksi saat dibuka"),
+            ("/Launch", "PDF mencoba menjalankan program lain"),
+            ("/EmbeddedFile", "PDF berisi file sisipan"),
+        ] {
+            if text.contains(needle) {
+                warn(&mut lines, label);
+            }
+        }
+        let links = text.matches("/URI").count();
+        if links > 0 {
+            lines.push(format!("Tautan di dalam PDF: {links}"));
+        }
+    }
+    // ZIP-based: Office macros or an APK in disguise.
+    if magic == "ZIP/Office/APK"
+        && let Ok(zip) = zip::ZipArchive::new(std::io::Cursor::new(bytes.clone()))
+    {
+        let names: Vec<String> = zip
+            .file_names()
+            .filter_map(|n| n.ok().map(|n| n.into_owned()))
+            .collect();
+        if names.iter().any(|n| n.contains("vbaProject")) {
+            warn(
+                &mut lines,
+                "dokumen Office berisi macro (vbaProject), bisa berbahaya",
+            );
+        }
+        let is_apk = names.iter().any(|n| n == "AndroidManifest.xml")
+            && names
+                .iter()
+                .any(|n| n.starts_with("classes") && n.ends_with(".dex"));
+        if is_apk {
+            if ext != "apk" {
+                warn(
+                    &mut lines,
+                    "ini sebenarnya aplikasi Android (APK) menyamar sebagai dokumen/undangan, jangan dibuka/diinstall",
+                );
+            } else {
+                lines.push("Jenis: aplikasi Android (APK)".to_owned());
+            }
+            // Permissions live as strings in the binary manifest.
+            let manifest = {
+                use std::io::Read;
+                let mut zip = zip;
+                let mut out = Vec::new();
+                if let Ok(mut file) = zip.by_name("AndroidManifest.xml") {
+                    let _ = file.read_to_end(&mut out);
+                }
+                out
+            };
+            let utf16: String = manifest
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .filter_map(|unit| char::from_u32(u32::from(unit)))
+                .collect();
+            let haystack = format!("{}\n{}", String::from_utf8_lossy(&manifest), utf16);
+            for (needle, label) in [
+                ("READ_SMS", "membaca SMS (bisa mencuri OTP)"),
+                ("RECEIVE_SMS", "menerima SMS (bisa mencuri OTP)"),
+                ("SEND_SMS", "mengirim SMS"),
+                (
+                    "BIND_ACCESSIBILITY_SERVICE",
+                    "aksesibilitas (mengendalikan HP)",
+                ),
+                ("SYSTEM_ALERT_WINDOW", "overlay di atas aplikasi lain"),
+                ("REQUEST_INSTALL_PACKAGES", "menginstall aplikasi lain"),
+                ("READ_CONTACTS", "membaca kontak"),
+                ("RECORD_AUDIO", "merekam suara"),
+            ] {
+                if haystack.contains(needle) {
+                    warn(&mut lines, &format!("APK minta izin berbahaya: {label}"));
+                }
+            }
+        }
+    }
+    if !dangerous {
+        lines.push("Tidak ditemukan tanda berbahaya dari cek dasar ini.".to_owned());
+    }
+    (lines, dangerous)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

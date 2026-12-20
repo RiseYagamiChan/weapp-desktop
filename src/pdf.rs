@@ -536,6 +536,7 @@ pub struct Viewer {
     pub panel_width: Option<f32>,
     pub fullscreen: bool,
     pub tools_open: bool,
+    pub detail_open: bool,
     /// Custom compress target, kilobytes.
     pub compress_kb: u32,
     pub convert_to: String,
@@ -577,6 +578,7 @@ impl Viewer {
             panel_width: None,
             fullscreen: false,
             tools_open: false,
+            detail_open: false,
             compress_kb: 500,
             convert_to: "docx".to_owned(),
             tool_status: None,
