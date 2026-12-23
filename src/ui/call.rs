@@ -186,7 +186,7 @@ fn e2e_badge(ui: &mut egui::Ui, locale: Locale, palette: &Palette) {
     );
 }
 
-/// The strip a call keeps at the bottom of the window while the reader is
+/// The strip a call keeps at the top of the window while the reader is
 /// elsewhere: who is on it, how long it has been up, and the way back.
 pub fn strip(app: &mut App, ui: &mut egui::Ui) {
     let Some(call) = app.call.clone() else {
@@ -198,7 +198,7 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let peer = app.call_name();
     let status = status(app.locale, &call);
-    egui::Panel::bottom("call-strip")
+    egui::Panel::top("call-strip")
         .show_separator_line(false)
         .frame(
             Frame::new()
