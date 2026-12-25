@@ -50,8 +50,60 @@ pub fn layout_editor(
             section.format.line_height = Some(line_height);
         }
     }
-    let galley = fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)));
+    let galley = layout_job_safe(ui, job, text, format, wrap, multiline);
     (galley, clusters)
+}
+
+/// Lays out an editor job, never letting a layout panic take the app
+/// down while typing. Deleting the space between a formatted word and
+/// an emoji (`*TESTER*` + party emoji in a channel caption) crashed
+/// here even after the styled path alone was guarded, because the
+/// plain measuring layout and the styled fallback ran unguarded. On a
+/// panic the draft falls back to a plain single-section layout (no
+/// emoji placeholders, no bidi reorder), and the panic is logged so
+/// the next report carries its cause.
+fn layout_job_safe(
+    ui: &egui::Ui,
+    job: egui::text::LayoutJob,
+    text: &str,
+    format: &TextFormat,
+    wrap: f32,
+    multiline: bool,
+) -> Arc<Galley> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)))
+    })) {
+        Ok(galley) => galley,
+        Err(payload) => {
+            let reason = payload
+                .downcast_ref::<&str>()
+                .map(|message| (*message).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_owned());
+            log::error!(
+                "composer layout panicked ({reason}); falling back to plain layout for {} chars",
+                text.chars().count()
+            );
+            let mut plain = egui::text::LayoutJob::default();
+            plain.wrap.max_width = wrap;
+            plain.break_on_newline = multiline;
+            plain.keep_trailing_whitespace = true;
+            plain.append(text, 0.0, format.clone());
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                ui.fonts_mut(|fonts| fonts.layout_job(plain))
+            }))
+            .unwrap_or_else(|_| {
+                ui.fonts_mut(|fonts| {
+                    fonts.layout_job(egui::text::LayoutJob::simple(
+                        String::new(),
+                        format.font_id.clone(),
+                        format.color,
+                        wrap,
+                    ))
+                })
+            })
+        }
+    }
 }
 
 /// Hangs a list line's wrapped rows under the words after its marker,
@@ -98,6 +150,20 @@ pub fn layout_editor_styled(
     multiline: bool,
     styles: &[(usize, usize, TextFormat)],
 ) -> (Arc<Galley>, Vec<(usize, usize, String)>) {
+    // A style range can outlive the draft it was computed from (a
+    // backspace in the same frame): drop ranges that no longer land on
+    // character boundaries instead of slicing the job at them.
+    let styles: Vec<(usize, usize, TextFormat)> = styles
+        .iter()
+        .filter(|(start, end, _)| {
+            start < end
+                && *end <= text.len()
+                && text.is_char_boundary(*start)
+                && text.is_char_boundary(*end)
+        })
+        .cloned()
+        .collect();
+    let styles = &styles[..];
     if styles.is_empty() {
         return layout_editor(ui, text, format, wrap, multiline);
     }
@@ -147,20 +213,23 @@ pub fn layout_editor_styled(
     job.sections = sections;
     // A styled range ending right where an emoji cluster begins (deleting
     // the space between "*TESTER*" and a party emoji) must never take the
-    // app down with the layout: fall back to the plain editor layout.
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        fastframe_ui::bidi::reorder(ui.fonts_mut(|fonts| fonts.layout_job(job)))
-    })) {
-        Ok(galley) => (galley, clusters),
-        Err(_) => layout_editor(ui, text, format, wrap, multiline),
-    }
+    // app down with the layout.
+    let galley = layout_job_safe(ui, job, text, format, wrap, multiline);
+    (galley, clusters)
 }
 
 /// Places each line of `galley` in visual order and records logical caret
 /// direction: fastframe-ui's `bidi::reorder`, for a galley held by value.
 pub fn reorder_rtl_runs(galley: &mut Galley) {
-    let reordered = fastframe_ui::bidi::reorder(Arc::new(galley.clone()));
-    *galley = Arc::unwrap_or_clone(reordered);
+    // A message galley that panics the reorder keeps its logical order
+    // rather than taking the app down with it.
+    let original = galley.clone();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fastframe_ui::bidi::reorder(Arc::new(original))
+    })) {
+        Ok(reordered) => *galley = Arc::unwrap_or_clone(reordered),
+        Err(_) => log::error!("message layout reorder panicked; keeping logical order"),
+    }
 }
 
 /// Whether `glyph` is the overflow mark egui put in place of cut text, not
@@ -333,6 +402,33 @@ mod tests {
     /// fastframe-ui reorders only when `.cargo/config.toml` sets
     /// `FASTFRAME_EGUI_BIDI`; without it every right-to-left line would
     /// read backwards.
+    #[test]
+    /// Deleting the space between a formatted word and an emoji in a
+    /// channel caption, plus style ranges left stale by that backspace,
+    /// lays out without panicking in both editor paths.
+    #[test]
+    fn deleting_space_before_emoji_never_panics() {
+        let format = TextFormat::simple(FontId::proportional(15.0), Color32::WHITE);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for text in ["*TESTER* \u{1f389}", "*TESTER*\u{1f389}", "*TESTER*"] {
+                let _ = layout_editor(ui, text, &format, 300.0, true);
+                // Stale ranges: past the end, inside the emoji, reversed.
+                let styles = vec![
+                    (0, 1, format.clone()),
+                    (1, 7, format.clone()),
+                    (7, 8, format.clone()),
+                    (8, 10, format.clone()),
+                    (9, 99, format.clone()),
+                    (5, 3, format.clone()),
+                ];
+                let (galley, _) = layout_editor_styled(ui, text, &format, 300.0, true, &styles);
+                assert_eq!(galley.text(), text);
+            }
+        });
+        output.textures_delta.clear();
+    }
+
     #[test]
     fn this_build_reorders_right_to_left_text() {
         const {

@@ -92,6 +92,15 @@ const AVATAR_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 const PHONE_PATIENCE: Duration = Duration::from_secs(30);
 /// Phone history-request batch size.
 const PHONE_BATCH: i32 = 50;
+/// Chats asked for their newest page after a reconnect, most recent first.
+const LATEST_RECONNECT_CHATS: usize = 25;
+/// Pause between reconnect gap-fill requests, so the phone is not flooded.
+const LATEST_GAP: Duration = Duration::from_secs(2);
+/// How long a chat's newest page stays fresh enough not to ask again.
+const LATEST_FRESH: Duration = Duration::from_secs(60);
+/// Extra pages a single gap may pull when more than one batch arrived
+/// while this device was away (50 messages each).
+const LATEST_MAX_PAGES: u8 = 4;
 /// `HistorySync.sync_type` for on-demand history responses.
 const ON_DEMAND: i32 = 6;
 /// Posts asked for in one channel page from the server.
@@ -1489,6 +1498,10 @@ pub async fn run(
         channel_fetching: HashSet::new(),
         channel_refreshed: HashMap::new(),
         pending_older: HashMap::new(),
+        pending_latest: HashMap::new(),
+        latest_queue: VecDeque::new(),
+        latest_refreshed: HashMap::new(),
+        latest_last_asked: None,
         older_warned: HashSet::new(),
         pending_avatars: HashMap::new(),
         channel_pictures: Default::default(),
@@ -1652,6 +1665,7 @@ pub async fn run(
                 worker.pump_favorite_chats();
                 worker.pump_poll_votes();
                 worker.pump_poll_history();
+                worker.pump_latest();
                 worker.pump_prefetch();
                 worker.expire_timer_acks();
                 worker.prune_waiting_receipts();
@@ -2132,6 +2146,15 @@ struct Worker {
     channel_refreshed: HashMap<ChatId, Instant>,
     /// Pending phone-history requests by chat.
     pending_older: HashMap<ChatId, OlderRequest>,
+    /// Pending newest-page (forward gap-fill) requests by chat, kept apart
+    /// from `pending_older` so their answers never complete an older page.
+    pending_latest: HashMap<ChatId, OlderRequest>,
+    /// Chats still to gap-fill after a reconnect, asked one at a time.
+    latest_queue: VecDeque<ChatId>,
+    /// When each chat's newest page was last asked for.
+    latest_refreshed: HashMap<ChatId, Instant>,
+    /// When the last gap-fill request went out (serial pacing).
+    latest_last_asked: Option<Instant>,
     /// Chats already told that the phone did not answer; cleared when the
     /// phone sends that chat's history or the link reconnects.
     older_warned: HashSet<ChatId>,
@@ -2288,6 +2311,11 @@ struct OlderRequest {
     /// The id the request went out under, once the send returns. The phone's
     /// answer names it, which is how the answer is matched to the request.
     request: Option<String>,
+    /// Pages already pulled for this gap (newest-page requests only).
+    gap_pages: u8,
+    /// Newest archived timestamp before the gap was asked about; a full
+    /// page that still starts after it means the gap continues.
+    known_newest: i64,
 }
 
 /// A request that timed out, kept in case its answer still arrives.
@@ -2296,6 +2324,8 @@ struct LateOlder {
     serial: u64,
     background: bool,
     request: Option<String>,
+    /// Whether it asked for the newest page rather than an older one.
+    latest: bool,
 }
 
 /// How many timed-out requests are remembered for a late answer.
@@ -2304,8 +2334,10 @@ const LATE_OLDER_LIMIT: usize = 32;
 /// The request an on-demand history answer belongs to.
 #[derive(Debug, PartialEq)]
 enum AnswerOwner {
-    /// The chat's request still waiting.
+    /// The chat's older-page request still waiting.
     Pending,
+    /// The chat's newest-page request still waiting.
+    PendingLatest,
     /// A request that timed out, by its place in `late_older`.
     Late(usize),
     /// No request here asked for it.
@@ -2748,6 +2780,8 @@ impl Worker {
         match self.archive.remove_chat_through(chat, through, true) {
             Ok(removed) => {
                 self.pending_older.remove(chat);
+                self.pending_latest.remove(chat);
+                self.latest_queue.retain(|queued| queued != chat);
                 self.late_older.retain(|late| late.chat != chat);
                 self.prefetch.forget_chat(chat);
                 if delete_media {
@@ -2787,6 +2821,8 @@ impl Worker {
         match self.archive.remove_chat_through(chat, through, false) {
             Ok(removed) => {
                 self.pending_older.remove(chat);
+                self.pending_latest.remove(chat);
+                self.latest_queue.retain(|queued| queued != chat);
                 self.late_older.retain(|late| late.chat != chat);
                 self.prefetch.forget_chat(chat);
                 if delete_media {
@@ -3169,6 +3205,12 @@ impl Worker {
             if matches!(status, LinkStatus::Connected) {
                 // The phone may have history for us again.
                 self.prefetch.on_connected();
+                // Messages that arrived while this device was away are
+                // not replayed as live stanzas, and older-page requests
+                // only fill backwards. Queue the most recent chats for a
+                // newest-page gap-fill, asked serially by `pump_latest`.
+                self.latest_refreshed.clear();
+                self.queue_latest_reconnect();
             }
             // Dropping the link ends what was in flight. An idle list has
             // nothing new to tell the window.
@@ -5954,6 +5996,9 @@ impl Worker {
         self.older_ids_match = false;
         self.forward_queue = None;
         self.pending_older.clear();
+        self.pending_latest.clear();
+        self.latest_queue.clear();
+        self.latest_refreshed.clear();
         self.pending_avatars.clear();
         // A star request belongs to the account that just left. A task that
         // finishes after logout must not write the next account, whose
@@ -8262,7 +8307,10 @@ impl Worker {
             if filed_group_status {
                 self.emit_statuses();
             }
-            if (metadata || existing.is_none())
+            // A newest-page answer also carries the phone's unread count;
+            // take the max so a gap-filled chat badges correctly without
+            // ever lowering what this device already knows.
+            if (metadata || existing.is_none() || self.pending_latest.contains_key(&id))
                 && let Some(snapshot_unread) = chat.unread
             {
                 if snapshot_unread == 0 {
@@ -8285,9 +8333,11 @@ impl Worker {
             {
                 let _ = self.archive.history_marked_unread(&id, marked);
             }
-            if chat.more_on_phone == Some(false) {
+            if chat.more_on_phone == Some(false) && !self.pending_latest.contains_key(&id) {
                 // The phone holds nothing older (or will not share it): later
                 // sessions skip asking instead of waiting out a silent phone.
+                // A newest-page answer says nothing about the chat's start,
+                // so it must never set this.
                 let _ = self.archive.set_history_start(&id);
             }
             filed.push((id, count, chat.more_on_phone));
@@ -8313,6 +8363,12 @@ impl Worker {
                 self.older_warned.remove(&chat);
             }
             match self.owner_of_answer(&chat, session) {
+                AnswerOwner::PendingLatest => {
+                    let Some(request) = self.pending_latest.remove(&chat) else {
+                        continue;
+                    };
+                    self.finish_latest(chat, count, request);
+                }
                 AnswerOwner::Pending => {
                     let Some(request) = self.pending_older.remove(&chat) else {
                         continue;
@@ -8359,6 +8415,12 @@ impl Worker {
                     // archived; tell the app to page again. A reader's
                     // request shows it, a background one stays quiet.
                     let late = self.late_older.remove(index);
+                    if late.as_ref().is_some_and(|late| late.latest) {
+                        // A gap-fill answer that arrived after its timeout:
+                        // already archived, just show the newest page.
+                        self.emit_latest_page(&chat);
+                        continue;
+                    }
                     let silent = late.as_ref().is_none_or(|late| late.background);
                     if late.is_some_and(|late| late.background) {
                         self.prefetch.answered_late(&chat);
@@ -8388,7 +8450,12 @@ impl Worker {
     /// allows and what this worker did before ids were kept.
     fn owner_of_answer(&mut self, chat: &str, session: Option<&str>) -> AnswerOwner {
         let pending = self.pending_older.get(chat);
+        let latest = self.pending_latest.get(chat);
         if let Some(id) = session {
+            if latest.is_some_and(|request| request.request.as_deref() == Some(id)) {
+                self.older_ids_match = true;
+                return AnswerOwner::PendingLatest;
+            }
             if pending.is_some_and(|request| request.request.as_deref() == Some(id)) {
                 self.older_ids_match = true;
                 return AnswerOwner::Pending;
@@ -8404,12 +8471,19 @@ impl Worker {
             if self.older_ids_match {
                 // The id is none of ours. Only a request whose send has not
                 // returned yet has no id to compare, and may be this one.
-                return if pending.is_some_and(|request| request.request.is_none()) {
+                // Newest-page and older-page requests for one chat are never
+                // out together, so at most one of these can match.
+                return if latest.is_some_and(|request| request.request.is_none()) {
+                    AnswerOwner::PendingLatest
+                } else if pending.is_some_and(|request| request.request.is_none()) {
                     AnswerOwner::Pending
                 } else {
                     AnswerOwner::Unclaimed
                 };
             }
+        }
+        if latest.is_some() {
+            return AnswerOwner::PendingLatest;
         }
         if pending.is_some() {
             return AnswerOwner::Pending;
@@ -8421,7 +8495,7 @@ impl Worker {
     }
 
     /// Remembers a request that timed out, in case its answer still comes.
-    fn remember_late(&mut self, chat: ChatId, request: OlderRequest) {
+    fn remember_late(&mut self, chat: ChatId, request: OlderRequest, latest: bool) {
         if self.late_older.len() >= LATE_OLDER_LIMIT {
             self.late_older.pop_front();
         }
@@ -8430,11 +8504,25 @@ impl Worker {
             serial: request.serial,
             background: request.background,
             request: request.request,
+            latest,
         });
     }
 
     /// Times out unanswered phone-history requests.
     fn expire_older_requests(&mut self) {
+        // Newest-page requests time out silently; the queue moves on and a
+        // late answer is still archived and shown.
+        let expired_latest: Vec<ChatId> = self
+            .pending_latest
+            .iter()
+            .filter(|(_, request)| request.asked.elapsed() > PHONE_PATIENCE)
+            .map(|(chat, _)| chat.clone())
+            .collect();
+        for chat in expired_latest {
+            if let Some(request) = self.pending_latest.remove(&chat) {
+                self.remember_late(chat, request, true);
+            }
+        }
         let expired: Vec<ChatId> = self
             .pending_older
             .iter()
@@ -8446,7 +8534,7 @@ impl Worker {
                 continue;
             };
             let (explicit, background) = (request.explicit, request.background);
-            self.remember_late(chat.clone(), request);
+            self.remember_late(chat.clone(), request, false);
             if background {
                 // Only this chat backs off; the others keep the normal
                 // background pace. Nothing is shown for the failed request.
@@ -8498,6 +8586,11 @@ impl Worker {
                 .filter(|order| *order > 0);
             return self.request_channel_posts(chat, true, background, before);
         }
+        if self.pending_latest.contains_key(&chat) {
+            // One phone-history request per chat at a time, so answers can
+            // never be routed to the wrong kind of page.
+            return false;
+        }
         if let Some(request) = self.pending_older.get_mut(&chat) {
             // The reader scrolled up while an automatic request was waiting.
             request.explicit |= explicit;
@@ -8526,7 +8619,9 @@ impl Worker {
             Ok(Some(oldest)) => (oldest.id, oldest.from_me, oldest.timestamp),
             _ => (String::new(), false, crate::util::now()),
         };
-        self.request_history(chat, id, from_me, timestamp, explicit, background)
+        self.request_history(
+            chat, id, from_me, timestamp, explicit, background, false, 0, 0,
+        )
     }
 
     /// Fetches a channel's newest posts from the server when it opens,
@@ -8845,7 +8940,7 @@ impl Worker {
             // It steps aside and its answer, if it comes, stays quiet.
             if let Some(request) = self.pending_older.remove(&chat) {
                 self.prefetch.promote(&chat);
-                self.remember_late(chat.clone(), request);
+                self.remember_late(chat.clone(), request, false);
             }
         }
         let Ok(Some(anchor)) = self.archive.message(&chat, &message) else {
@@ -8870,9 +8965,13 @@ impl Worker {
             anchor.timestamp,
             true,
             false,
+            false,
+            0,
+            0,
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn request_history(
         &mut self,
         chat: ChatId,
@@ -8881,10 +8980,13 @@ impl Worker {
         timestamp: i64,
         explicit: bool,
         background: bool,
+        latest: bool,
+        gap_pages: u8,
+        known_newest: i64,
     ) -> bool {
         let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
             // Offline requests retry after reconnection; the banner shows state.
-            if !background {
+            if !background && !latest {
                 self.emit(Event::OlderFetched {
                     chat,
                     more: true,
@@ -8895,17 +8997,21 @@ impl Worker {
         };
         self.older_serial += 1;
         let serial = self.older_serial;
-        self.pending_older.insert(
-            chat.clone(),
-            OlderRequest {
-                asked: Instant::now(),
-                before: (timestamp, id.clone()),
-                explicit,
-                background,
-                serial,
-                request: None,
-            },
-        );
+        let request = OlderRequest {
+            asked: Instant::now(),
+            before: (timestamp, id.clone()),
+            explicit,
+            background,
+            serial,
+            request: None,
+            gap_pages,
+            known_newest,
+        };
+        if latest {
+            self.pending_latest.insert(chat.clone(), request);
+        } else {
+            self.pending_older.insert(chat.clone(), request);
+        }
         let commands = self.commands.clone();
         let locale = self.locale;
 
@@ -8944,6 +9050,12 @@ impl Worker {
     /// matched to it.
     fn older_sent(&mut self, chat: ChatId, serial: u64, request: String) {
         if let Some(pending) = self
+            .pending_latest
+            .get_mut(&chat)
+            .filter(|pending| pending.serial == serial)
+        {
+            pending.request = Some(request);
+        } else if let Some(pending) = self
             .pending_older
             .get_mut(&chat)
             .filter(|pending| pending.serial == serial)
@@ -8961,6 +9073,16 @@ impl Worker {
     /// A history request that could not be sent. Only the request it belongs
     /// to is finished: a newer request for the same chat keeps waiting.
     fn older_failed(&mut self, chat: ChatId, serial: u64, error: String) {
+        if self
+            .pending_latest
+            .get(&chat)
+            .is_some_and(|pending| pending.serial == serial)
+        {
+            // Gap-fill failures stay quiet; the next reconnect or chat
+            // open asks again.
+            self.pending_latest.remove(&chat);
+            return;
+        }
         if !self
             .pending_older
             .get(&chat)
@@ -8993,6 +9115,160 @@ impl Worker {
         }
     }
 
+    /// Queues the most recent chats for a newest-page gap-fill after a
+    /// reconnect. Chats this device has never seen cannot be asked about
+    /// (the library has no recent-conversations request), so a brand-new
+    /// chat still arrives only through the phone's own sync.
+    fn queue_latest_reconnect(&mut self) {
+        let Ok(mut chats) = self.archive.chats() else {
+            return;
+        };
+        chats.retain(|chat| {
+            chat.last.is_some()
+                && !chat.id.ends_with("@newsletter")
+                && !chat.id.ends_with("@broadcast")
+                && self.canonical_str(&chat.id) == chat.id
+        });
+        chats.sort_by_key(|chat| std::cmp::Reverse(chat.last_activity));
+        self.latest_queue = chats
+            .into_iter()
+            .take(LATEST_RECONNECT_CHATS)
+            .map(|chat| chat.id)
+            .collect();
+    }
+
+    /// Asks the reconnect queue's next chat for its newest page, one at a
+    /// time with a pause between requests so the phone is not flooded.
+    fn pump_latest(&mut self) {
+        if !self.status.is_connected()
+            || !self.pending_latest.is_empty()
+            || self.latest_queue.is_empty()
+        {
+            return;
+        }
+        if self
+            .latest_last_asked
+            .is_some_and(|at| at.elapsed() < LATEST_GAP)
+        {
+            return;
+        }
+        let Some(chat) = self.latest_queue.pop_front() else {
+            return;
+        };
+        if self.pending_older.contains_key(&chat) {
+            // An older page for this chat is already out; ask later so the
+            // two answers can never be routed to each other.
+            self.latest_queue.push_back(chat);
+            self.latest_last_asked = Some(Instant::now());
+            return;
+        }
+        self.fetch_latest(&chat);
+    }
+
+    /// Gap-fills one chat when it opens, at most once in a short while:
+    /// posts made while this device was away otherwise never arrive,
+    /// because no live stanza replays them.
+    fn refresh_latest(&mut self, chat: &ChatId) {
+        if !self.status.is_connected()
+            || self.pending_latest.contains_key(chat)
+            || self.pending_older.contains_key(chat)
+            || self
+                .latest_refreshed
+                .get(chat)
+                .is_some_and(|at| at.elapsed() < LATEST_FRESH)
+        {
+            return;
+        }
+        self.fetch_latest(chat);
+    }
+
+    /// Asks the phone for a chat's newest page (anchored at now, like an
+    /// empty chat's first older-page request). Returns whether it went out.
+    fn fetch_latest(&mut self, chat: &ChatId) -> bool {
+        if chat.ends_with("@newsletter") || chat.ends_with("@broadcast") {
+            return false;
+        }
+        let known_newest = self
+            .archive
+            .messages(chat, None, 1)
+            .ok()
+            .and_then(|messages| messages.last().map(|message| message.timestamp))
+            .unwrap_or(0);
+        let sent = self.request_history(
+            chat.clone(),
+            String::new(),
+            false,
+            crate::util::now(),
+            false,
+            true,
+            true,
+            0,
+            known_newest,
+        );
+        if sent {
+            self.latest_refreshed.insert(chat.clone(), Instant::now());
+            self.latest_last_asked = Some(Instant::now());
+        }
+        sent
+    }
+
+    /// A newest-page answer landed and is archived (deduped, deletions
+    /// respected, no notification: history filing never notifies). Show
+    /// the newest page, and if a full page still starts after everything
+    /// this device knew, pull the next page back toward the archive,
+    /// bounded by `LATEST_MAX_PAGES`.
+    fn finish_latest(&mut self, chat: ChatId, count: usize, request: OlderRequest) {
+        self.emit_latest_page(&chat);
+        if count < PHONE_BATCH as usize
+            || request.gap_pages >= LATEST_MAX_PAGES
+            || request.known_newest <= 0
+        {
+            return;
+        }
+        let Ok(page) = self.archive.messages(&chat, None, PHONE_BATCH as usize) else {
+            return;
+        };
+        let Some(oldest) = page.first() else {
+            return;
+        };
+        if oldest.timestamp > request.known_newest {
+            let (id, from_me, timestamp) = (oldest.id.clone(), oldest.from_me, oldest.timestamp);
+            self.request_history(
+                chat,
+                id,
+                from_me,
+                timestamp,
+                false,
+                true,
+                true,
+                request.gap_pages + 1,
+                request.known_newest,
+            );
+        }
+    }
+
+    /// Sends the archive's newest page for `chat` to the interface as a
+    /// forward (not older) page; merging dedupes by message id.
+    fn emit_latest_page(&mut self, chat: &ChatId) {
+        match self.archive.messages(chat, None, 60) {
+            Ok(mut messages) => {
+                for message in &mut messages {
+                    self.polish(message);
+                }
+                if !messages.is_empty() {
+                    self.emit(Event::Messages {
+                        chat: chat.clone(),
+                        messages,
+                        older: false,
+                        complete: false,
+                    });
+                }
+            }
+            Err(error) => log::warn!("could not read newest messages: {error}"),
+        }
+        self.emit_chat(chat);
+    }
+
     /// Fills the archive slowly: one phone-history request every twenty
     /// seconds at most, and only while no other history request is out, so a
     /// reader scrolling up does not run into the phone's rate limit. The
@@ -9004,7 +9280,9 @@ impl Worker {
         if self.prefetch.needs_chats() {
             self.refresh_prefetch_queue();
         }
-        let busy = !self.pending_older.is_empty() || self.poll_history.in_flight();
+        let busy = !self.pending_older.is_empty()
+            || !self.pending_latest.is_empty()
+            || self.poll_history.in_flight();
         let Some(chat) = self.prefetch.next_history(Instant::now(), busy) else {
             return;
         };
@@ -13392,6 +13670,11 @@ impl Worker {
         }
         if before.is_none() && chat.ends_with("@newsletter") {
             self.refresh_channel(&chat);
+        }
+        if before.is_none() && !chat.ends_with("@newsletter") {
+            // Messages that arrived while this device was away never
+            // replay as live stanzas; ask the phone for the newest page.
+            self.refresh_latest(&chat);
         }
         if before.is_none()
             && ChatKind::from_id(&chat) == ChatKind::Direct
@@ -25829,6 +26112,10 @@ mod receipt_tests {
             channel_fetching: HashSet::new(),
             channel_refreshed: HashMap::new(),
             pending_older: HashMap::new(),
+            pending_latest: HashMap::new(),
+            latest_queue: VecDeque::new(),
+            latest_refreshed: HashMap::new(),
+            latest_last_asked: None,
             older_warned: HashSet::new(),
             pending_avatars: HashMap::new(),
             channel_pictures: Default::default(),
@@ -33240,6 +33527,8 @@ mod older_history_tests {
                 background,
                 serial,
                 request: request.map(str::to_owned),
+                gap_pages: 0,
+                known_newest: 0,
             },
         );
     }
@@ -33702,6 +33991,104 @@ mod older_history_tests {
             Some(true),
             "offline, rather than refused at the chat start"
         );
+    }
+
+    fn asked_latest(worker: &mut Worker, serial: u64, request: Option<&str>) {
+        worker.pending_latest.insert(
+            CHAT.to_owned(),
+            OlderRequest {
+                asked: Instant::now(),
+                before: (1000, String::new()),
+                explicit: false,
+                background: true,
+                serial,
+                request: request.map(str::to_owned),
+                gap_pages: 0,
+                known_newest: 100,
+            },
+        );
+    }
+
+    /// The overnight case: a newest-page answer files the missed messages,
+    /// shows them as a forward page, and must not mark the chat's start
+    /// even when the phone says it holds nothing more.
+    #[test]
+    fn a_latest_answer_fills_the_gap_without_marking_history_start() {
+        let (mut worker, events, _, _) = receipt_tests::worker();
+        worker.apply_history(chat_removal_tests::history(CHAT, &[100]), true);
+        drain(&events);
+        asked_latest(&mut worker, 1, Some("latest"));
+        let mut history = chat_removal_tests::history(CHAT, &[200, 300]);
+        history.chats[0].more_on_phone = Some(false);
+        history.chats[0].unread = Some(2);
+        let filed = worker.apply_history(history, false);
+        worker.answer_older(filed, Some("latest"));
+        let events = drain(&events);
+        assert!(worker.pending_latest.is_empty());
+        assert!(
+            !worker.archive.history_start(CHAT).unwrap(),
+            "a newest page says nothing about the chat's start"
+        );
+        let forward: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Messages {
+                    messages,
+                    older: false,
+                    ..
+                } => Some(messages.iter().map(|m| m.id.as_str()).collect::<Vec<_>>()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(forward, ["m100", "m200", "m300"]);
+        assert_eq!(silences(&events), Vec::<bool>::new(), "no older-page event");
+        assert_eq!(warnings(&events), 0, "gap-fill stays silent");
+    }
+
+    /// A latest answer is never taken for an older request of another
+    /// chat, and an older answer never completes a latest request.
+    #[test]
+    fn latest_and_older_answers_route_apart() {
+        let (mut worker, events, _, _) = receipt_tests::worker();
+        worker.older_ids_match = true;
+        asked_latest(&mut worker, 1, Some("latest"));
+        let filed = worker.apply_history(chat_removal_tests::history(CHAT, &[200]), false);
+        worker.answer_older(filed, Some("someone-else"));
+        drain(&events);
+        assert!(
+            worker.pending_latest.contains_key(CHAT),
+            "another request's answer leaves the gap-fill waiting"
+        );
+        let filed = worker.apply_history(chat_removal_tests::history(CHAT, &[300]), false);
+        worker.answer_older(filed, Some("latest"));
+        drain(&events);
+        assert!(worker.pending_latest.is_empty());
+    }
+
+    /// A gap-fill that times out stays silent and its late answer still
+    /// shows the newest page.
+    #[test]
+    fn a_latest_timeout_is_silent_and_its_late_answer_shows() {
+        let (mut worker, events, _, _) = receipt_tests::worker();
+        asked_latest(&mut worker, 1, Some("latest"));
+        worker.pending_latest.get_mut(CHAT).unwrap().asked =
+            Instant::now().checked_sub(PHONE_PATIENCE * 2).unwrap();
+        worker.expire_older_requests();
+        let events_now = drain(&events);
+        assert!(worker.pending_latest.is_empty());
+        assert_eq!(warnings(&events_now), 0);
+        assert_eq!(silences(&events_now), Vec::<bool>::new());
+
+        let filed = worker.apply_history(chat_removal_tests::history(CHAT, &[200]), false);
+        worker.answer_older(filed, Some("latest"));
+        let events = drain(&events);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Messages { older: false, .. }))
+        );
+        assert!(worker.late_older.is_empty());
     }
 
     #[test]
