@@ -2293,8 +2293,22 @@ struct Worker {
     preferred_devices: crate::settings::DevicePreferences,
 }
 
-/// A queued forward: where it goes, the protobuf, and its disappearing timer.
-type ForwardJob = (ChatId, Jid, wa::Message, Option<u32>);
+/// A queued forward: where it goes, the protobuf, its disappearing
+/// timer, and a media re-upload when it crosses the channel boundary.
+type ForwardJob = (ChatId, Jid, wa::Message, Option<u32>, Option<ForwardMedia>);
+
+/// Media crossing between a channel and an ordinary chat: channel
+/// media is plaintext, chat media is encrypted, so the blob cannot be
+/// reused — the local bytes are re-uploaded for the destination side.
+struct ForwardMedia {
+    path: PathBuf,
+    mime: String,
+    file_name: Option<String>,
+    caption: Option<String>,
+    gif: bool,
+    /// Upload as plaintext channel media (destination is a channel).
+    newsletter: bool,
+}
 
 /// Pure queue behind a serial forward. `T` is one job's payload.
 struct ForwardQueue<T> {
@@ -13376,8 +13390,8 @@ impl Worker {
             .iter()
             .filter_map(|message| {
                 self.forward_job(&from_chat, message, &to_chat)
-                    .map(|(id, message, expiration)| {
-                        (id, (to_chat.clone(), jid.clone(), message, expiration))
+                    .map(|(id, message, expiration, media)| {
+                        (id, (to_chat.clone(), jid.clone(), message, expiration, media))
                     })
             })
             .collect();
@@ -13393,11 +13407,11 @@ impl Worker {
                 first
             }
         };
-        let Some((id, (to_chat, jid, message, expiration))) = first else {
+        let Some((id, (to_chat, jid, message, expiration, media))) = first else {
             // A batch is already going: these follow it, in order.
             return;
         };
-        tokio::spawn(send_outgoing(
+        tokio::spawn(send_forward(
             client,
             self.commands.clone(),
             to_chat,
@@ -13405,7 +13419,7 @@ impl Worker {
             id,
             message,
             expiration,
-            None,
+            media,
         ));
     }
 
@@ -13422,8 +13436,8 @@ impl Worker {
             self.fail_forwards(failed);
             return;
         };
-        let (to_chat, jid, message, expiration) = job;
-        tokio::spawn(send_outgoing(
+        let (to_chat, jid, message, expiration, media) = job;
+        tokio::spawn(send_forward(
             client,
             self.commands.clone(),
             to_chat,
@@ -13431,7 +13445,7 @@ impl Worker {
             id,
             message,
             expiration,
-            None,
+            media,
         ));
     }
 
@@ -13543,7 +13557,7 @@ impl Worker {
         from_chat: &ChatId,
         message_id: &str,
         to_chat: &ChatId,
-    ) -> Option<(String, wa::Message, Option<u32>)> {
+    ) -> Option<(String, wa::Message, Option<u32>, Option<ForwardMedia>)> {
         let Ok(Some(source)) = self.archive.message(from_chat, message_id) else {
             self.emit(Event::Error(
                 crate::i18n::gettext(self.locale, "This message is not stored on this computer")
@@ -13628,6 +13642,12 @@ impl Worker {
                 let mut info = wa::context_info::ForwardedNewsletterMessageInfo::default();
                 info.newsletter_jid = Some(from_chat.clone());
                 info.newsletter_name = name.clone();
+                info.server_message_id = row
+                    .history_order
+                    .and_then(|order| i32::try_from(order).ok());
+                info.content_type = Some(
+                    wa::context_info::forwarded_newsletter_message_info::ContentType::UPDATE,
+                );
                 info
             });
             message.set_context_info(context);
@@ -13637,8 +13657,35 @@ impl Worker {
                 name,
             });
         }
+        // Crossing the channel boundary with media: the blob's
+        // encryption differs per side, so it is re-uploaded from the
+        // local bytes at send time. Without local bytes there is
+        // nothing honest to send — say so instead of forwarding a
+        // blob the destination cannot read.
+        let cross = from_chat.ends_with("@newsletter") != to_chat.ends_with("@newsletter");
+        let media = if cross {
+            match forward_media_of(&row.content) {
+                Some(media) if media.path.is_file() => Some(ForwardMedia {
+                    newsletter: to_chat.ends_with("@newsletter"),
+                    ..media
+                }),
+                Some(_) => {
+                    self.emit(Event::Error(
+                        crate::i18n::gettext(
+                            self.locale,
+                            "Download this media first, then forward it",
+                        )
+                        .into_owned(),
+                    ));
+                    return None;
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         self.store_message(row, Some(message.encode_to_vec()), None);
-        Some((id, message, expiration))
+        Some((id, message, expiration, media))
     }
 
     fn mark_read(&mut self, chat: ChatId, receipts: bool) {
@@ -16350,6 +16397,142 @@ fn apply_ephemeral_expiration(message: &mut wa::Message, expiration: Option<u32>
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The re-uploadable media of a forwarded message, when it has any:
+/// picture, video, audio, document or sticker with a local file.
+fn forward_media_of(content: &Content) -> Option<ForwardMedia> {
+    let (media, caption, file_name, gif) = match content {
+        Content::Image { caption, media, .. } => (media, caption.clone(), None, false),
+        Content::Video {
+            caption,
+            media,
+            gif,
+            ..
+        } => (media, caption.clone(), None, *gif),
+        Content::Audio { media, .. } => (media, None, None, false),
+        Content::Document {
+            media,
+            file_name,
+            caption,
+            ..
+        } => (media, caption.clone(), Some(file_name.clone()), false),
+        Content::Sticker { media, .. } => (media, None, None, false),
+        _ => return None,
+    };
+    Some(ForwardMedia {
+        path: media.path.clone()?,
+        mime: media.mime.clone(),
+        file_name,
+        caption,
+        gif,
+        newsletter: false,
+    })
+}
+
+/// Sends one queued forward, re-uploading its media first when it
+/// crosses the channel boundary. The row stays pending while that
+/// runs; a failed re-upload reports through the same `Sent` answer a
+/// failed send does, so the row turns failed and the queue advances —
+/// never a silent double send.
+async fn send_forward(
+    client: Arc<Client>,
+    commands: mpsc::UnboundedSender<Command>,
+    chat: ChatId,
+    jid: Jid,
+    id: String,
+    message: wa::Message,
+    expiration: Option<u32>,
+    media: Option<ForwardMedia>,
+) {
+    let Some(media) = media else {
+        send_outgoing(client, commands, chat, jid, id, message, expiration, None).await;
+        return;
+    };
+    let rebuilt = async {
+        let bytes = tokio::fs::read(&media.path)
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut prepared = if message.sticker_message.as_option().is_some() {
+            // A sticker stays a sticker, not a document. Its upload is
+            // ordinary encrypted media either way, which channels also
+            // accept as the post's blob.
+            prepare_sticker(&client, bytes, None).await?
+        } else {
+            prepare_media(
+                &client,
+                bytes,
+                &media.mime,
+                media.file_name.as_deref(),
+                media.gif,
+                true,
+                None,
+                media.newsletter,
+            )
+            .await?
+        };
+        // Keep the original's caption, forwarded-from context,
+        // thumbnail, dimensions and duration over the rebuilt ones.
+        let context = context_of(&message).cloned();
+        merge_forward_media(&mut prepared.message, &message, media.caption.as_deref());
+        if let Some(context) = context {
+            prepared.message.set_context_info(context);
+        }
+        Ok::<wa::Message, String>(prepared.message)
+    }
+    .await;
+    match rebuilt {
+        Ok(message) => {
+            send_outgoing(client, commands, chat, jid, id, message, expiration, None).await
+        }
+        Err(error) => {
+            let _ = commands.send(Command::Sent {
+                chat,
+                id,
+                error: Some(error),
+            });
+        }
+    }
+}
+
+/// Copies caption, thumbnail, dimensions and duration from the
+/// original forwarded message onto its re-uploaded rebuild.
+fn merge_forward_media(rebuilt: &mut wa::Message, original: &wa::Message, caption: Option<&str>) {
+    if let Some(image) = rebuilt.image_message.as_option_mut() {
+        image.caption = caption.map(str::to_owned);
+        if let Some(from) = original.image_message.as_option() {
+            image.jpeg_thumbnail = from.jpeg_thumbnail.clone().or(image.jpeg_thumbnail.take());
+            image.width = from.width.or(image.width);
+            image.height = from.height.or(image.height);
+        }
+    }
+    if let Some(video) = rebuilt.video_message.as_option_mut() {
+        video.caption = caption.map(str::to_owned);
+        if let Some(from) = original.video_message.as_option() {
+            video.jpeg_thumbnail = from.jpeg_thumbnail.clone().or(video.jpeg_thumbnail.take());
+            video.width = from.width.or(video.width);
+            video.height = from.height.or(video.height);
+            video.seconds = from.seconds.or(video.seconds);
+            video.gif_playback = from.gif_playback.or(video.gif_playback);
+        }
+    }
+    if let Some(audio) = rebuilt.audio_message.as_option_mut()
+        && let Some(from) = original.audio_message.as_option()
+    {
+        audio.seconds = from.seconds.or(audio.seconds);
+        audio.ptt = from.ptt.or(audio.ptt);
+        audio.waveform = from.waveform.clone().or(audio.waveform.take());
+    }
+    if let Some(document) = rebuilt.document_message.as_option_mut() {
+        document.caption = caption.map(str::to_owned);
+        if let Some(from) = original.document_message.as_option() {
+            document.jpeg_thumbnail =
+                from.jpeg_thumbnail.clone().or(document.jpeg_thumbnail.take());
+            document.file_name = from.file_name.clone().or(document.file_name.take());
+            document.title = from.title.clone().or(document.title.take());
+            document.page_count = from.page_count.or(document.page_count);
+        }
+    }
+}
+
 async fn send_outgoing(
     client: Arc<Client>,
     commands: mpsc::UnboundedSender<Command>,
@@ -25931,7 +26114,7 @@ mod receipt_tests {
             let chat = Chat::new(PEER.to_owned(), "Fixture".to_owned());
             worker.archive.upsert_chat(&chat).unwrap();
             let mut queue = ForwardQueue::new();
-            let payload = || (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None);
+            let payload = || (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None, None);
             queue
                 .push(vec![
                     ("running".to_owned(), payload()),
@@ -25982,7 +26165,7 @@ mod receipt_tests {
             .push(vec![
                 (
                     "running".to_owned(),
-                    (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None),
+                    (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None, None),
                 ),
                 (
                     "blocked".to_owned(),
@@ -25990,6 +26173,7 @@ mod receipt_tests {
                         blocked.clone(),
                         Jid::pn(&blocked),
                         wa::Message::default(),
+                        None,
                         None,
                     ),
                 ),
@@ -26000,11 +26184,12 @@ mod receipt_tests {
                         Jid::pn(&blocked),
                         wa::Message::default(),
                         None,
+                        None,
                     ),
                 ),
                 (
                     "allowed".to_owned(),
-                    (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None),
+                    (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None, None),
                 ),
             ])
             .unwrap();
@@ -26132,11 +26317,11 @@ mod receipt_tests {
             .push(vec![
                 (
                     "a".to_owned(),
-                    (to_chat.clone(), jid.clone(), wa::Message::default(), None),
+                    (to_chat.clone(), jid.clone(), wa::Message::default(), None, None),
                 ),
                 (
                     "b".to_owned(),
-                    (to_chat.clone(), jid.clone(), wa::Message::default(), None),
+                    (to_chat.clone(), jid.clone(), wa::Message::default(), None, None),
                 ),
             ])
             .expect("the first job of the batch");

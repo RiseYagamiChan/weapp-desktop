@@ -3351,12 +3351,16 @@ impl Archive {
                 params![chat, id, rank],
             )?
         } else if let Some(column) = stamp_column(status) {
+            // Delivered/Read/Played only advance a message the server
+            // already acknowledged: a pending (still uploading) or
+            // failed row must not turn read on a later receipt.
+            let sent = status_rank(Delivery::Sent);
             self.connection.execute(
                 &format!(
                     "UPDATE messages SET status = ?3, {column} = COALESCE({column}, ?4)
-                     WHERE chat = ?1 AND id = ?2 AND status < ?3"
+                     WHERE chat = ?1 AND id = ?2 AND status >= ?5 AND status < ?3"
                 ),
-                params![chat, id, rank, at],
+                params![chat, id, rank, at, sent],
             )?
         } else {
             self.connection.execute(

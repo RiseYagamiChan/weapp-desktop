@@ -1,15 +1,15 @@
-# We-App v0.24.47
+# We-App v0.24.48
 
 ## Yang baru
-- Status orang lain sekarang bisa disukai dengan tombol hati, seperti di WhatsApp. Ketuk lagi untuk membatalkannya.
-- Gambar dari clipboard sekarang bisa ditempel langsung di pembuat status dengan Ctrl+V, lengkap dengan pratinjau dan caption sebelum diposting.
+- Meneruskan foto, video, audio, dokumen, dan stiker dari saluran ke chat biasa (dan sebaliknya) sekarang benar-benar terkirim dan bisa dibuka penerima.
 
 ## Perbaikan
-- Daftar penonton status sekarang hanya menampilkan nama dan waktu, tanpa label berapa kali dilihat.
+- Media saluran dan media chat memakai perlindungan yang berbeda, jadi media yang diteruskan menyeberangi keduanya kini diunggah ulang untuk tujuan barunya, lengkap dengan caption dan keterangan salurannya. Kalau medianya belum diunduh, aplikasi memintamu mengunduhnya dulu daripada mengirim yang rusak.
+- Pesan yang masih terkirim atau gagal tidak lagi berubah jadi sudah dibaca oleh tanda terima berikutnya.
 
 ## What's new
-- Other people's statuses can now be liked with a heart button, like on WhatsApp. Tap again to take it back.
-- A picture from the clipboard can now be pasted straight into the status composer with Ctrl+V, with preview and caption before posting.
+- Forwarding photos, videos, audio, documents, and stickers from a channel to an ordinary chat (and back) now really arrives and opens for the recipient.
 
 ## Fixes
-- The status viewers list now shows just name and time, without a view-count label.
+- Channel media and chat media are protected differently, so media forwarded across that boundary is now re-uploaded for its new destination, caption and channel credit included. If the media is not downloaded yet, the app asks you to download it first instead of sending a broken copy.
+- A message still sending or failed no longer turns read on a later receipt.
