@@ -1520,6 +1520,17 @@ pub enum Command {
     ChannelInvites(Vec<(String, Option<String>)>),
     /// Internal: followed channels and each one's follower count.
     ChannelFollowers(Vec<(String, u64)>),
+    /// Internal: one channel's fresh metadata, read when it opens so
+    /// its follower count, name and invite code are not left at the
+    /// values from the last reconnect.
+    ChannelMeta {
+        chat: String,
+        name: String,
+        invite: Option<String>,
+        followers: u64,
+    },
+    /// Internal: a channel metadata read finished (in-flight marker).
+    ChannelMetaDone(String),
     /// Internal: every followed channel and the name the server gives it
     /// (blank when it has none), from the query numbered `generation`.
     ChannelNames {

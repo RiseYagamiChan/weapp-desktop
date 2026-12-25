@@ -161,6 +161,66 @@ fn channel_deleted_posts(
     deleted
 }
 
+
+/// Whether a channel's metadata may be read again: never read, or the
+/// last read is at least a minute old.
+fn channel_meta_due(elapsed: Option<Duration>) -> bool {
+    elapsed.is_none_or(|elapsed| elapsed >= Duration::from_secs(60))
+}
+
+/// One channel's follower count from the raw MEX response, for the
+/// shape where the library parses `subscribers_count` as 0 (sent as a
+/// number, notably for our own channel).
+async fn fetch_channel_count_raw(client: &Client, jid: &str) -> Option<u64> {
+    let request = whatsapp_rust::MexRequest::new_raw(
+        whatsapp_rust::MexDoc {
+            name: "WAWebMexFetchNewsletterJobQuery",
+            id: "27456920720571478",
+        },
+        &[
+            "input",
+            "fetch_viewer_metadata",
+            "fetch_full_image",
+            "fetch_creation_time",
+            "fetch_pinned_messages",
+            "fetch_status_metadata",
+            "fetch_wamo_sub",
+        ],
+        serde_json::json!({
+            "input": {"key": jid, "type": "JID", "view_role": "GUEST"},
+            "fetch_viewer_metadata": true,
+            "fetch_full_image": true,
+            "fetch_creation_time": true,
+            "fetch_pinned_messages": false,
+            "fetch_status_metadata": false,
+            "fetch_wamo_sub": false
+        }),
+    );
+    let response = tokio::time::timeout(Duration::from_secs(30), client.mex().execute(request))
+        .await
+        .ok()?
+        .ok()?;
+    fn find_count(v: &serde_json::Value) -> Option<u64> {
+        match v {
+            serde_json::Value::Object(map) => {
+                if let Some(raw) = map.get("subscribers_count") {
+                    let n = raw
+                        .as_u64()
+                        .or_else(|| raw.as_f64().map(|n| n as u64))
+                        .or_else(|| raw.as_str().and_then(|t| t.parse().ok()));
+                    if let Some(n) = n.filter(|n| *n > 0) {
+                        return Some(n);
+                    }
+                }
+                map.values().find_map(find_count)
+            }
+            serde_json::Value::Array(items) => items.iter().find_map(find_count),
+            _ => None,
+        }
+    }
+    response.data.as_ref().and_then(find_count)
+}
+
 /// Whether a history chunk of `sync_type` is the chat history a fresh link
 /// waits for, and so earns the "Loading chat history" banner.
 ///
@@ -1497,6 +1557,8 @@ pub async fn run(
         channel_list_generation: 0,
         channel_fetching: HashSet::new(),
         channel_refreshed: HashMap::new(),
+        channel_meta_refreshed: HashMap::new(),
+        channel_meta_fetching: HashSet::new(),
         pending_older: HashMap::new(),
         pending_latest: HashMap::new(),
         latest_queue: VecDeque::new(),
@@ -2144,6 +2206,10 @@ struct Worker {
     /// When each channel's newest posts were last fetched, so reopening
     /// it in quick succession does not ask the server again.
     channel_refreshed: HashMap<ChatId, Instant>,
+    /// When each channel's metadata (followers, name, invite) was last
+    /// read on open, and which reads are in flight.
+    channel_meta_refreshed: HashMap<ChatId, Instant>,
+    channel_meta_fetching: HashSet<ChatId>,
     /// Pending phone-history requests by chat.
     pending_older: HashMap<ChatId, OlderRequest>,
     /// Pending newest-page (forward gap-fill) requests by chat, kept apart
@@ -8629,6 +8695,7 @@ impl Worker {
     /// another device while this one was away otherwise never arrive,
     /// because no live stanza replays them.
     fn refresh_channel(&mut self, chat: &ChatId) {
+        self.refresh_channel_metadata(chat);
         if self
             .channel_refreshed
             .get(chat)
@@ -8639,6 +8706,52 @@ impl Worker {
         if self.request_channel_posts(chat.clone(), false, true, None) {
             self.channel_refreshed.insert(chat.clone(), Instant::now());
         }
+    }
+
+    /// Reads one channel's metadata when it opens: opening a channel
+    /// used to refresh only its posts, so the follower count stayed at
+    /// the value from the last reconnect (new followers never showed).
+    /// At most once a minute per channel, one read in flight.
+    fn refresh_channel_metadata(&mut self, chat: &ChatId) {
+        if !channel_meta_due(
+            self.channel_meta_refreshed.get(chat).map(Instant::elapsed),
+        ) || self.channel_meta_fetching.contains(chat)
+        {
+            return;
+        }
+        let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(chat)) else {
+            return;
+        };
+        self.channel_meta_fetching.insert(chat.clone());
+        self.channel_meta_refreshed
+            .insert(chat.clone(), Instant::now());
+        let chat = chat.clone();
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let meta = tokio::time::timeout(
+                Duration::from_secs(30),
+                client.newsletter().get_metadata(&jid),
+            )
+            .await;
+            if let Ok(Ok(meta)) = meta {
+                let mut followers = meta.subscriber_count;
+                if followers == 0 {
+                    // The library reads subscribers_count as 0 when the
+                    // server sends it as a number (our own channel);
+                    // re-read the raw response, like the list query.
+                    followers = fetch_channel_count_raw(&client, &chat)
+                        .await
+                        .unwrap_or(0);
+                }
+                let _ = commands.send(Command::ChannelMeta {
+                    chat: chat.clone(),
+                    name: meta.name,
+                    invite: meta.invite_code,
+                    followers,
+                });
+            }
+            let _ = commands.send(Command::ChannelMetaDone(chat));
+        });
     }
 
     /// Asks the server for one page of a channel's posts: the newest
@@ -11462,6 +11575,38 @@ impl Worker {
                         self.emit_chat(&chat);
                     }
                 }
+            }
+            Command::ChannelMeta {
+                chat,
+                name,
+                invite,
+                followers,
+            } => {
+                if let Ok(Some(known)) = self.archive.chat(&chat) {
+                    let mut changed = false;
+                    if !name.trim().is_empty() && name != known.name {
+                        changed |= self.archive.rename_chat(&chat, &name).is_ok();
+                    }
+                    if invite != known.channel_invite {
+                        changed |= self
+                            .archive
+                            .set_channel_invite(&chat, invite.as_deref())
+                            .is_ok();
+                    }
+                    // A 0 parse must not erase a known count.
+                    if followers > 0 && known.channel_followers != Some(followers) {
+                        changed |= self
+                            .archive
+                            .set_channel_followers(&chat, followers)
+                            .is_ok();
+                    }
+                    if changed {
+                        self.emit_chat(&chat);
+                    }
+                }
+            }
+            Command::ChannelMetaDone(chat) => {
+                self.channel_meta_fetching.remove(&chat);
             }
             Command::ChannelPictures(list) => self.channel_pictures_listed(list),
             Command::SetFavorite(chat, favorite) => self.set_favorite_chat(&chat, favorite),
@@ -19454,6 +19599,17 @@ mod tests {
     }
 
     #[test]
+    fn channel_metadata_refreshes_on_open_but_not_in_a_loop() {
+        // Never read: due. Just read: not due, so reopening a channel
+        // in quick succession does not ask the server again.
+        assert!(channel_meta_due(None));
+        assert!(!channel_meta_due(Some(Duration::from_secs(0))));
+        assert!(!channel_meta_due(Some(Duration::from_secs(59))));
+        assert!(channel_meta_due(Some(Duration::from_secs(60))));
+        assert!(channel_meta_due(Some(Duration::from_secs(3600))));
+    }
+
+    #[test]
     fn only_chat_history_chunks_say_history_is_loading() {
         // INITIAL_BOOTSTRAP, FULL and RECENT are the history a new link waits for.
         for sync_type in [0, 2, 3] {
@@ -26111,6 +26267,8 @@ mod receipt_tests {
             channel_list_generation: 0,
             channel_fetching: HashSet::new(),
             channel_refreshed: HashMap::new(),
+            channel_meta_refreshed: HashMap::new(),
+            channel_meta_fetching: HashSet::new(),
             pending_older: HashMap::new(),
             pending_latest: HashMap::new(),
             latest_queue: VecDeque::new(),
