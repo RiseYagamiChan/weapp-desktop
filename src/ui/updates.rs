@@ -393,8 +393,57 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
             spoken.as_str(),
         )
     });
+    // Press-and-hold previews the newest post without opening it:
+    // no viewed mark, no receipt. A normal click still opens.
+    let hold_id = egui::Id::unique("status-hold-preview");
+    let now = ui.input(|input| input.time);
+    let mut hold = ui
+        .ctx()
+        .data(|data| data.get_temp::<(String, f64, bool)>(hold_id));
+    if response.is_pointer_button_down_on() {
+        match &hold {
+            Some((sender, _, _)) if sender == &group.sender => {}
+            _ => hold = Some((group.sender.clone(), now, false)),
+        }
+        if let Some((_, started, shown)) = &mut hold
+            && now - *started >= 0.35
+        {
+            *shown = true;
+        }
+        ui.ctx().request_repaint();
+    }
+    let previewing = matches!(&hold, Some((sender, _, true)) if sender == &group.sender)
+        && response.is_pointer_button_down_on();
     if response.clicked() {
-        actions.push(Action::OpenStatusSender(group.sender.clone()));
+        let was_preview = matches!(&hold, Some((sender, _, true)) if sender == &group.sender);
+        if !was_preview {
+            actions.push(Action::OpenStatusSender(group.sender.clone()));
+        }
+        hold = None;
+    } else if !response.is_pointer_button_down_on()
+        && matches!(&hold, Some((sender, _, _)) if sender == &group.sender)
+    {
+        hold = None;
+    }
+    ui.ctx().data_mut(|data| {
+        match hold {
+            Some(hold) => {
+                data.insert_temp(hold_id, hold);
+            }
+            None => {
+                data.remove_temp::<(String, f64, bool)>(hold_id);
+            }
+        }
+    });
+    if previewing
+        && let Some(status) = group
+            .statuses
+            .iter()
+            .filter(|status| !status.viewed)
+            .min_by_key(|status| status.timestamp)
+            .or_else(|| group.statuses.iter().max_by_key(|status| status.timestamp))
+    {
+        hold_preview(ui, &palette, locale, &name, status);
     }
     if !ui.is_rect_visible(rect) {
         return;
@@ -454,6 +503,94 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
         1,
     )
     .paint(ui, pos2(left, rect.top() + layout::LINE_TOP), line_color);
+}
+
+
+/// The press-and-hold preview: the post itself in a floating card,
+/// shown only while held. Nothing here marks it viewed or tells
+/// WhatsApp — that is the point of the preview.
+fn hold_preview(ui: &egui::Ui, palette: &Palette, locale: Locale, name: &str, status: &StatusUpdate) {
+    let screen = ui.ctx().content_rect();
+    let size = vec2(300.0_f32.min(screen.width() - 32.0), 420.0_f32.min(screen.height() - 32.0));
+    egui::Area::new(egui::Id::unique(("status-hold-card", &status.id)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.center() - size / 2.0)
+        .show(ui.ctx(), |ui| {
+            Frame::new()
+                .fill(palette.surface)
+                .corner_radius(16.0)
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(size.x - 28.0);
+                    ui.horizontal(|ui| {
+                        theme::text(ui, name.to_owned(), theme::semibold(14.0), palette.text);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            theme::icon(ui, Icon::EyeOff, 15.0, palette.secondary);
+                        });
+                    });
+                    ui.add_space(8.0);
+                    let media_height = size.y - 110.0;
+                    match &status.content {
+                        Content::Text { text, .. } => {
+                            let bg = status
+                                .background
+                                .map(background_color)
+                                .unwrap_or(palette.surface_active);
+                            let (rect, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), media_height),
+                                Sense::hover(),
+                            );
+                            ui.painter().rect_filled(rect, 10.0, bg);
+                            ui.painter().text(
+                                rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                text,
+                                theme::semibold(18.0),
+                                Color32::WHITE,
+                            );
+                        }
+                        Content::Image { media, .. } | Content::Video { media, .. } => {
+                            if let Some(path) = &media.path {
+                                ui.add(
+                                    widgets::file_image(ui, path)
+                                        .max_size(vec2(ui.available_width(), media_height)),
+                                );
+                            } else {
+                                theme::text(
+                                    ui,
+                                    status.content.summary(),
+                                    theme::regular(13.5),
+                                    palette.secondary,
+                                );
+                            }
+                            if matches!(status.content, Content::Video { .. }) {
+                                theme::text(
+                                    ui,
+                                    gettext(locale, "Video preview")
+                                    .into_owned(),
+                                    theme::regular(12.0),
+                                    palette.secondary,
+                                );
+                            }
+                        }
+                        _ => {
+                            theme::text(
+                                ui,
+                                status.content.summary(),
+                                theme::regular(13.5),
+                                palette.secondary,
+                            );
+                        }
+                    }
+                    if !matches!(status.content, Content::Text { .. })
+                        && let Some(caption) =
+                            status.caption().filter(|c| !c.trim().is_empty())
+                    {
+                        ui.add_space(6.0);
+                        theme::text(ui, caption.to_owned(), theme::regular(13.0), palette.text);
+                    }
+                });
+        });
 }
 
 /// The name a status post itself carried, cleaned up as a fallback hint
