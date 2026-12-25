@@ -2495,6 +2495,10 @@ pub struct StatusUpdate {
     /// archive; a post being filed carries none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub viewers: Vec<StatusViewer>,
+    /// Whether we liked this post with a heart, as WhatsApp's status
+    /// like sends it. Only for other people's ordinary posts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub liked: bool,
     /// Anti-delete (We-App only): the poster retracted this post, but
     /// the copy already on this device stays in the feed, marked
     /// deleted, until its 24 hours are up.
@@ -3410,6 +3414,11 @@ pub enum Action {
         id: String,
         sender: ChatId,
         text: String,
+    },
+    /// Likes somebody else's status with a heart, or takes it back.
+    LikeStatus {
+        id: String,
+        sender: ChatId,
     },
     /// Answers the ringing incoming call.
     AnswerCall,

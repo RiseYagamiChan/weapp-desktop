@@ -9570,6 +9570,7 @@ impl Worker {
             Command::DeleteStatus { id } => self.delete_status(id),
             Command::EditStatusCaption { id, caption } => self.edit_status_caption(id, caption),
             Command::ReplyToStatus { id, sender, text } => self.reply_to_status(id, sender, text),
+            Command::LikeStatus { id, sender, liked } => self.like_status(id, sender, liked),
             Command::StatusDeleteSettled { session, id, error } => {
                 if session == self.account_session {
                     self.status_delete_settled(id, error);
@@ -19127,6 +19128,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                         viewers: Vec::new(),
                         deleted: false,
                         tagged_groups: Vec::new(),
+                        liked: false,
                     },
                     raw: inner.encode_to_vec(),
                 });

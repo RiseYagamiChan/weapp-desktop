@@ -1421,7 +1421,30 @@ fn bottom_bar(
         });
         return;
     }
-    // Somebody else's post: reply in a direct message quoting it.
+    // Somebody else's post: a heart (WhatsApp's status like), then
+    // reply in a direct message quoting it.
+    if status.group.is_none() {
+        let heart_color = if status.liked {
+            egui::Color32::from_rgb(0xE0, 0x24, 0x5E)
+        } else {
+            palette.secondary
+        };
+        if theme::icon_button(
+            ui,
+            Icon::Heart,
+            20.0,
+            heart_color,
+            heart_color,
+            gettext(locale, "Like").as_ref(),
+        )
+        .clicked()
+        {
+            actions.push(Action::LikeStatus {
+                id: status.id.clone(),
+                sender: status.sender.clone(),
+            });
+        }
+    }
     let mut draft =
         viewer_state::<String>(ui.ctx(), "status-reply-draft", &status.id).unwrap_or_default();
     let send = ui
@@ -1565,20 +1588,12 @@ fn viewer_panel(
                             );
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.horizontal(|ui| {
-                                    widgets::rich_text(
-                                        ui,
-                                        &name,
-                                        theme::medium(14.0),
-                                        palette.text,
-                                    );
-                                    widgets::rich_text(
-                                        ui,
-                                        &format!("{}x dilihat", viewer.views.max(1)),
-                                        theme::medium(12.0),
-                                        palette.accent,
-                                    );
-                                });
+                                widgets::rich_text(
+                                    ui,
+                                    &name,
+                                    theme::medium(14.0),
+                                    palette.text,
+                                );
                                 widgets::rich_text(
                                     ui,
                                     &crate::util::chat_stamp(locale, viewer.at),
@@ -2375,6 +2390,7 @@ mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         }
     }
 

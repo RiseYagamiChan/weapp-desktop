@@ -791,6 +791,13 @@ pub enum Command {
         sender: ChatId,
         text: String,
     },
+    /// Likes somebody else's status with a heart (`liked`), or removes
+    /// the like. WhatsApp carries it as a reaction on the post.
+    LikeStatus {
+        id: String,
+        sender: ChatId,
+        liked: bool,
+    },
     /// Internal: a status delete settled, under `session`; `error` is why
     /// WhatsApp refused it, when it did.
     StatusDeleteSettled {

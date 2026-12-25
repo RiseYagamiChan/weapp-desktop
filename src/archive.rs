@@ -427,6 +427,8 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("statuses", "deleted", "INTEGER NOT NULL DEFAULT 0"),
     // Groups tagged in a personal status, JSON list of names.
     ("statuses", "tagged_groups", "TEXT NOT NULL DEFAULT '[]'"),
+    // Whether we liked this status post with a heart.
+    ("statuses", "liked", "INTEGER NOT NULL DEFAULT 0"),
     // The broadcast list a received message came through, for its receipts.
     ("messages", "broadcast_list", "TEXT"),
     // WhatsApp Community hierarchy metadata on group chats.
@@ -3736,7 +3738,7 @@ impl Archive {
     /// Every status update in the archive, newest first, our own carrying
     /// who has seen them.
     pub fn statuses(&self) -> Result<Vec<StatusUpdate>> {
-        let mut statuses = self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups FROM statuses ORDER BY timestamp DESC")?;
+        let mut statuses = self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups, liked FROM statuses ORDER BY timestamp DESC")?;
         let mut viewers = self.all_status_viewers()?;
         for status in &mut statuses {
             if let Some(seen_by) = viewers.remove(&status.id) {
@@ -3751,7 +3753,7 @@ impl Archive {
         let mut status = self
             .connection
             .query_row(
-                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups FROM statuses WHERE id = ?1",
+                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups, liked FROM statuses WHERE id = ?1",
                 params![id],
                 status_row,
             )
@@ -3760,6 +3762,15 @@ impl Archive {
             status.viewers = self.status_viewers(id)?;
         }
         Ok(status)
+    }
+
+    /// Records whether we liked status post `id` with a heart.
+    pub fn set_status_liked(&self, id: &str, liked: bool) -> Result<()> {
+        self.connection.execute(
+            "UPDATE statuses SET liked = ?2 WHERE id = ?1",
+            params![id, liked as i64],
+        )?;
+        Ok(())
     }
 
     /// Files one person who saw our status post `id`. A second receipt from
@@ -4274,6 +4285,7 @@ fn status_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StatusUpdate> {
         viewers: Vec::new(),
         deleted: row.get::<_, i64>(10)? != 0,
         tagged_groups: serde_json::from_str(&row.get::<_, String>(11)?).unwrap_or_default(),
+        liked: row.get::<_, i64>(12).unwrap_or(0) != 0,
     })
 }
 
@@ -8160,6 +8172,7 @@ pub(crate) mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         archive.put_status(&status).expect("stored");
         archive.mark_status_viewed("status-1").expect("viewed");
@@ -8221,6 +8234,7 @@ pub(crate) mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         archive.put_status(&status).expect("stored");
         let clip = std::path::Path::new("/cache/status-video.mp4");
@@ -8260,6 +8274,7 @@ pub(crate) mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         archive.put_status(&ours).expect("stored");
         let ada = crate::model::StatusViewer {
@@ -8322,6 +8337,7 @@ pub(crate) mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         archive.put_status(&ours).expect("stored");
         let stored = archive.status("mine").expect("read").expect("there");
@@ -8362,6 +8378,7 @@ pub(crate) mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: vec!["Keluarga".into()],
+            liked: false,
         };
         archive.put_status(&status).expect("stored");
         assert_eq!(
@@ -8400,6 +8417,7 @@ pub(crate) mod tests {
                 viewers: Vec::new(),
                 deleted: false,
                 tagged_groups: Vec::new(),
+                liked: false,
             })
             .expect("stored");
         archive.clear().expect("cleared");
@@ -8426,6 +8444,7 @@ pub(crate) mod tests {
                 viewers: Vec::new(),
                 deleted: false,
                 tagged_groups: Vec::new(),
+                liked: false,
             })
             .expect("stored");
         archive.put_lid("42", "15550000001").expect("mapped");

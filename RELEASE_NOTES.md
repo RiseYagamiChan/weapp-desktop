@@ -1,13 +1,15 @@
-# We-App v0.24.46
+# We-App v0.24.47
 
 ## Yang baru
-- Jumlah pengikut saluran sekarang diperbarui saat saluran dibuka, jadi pengikut baru langsung kelihatan tanpa harus menutup dan membuka lagi aplikasi.
+- Status orang lain sekarang bisa disukai dengan tombol hati, seperti di WhatsApp. Ketuk lagi untuk membatalkannya.
+- Gambar dari clipboard sekarang bisa ditempel langsung di pembuat status dengan Ctrl+V, lengkap dengan pratinjau dan caption sebelum diposting.
 
 ## Perbaikan
-- Membuka saluran kini sekalian membaca data saluran terbaru (jumlah pengikut, nama, dan tautan undangan), dibatasi paling sering semenit sekali per saluran supaya tetap ringan.
+- Daftar penonton status sekarang hanya menampilkan nama dan waktu, tanpa label berapa kali dilihat.
 
 ## What's new
-- A channel's follower count now refreshes when the channel opens, so new followers show up without restarting the app.
+- Other people's statuses can now be liked with a heart button, like on WhatsApp. Tap again to take it back.
+- A picture from the clipboard can now be pasted straight into the status composer with Ctrl+V, with preview and caption before posting.
 
 ## Fixes
-- Opening a channel now also reads its latest metadata (follower count, name, and invite link), at most once a minute per channel so it stays light.
+- The status viewers list now shows just name and time, without a view-count label.

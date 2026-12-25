@@ -1846,6 +1846,7 @@ fn statuses_sample(app: &mut App) {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         }
     };
     let picture = |path: Option<std::path::PathBuf>, caption: Option<&str>| {
@@ -1943,6 +1944,7 @@ fn rtl_statuses_sample(app: &mut App) {
         viewers: Vec::new(),
         deleted: false,
         tagged_groups: Vec::new(),
+        liked: false,
     };
     app.statuses.retain(|status| status.sender != SAMPLES[3].id);
     app.statuses

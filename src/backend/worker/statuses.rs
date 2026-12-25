@@ -362,6 +362,7 @@ impl Worker {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups,
+            liked: false,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store a status update: {error}");
@@ -405,6 +406,7 @@ impl Worker {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our group status update: {error}");
@@ -712,6 +714,7 @@ impl Worker {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our status update: {error}");
@@ -1125,6 +1128,7 @@ impl Worker {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our edited status update: {error}");
@@ -1153,6 +1157,41 @@ impl Worker {
     /// post lives, and carries the post itself, so the poster's phone
     /// draws it as a status reply. Filed in the chat with the poster like
     /// any message sent here.
+    /// Likes somebody else's ordinary status with a heart, or removes
+    /// the like: WhatsApp carries it as a reaction on the post, fanned
+    /// out to the poster's devices (the library's status reaction path).
+    pub(super) fn like_status(&mut self, id: String, sender: String, liked: bool) {
+        let Some(status) = self.archive.status(&id).ok().flatten() else {
+            return;
+        };
+        if status.from_me || status.deleted || status.group.is_some() {
+            return;
+        }
+        let _ = self.archive.set_status_liked(&id, liked);
+        let Some(client) = self.connected_client() else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let mut key = wa::MessageKey::default();
+        key.remote_jid = Some("status@broadcast".to_owned());
+        key.from_me = Some(false);
+        key.id = Some(id);
+        key.participant = Some(status.sender.clone());
+        let _ = sender;
+        tokio::spawn(async move {
+            let emoji = if liked { "\u{2764}\u{fe0f}" } else { "" };
+            if client
+                .send_reaction_raw(Jid::status_broadcast(), key, emoji)
+                .await
+                .is_err()
+            {
+                log::warn!("could not send a status like");
+            }
+        });
+    }
+
     pub(super) fn reply_to_status(&mut self, id: String, sender: String, text: String) {
         let text = text.trim().to_owned();
         let Some(status) = self.archive.status(&id).ok().flatten() else {
@@ -1400,6 +1439,7 @@ mod tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         };
         // Filed without its protobuf, so there is nothing to download from.
         worker.archive.put_status(&status).expect("stored");

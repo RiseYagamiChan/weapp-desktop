@@ -9119,6 +9119,18 @@ impl App {
                 self.backend
                     .send(Command::ReplyToStatus { id, sender, text });
             }
+            Action::LikeStatus { id, sender } => {
+                let liked = self
+                    .statuses
+                    .iter_mut()
+                    .find(|status| status.id == id)
+                    .map(|status| {
+                        status.liked = !status.liked;
+                        status.liked
+                    })
+                    .unwrap_or(true);
+                self.backend.send(Command::LikeStatus { id, sender, liked });
+            }
             Action::NavigateBack => self.navigate_back(ctx),
             Action::NavigateForward => self.navigate_forward(ctx),
             Action::StartChat {
@@ -14292,6 +14304,36 @@ impl App {
                     .retain(|event| !matches!(event, egui::Event::Paste(_)))
             });
         }
+        // The status composer takes a pasted picture as its post:
+        // Ctrl+V fills the picture (preview and caption are the
+        // composer's own), instead of staging it into a chat.
+        if self.status_composing && (request.attachment || request.image.is_some()) {
+            let contents = match &request.image {
+                Some(image) => match read_clipboard() {
+                    Some(files @ ClipboardPaste::Files(_)) => Some(files),
+                    _ => clipboard_paste_image(image),
+                },
+                None => read_clipboard(),
+            };
+            if let Some(contents) = contents
+                && let Some(path) = status_paste_path(contents)
+            {
+                self.status_image = Some(path);
+                ctx.data_mut(|data| data.insert_temp(frame_id, (frame, true)));
+                self.paste_keys
+                    .entry(ctx.viewport_id())
+                    .or_default()
+                    .staged();
+                ctx.input_mut(|input| {
+                    input.events.retain(|event| {
+                        !matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+                    })
+                });
+            }
+            // No picture on the clipboard: the paste event stays for
+            // the composer's text or caption field to take as text.
+            return;
+        }
         // A message or button may retain keyboard focus after clicking it.
         // Other text fields still own their clipboard input.
         let editing_text = ctx.text_edit_focused();
@@ -14944,6 +14986,38 @@ fn clipboard_html() -> Result<String, String> {
 
 /// A picture the paste shortcut carried, as the attachment strip stages
 /// it: straight-alpha RGBA, as the clipboard gave it.
+/// A pasted picture as the status composer's picture file: a copied
+/// image file is used as it is; clipboard pixels are written to a
+/// temporary PNG the composer previews and posts like a picked file.
+fn status_paste_path(contents: ClipboardPaste) -> Option<PathBuf> {
+    match contents {
+        ClipboardPaste::Files(paths) => paths.into_iter().find(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+                    )
+                })
+        }),
+        ClipboardPaste::Image {
+            width,
+            height,
+            rgba,
+        } => {
+            let image =
+                image::RgbaImage::from_raw(width as u32, height as u32, rgba)?;
+            let path = std::env::temp_dir().join(format!(
+                "weapp-status-paste-{}.png",
+                crate::util::now()
+            ));
+            image.save(&path).ok()?;
+            Some(path)
+        }
+    }
+}
+
 fn clipboard_paste_image(image: &egui::ColorImage) -> Option<ClipboardPaste> {
     let (width, height) = (image.width(), image.height());
     if width == 0 || height == 0 || image.pixels().len() != width * height {
@@ -30828,6 +30902,7 @@ mod name_tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         }];
         app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
         let shown = || Action::MarkStatusViewed {
@@ -30885,6 +30960,7 @@ mod name_tests {
             viewers: Vec::new(),
             deleted: false,
             tagged_groups: Vec::new(),
+            liked: false,
         }
     }
 
