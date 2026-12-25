@@ -3396,6 +3396,9 @@ pub enum Action {
     FetchStatusVideo {
         id: String,
     },
+    /// Press-and-hold stealth preview of a status post: Some(id) while
+    /// held, None on release. Never marks the post viewed.
+    HoldStatusPreview(Option<String>),
     /// Deletes our own status post for everyone (a protocol revoke).
     DeleteStatus {
         id: String,

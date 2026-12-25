@@ -519,7 +519,13 @@ pub(crate) struct AccountWindowUi {
 
 impl Default for AccountWindowUi {
     fn default() -> Self {
-        Self { page: Page::Chats, label_filter: None, info: None, dialog: None, picker: None }
+        Self {
+            page: Page::Chats,
+            label_filter: None,
+            info: None,
+            dialog: None,
+            picker: None,
+        }
     }
 }
 
@@ -793,6 +799,8 @@ pub struct App {
     /// the viewer stays on it: leaving the post stops its video, and a post
     /// starts on its own only once per visit, not again when it ends.
     pub(crate) video_status: Option<String>,
+    /// Status post in the press-and-hold stealth preview, while held.
+    pub(crate) status_hold_preview: Option<String>,
     /// Video to play once its download finishes.
     video_wanted: Option<(ChatId, String)>,
     /// The replied message the keys asked to go to while it was not loaded:
@@ -1895,6 +1903,7 @@ impl App {
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
             video_status: None,
+            status_hold_preview: None,
             video_wanted: None,
             pending_follow: None,
             voice_chat: None,
@@ -2200,8 +2209,10 @@ impl App {
                 Action::SwitchAccount(next) => {
                     if next == self.account().id {
                         self.close_account_window(&frame.id);
-                    } else if let Some(slot) =
-                        self.account_windows.iter_mut().find(|open| **open == frame.id)
+                    } else if let Some(slot) = self
+                        .account_windows
+                        .iter_mut()
+                        .find(|open| **open == frame.id)
                     {
                         *slot = next;
                     }
@@ -2215,7 +2226,9 @@ impl App {
                     self.actions
                         .push(Action::ShowDialog(crate::model::Dialog::ConfirmUnlink));
                 }
-                other => self.deferred_account_actions.push((frame.id.clone(), other)),
+                other => self
+                    .deferred_account_actions
+                    .push((frame.id.clone(), other)),
             }
         }
     }
@@ -3502,7 +3515,8 @@ impl App {
     fn showing_status(&self, id: &str) -> bool {
         self.page == Page::Updates
             && !self.status_composing
-            && self.shown_status_id().as_deref() == Some(id)
+            && (self.shown_status_id().as_deref() == Some(id)
+                || self.status_hold_preview.as_deref() == Some(id))
     }
 
     /// Whether the person sees the Updates viewer now: the account is on
@@ -8381,11 +8395,15 @@ impl App {
                 self.last_update_check = Some(now);
                 self.backend.send(Command::CheckForUpdates);
             }
-            let wait = self.last_update_check.map_or(
-                Duration::from_secs(30),
-                |at| crate::updates::CHECK_INTERVAL.saturating_sub(at.elapsed()),
+            let wait = self
+                .last_update_check
+                .map_or(Duration::from_secs(30), |at| {
+                    crate::updates::CHECK_INTERVAL.saturating_sub(at.elapsed())
+                });
+            ctx.request_repaint_after(
+                wait.min(Duration::from_secs(60))
+                    .max(Duration::from_secs(1)),
             );
-            ctx.request_repaint_after(wait.min(Duration::from_secs(60)).max(Duration::from_secs(1)));
         }
         self.maybe_download_update();
         if self.settings_dirty && self.last_settings_save.elapsed() > SETTINGS_SAVE_DELAY {
@@ -8824,9 +8842,9 @@ impl App {
             return;
         };
         let reply_send = match &action {
-            Action::SendText { chat, quoting, .. } | Action::SendLocation { chat, quoting, .. } | Action::SendContact { chat, quoting, .. } => {
-                Some((chat.as_str(), quoting.as_ref()))
-            }
+            Action::SendText { chat, quoting, .. }
+            | Action::SendLocation { chat, quoting, .. }
+            | Action::SendContact { chat, quoting, .. } => Some((chat.as_str(), quoting.as_ref())),
             Action::SendPending { chat, .. } => Some((chat.as_str(), self.reply_to.as_ref())),
             Action::SendGif(_) | Action::SendSticker(_) | Action::MakeSticker { send: true } => {
                 self.open_chat
@@ -9087,6 +9105,19 @@ impl App {
             Action::FetchStatusVideo { id } => {
                 if self.status_videos_asked.insert(id.clone()) {
                     self.backend.send(Command::FetchStatusMedia { id });
+                }
+            }
+            Action::HoldStatusPreview(id) => {
+                if id.is_none()
+                    && let Some(held) = self.status_hold_preview.take()
+                    && self.video_status.as_deref() == Some(held.as_str())
+                {
+                    self.video_status = None;
+                    if self.video.message() == Some(held.as_str()) {
+                        self.video.stop();
+                    }
+                } else {
+                    self.status_hold_preview = id;
                 }
             }
             Action::MarkStatusViewed { id, sender } => {
@@ -15006,12 +15037,9 @@ fn status_paste_path(contents: ClipboardPaste) -> Option<PathBuf> {
             height,
             rgba,
         } => {
-            let image =
-                image::RgbaImage::from_raw(width as u32, height as u32, rgba)?;
-            let path = std::env::temp_dir().join(format!(
-                "weapp-status-paste-{}.png",
-                crate::util::now()
-            ));
+            let image = image::RgbaImage::from_raw(width as u32, height as u32, rgba)?;
+            let path =
+                std::env::temp_dir().join(format!("weapp-status-paste-{}.png", crate::util::now()));
             image.save(&path).ok()?;
             Some(path)
         }

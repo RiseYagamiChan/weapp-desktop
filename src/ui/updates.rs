@@ -393,57 +393,72 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
             spoken.as_str(),
         )
     });
-    // Press-and-hold previews the newest post without opening it:
-    // no viewed mark, no receipt. A normal click still opens.
+    // Press-and-hold opens the stealth preview: hold until it appears,
+    // then release — it stays open to browse all of this person's posts
+    // with no viewed mark and no receipt. A normal click still opens.
     let hold_id = egui::Id::unique("status-hold-preview");
     let now = ui.input(|input| input.time);
+    let primary_down = ui.input(|input| input.pointer.primary_down());
     let mut hold = ui
         .ctx()
         .data(|data| data.get_temp::<(String, f64, bool)>(hold_id));
-    if response.is_pointer_button_down_on() {
-        match &hold {
-            Some((sender, _, _)) if sender == &group.sender => {}
-            _ => hold = Some((group.sender.clone(), now, false)),
-        }
-        if let Some((_, started, shown)) = &mut hold
-            && now - *started >= 0.35
+    let mine = matches!(&hold, Some((sender, _, _)) if sender == &group.sender);
+    if primary_down
+        && response.is_pointer_button_down_on()
+        && !mine
+        && app.status_hold_preview.is_none()
+    {
+        hold = Some((group.sender.clone(), now, false));
+    }
+    if primary_down
+        && let Some((sender, started, shown)) = &mut hold
+        && sender == &group.sender
+        && now - *started >= 0.35
+    {
+        *shown = true;
+    }
+    let triggered = matches!(&hold, Some((sender, _, true)) if sender == &group.sender);
+    if triggered && app.status_hold_preview.is_none() {
+        let mut sorted: Vec<&StatusUpdate> = group.statuses.iter().collect();
+        sorted.sort_by_key(|status| status.timestamp);
+        if let Some(first) = sorted
+            .iter()
+            .find(|status| !status.viewed)
+            .or_else(|| sorted.first())
         {
-            *shown = true;
+            actions.push(Action::HoldStatusPreview(Some(first.id.clone())));
         }
+    }
+    if primary_down && mine {
         ui.ctx().request_repaint();
     }
-    let previewing = matches!(&hold, Some((sender, _, true)) if sender == &group.sender)
-        && response.is_pointer_button_down_on();
     if response.clicked() {
-        let was_preview = matches!(&hold, Some((sender, _, true)) if sender == &group.sender);
-        if !was_preview {
+        if !triggered && app.status_hold_preview.is_none() {
             actions.push(Action::OpenStatusSender(group.sender.clone()));
         }
-        hold = None;
-    } else if !response.is_pointer_button_down_on()
-        && matches!(&hold, Some((sender, _, _)) if sender == &group.sender)
-    {
+        if mine {
+            hold = None;
+        }
+    } else if !primary_down && mine {
         hold = None;
     }
-    ui.ctx().data_mut(|data| {
-        match hold {
-            Some(hold) => {
-                data.insert_temp(hold_id, hold);
-            }
-            None => {
-                data.remove_temp::<(String, f64, bool)>(hold_id);
-            }
+    ui.ctx().data_mut(|data| match hold {
+        Some(hold) => {
+            data.insert_temp(hold_id, hold);
+        }
+        None => {
+            data.remove_temp::<(String, f64, bool)>(hold_id);
         }
     });
-    if previewing
-        && let Some(status) = group
-            .statuses
-            .iter()
-            .filter(|status| !status.viewed)
-            .min_by_key(|status| status.timestamp)
-            .or_else(|| group.statuses.iter().max_by_key(|status| status.timestamp))
+    // The open preview for this person (stays after release).
+    if let Some(held_id) = app.status_hold_preview.clone()
+        && group.statuses.iter().any(|status| status.id == held_id)
     {
-        hold_preview(ui, &palette, locale, &name, status);
+        let mut sorted: Vec<StatusUpdate> = group.statuses.clone();
+        sorted.sort_by_key(|status| status.timestamp);
+        if let Some(index) = sorted.iter().position(|status| status.id == held_id) {
+            hold_preview(app, ui, &palette, locale, &name, &sorted, index, actions);
+        }
     }
     if !ui.is_rect_visible(rect) {
         return;
@@ -505,15 +520,44 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
     .paint(ui, pos2(left, rect.top() + layout::LINE_TOP), line_color);
 }
 
-
-/// The press-and-hold preview: the post itself in a floating card,
-/// shown only while held. Nothing here marks it viewed or tells
-/// WhatsApp — that is the point of the preview.
-fn hold_preview(ui: &egui::Ui, palette: &Palette, locale: Locale, name: &str, status: &StatusUpdate) {
+/// The stealth preview card: opened by press-and-hold, stays open after
+/// release to browse all of the person's posts. Nothing here marks a
+/// post viewed or tells WhatsApp — that is the point of the preview.
+/// Close with the X, Esc, or a click outside the card.
+fn hold_preview(
+    app: &App,
+    ui: &egui::Ui,
+    palette: &Palette,
+    locale: Locale,
+    name: &str,
+    statuses: &[StatusUpdate],
+    index: usize,
+    actions: &mut Vec<Action>,
+) {
+    let status = &statuses[index];
     let screen = ui.ctx().content_rect();
-    let size = vec2(300.0_f32.min(screen.width() - 32.0), 420.0_f32.min(screen.height() - 32.0));
-    egui::Area::new(egui::Id::unique(("status-hold-card", &status.id)))
+    if ui.input(|input| input.key_pressed(Key::Escape)) {
+        actions.push(Action::HoldStatusPreview(None));
+        return;
+    }
+    // Dim backdrop; a click on it (outside the card) closes.
+    egui::Area::new(egui::Id::unique("status-hold-backdrop"))
         .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ui.ctx(), |ui| {
+            let (rect, response) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter()
+                .rect_filled(rect, 0.0, Color32::from_black_alpha(160));
+            if response.clicked() {
+                actions.push(Action::HoldStatusPreview(None));
+            }
+        });
+    let size = vec2(
+        340.0_f32.min(screen.width() - 32.0),
+        520.0_f32.min(screen.height() - 32.0),
+    );
+    egui::Area::new(egui::Id::unique(("status-hold-card", &status.id)))
+        .order(egui::Order::Tooltip)
         .fixed_pos(screen.center() - size / 2.0)
         .show(ui.ctx(), |ui| {
             Frame::new()
@@ -522,14 +566,35 @@ fn hold_preview(ui: &egui::Ui, palette: &Palette, locale: Locale, name: &str, st
                 .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
                     ui.set_width(size.x - 28.0);
+                    // Progress segments, one per post.
+                    progress(ui, palette, statuses.len(), index);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         theme::text(ui, name.to_owned(), theme::semibold(14.0), palette.text);
+                        theme::icon(ui, Icon::EyeOff, 15.0, palette.secondary);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            theme::icon(ui, Icon::EyeOff, 15.0, palette.secondary);
+                            if theme::icon_button(
+                                ui,
+                                Icon::X,
+                                16.0,
+                                palette.secondary,
+                                palette.text,
+                                gettext(locale, "Close").as_ref(),
+                            )
+                            .clicked()
+                            {
+                                actions.push(Action::HoldStatusPreview(None));
+                            }
+                            theme::text(
+                                ui,
+                                format!("{} / {}", index + 1, statuses.len()),
+                                theme::regular(12.0),
+                                palette.secondary,
+                            );
                         });
                     });
                     ui.add_space(8.0);
-                    let media_height = size.y - 110.0;
+                    let media_height = size.y - 150.0;
                     match &status.content {
                         Content::Text { text, .. } => {
                             let bg = status
@@ -549,7 +614,7 @@ fn hold_preview(ui: &egui::Ui, palette: &Palette, locale: Locale, name: &str, st
                                 Color32::WHITE,
                             );
                         }
-                        Content::Image { media, .. } | Content::Video { media, .. } => {
+                        Content::Image { media, .. } => {
                             if let Some(path) = &media.path {
                                 ui.add(
                                     widgets::file_image(ui, path)
@@ -563,14 +628,84 @@ fn hold_preview(ui: &egui::Ui, palette: &Palette, locale: Locale, name: &str, st
                                     palette.secondary,
                                 );
                             }
-                            if matches!(status.content, Content::Video { .. }) {
-                                theme::text(
-                                    ui,
-                                    gettext(locale, "Video preview")
-                                    .into_owned(),
-                                    theme::regular(12.0),
-                                    palette.secondary,
-                                );
+                        }
+                        Content::Video { media, .. } => {
+                            let path = media.path.as_deref().filter(|path| path.is_file());
+                            let (rect, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), media_height),
+                                Sense::hover(),
+                            );
+                            match path {
+                                Some(path) => {
+                                    if app.video_status.as_deref() != Some(status.id.as_str()) {
+                                        actions.push(Action::PlayVideo {
+                                            message: status.id.clone(),
+                                            path: path.to_owned(),
+                                        });
+                                    }
+                                    app.video.saw(&status.id);
+                                    let playing = app.video.status(&status.id);
+                                    match playing.as_ref().and_then(|p| p.frame.clone()) {
+                                        Some(frame) => {
+                                            let shape = frame.resolution_vec2();
+                                            let scale = (rect.width() / shape.x.max(1.0))
+                                                .min(rect.height() / shape.y.max(1.0));
+                                            let draw = Rect::from_center_size(
+                                                rect.center(),
+                                                shape * scale,
+                                            );
+                                            ui.painter().image(
+                                                frame.id(),
+                                                draw,
+                                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                                Color32::WHITE,
+                                            );
+                                        }
+                                        None => {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                10.0,
+                                                palette.surface_active,
+                                            );
+                                            theme::paint_spinner(
+                                                ui,
+                                                Rect::from_center_size(
+                                                    rect.center(),
+                                                    Vec2::splat(48.0),
+                                                ),
+                                                22.0,
+                                                palette.text,
+                                            );
+                                        }
+                                    }
+                                    if let Some(playing) = &playing {
+                                        let bar = Rect::from_min_size(
+                                            pos2(rect.left(), rect.bottom() - 4.0),
+                                            vec2(rect.width(), 4.0),
+                                        );
+                                        ui.painter().rect_filled(bar, 2.0, palette.outline);
+                                        let filled = Rect::from_min_size(
+                                            bar.min,
+                                            vec2(bar.width() * playing.fraction(), 4.0),
+                                        );
+                                        ui.painter().rect_filled(filled, 2.0, palette.accent);
+                                    }
+                                    ui.ctx().request_repaint();
+                                }
+                                None => {
+                                    if !status.download_failed {
+                                        actions.push(Action::FetchStatusVideo {
+                                            id: status.id.clone(),
+                                        });
+                                    }
+                                    ui.painter().rect_filled(rect, 10.0, palette.surface_active);
+                                    theme::paint_spinner(
+                                        ui,
+                                        Rect::from_center_size(rect.center(), Vec2::splat(48.0)),
+                                        22.0,
+                                        palette.text,
+                                    );
+                                }
                             }
                         }
                         _ => {
@@ -583,12 +718,38 @@ fn hold_preview(ui: &egui::Ui, palette: &Palette, locale: Locale, name: &str, st
                         }
                     }
                     if !matches!(status.content, Content::Text { .. })
-                        && let Some(caption) =
-                            status.caption().filter(|c| !c.trim().is_empty())
+                        && let Some(caption) = status.caption().filter(|c| !c.trim().is_empty())
                     {
                         ui.add_space(6.0);
                         theme::text(ui, caption.to_owned(), theme::regular(13.0), palette.text);
                     }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                index > 0,
+                                egui::Button::new(gettext(locale, "Previous").as_ref()),
+                            )
+                            .clicked()
+                        {
+                            actions.push(Action::HoldStatusPreview(Some(
+                                statuses[index - 1].id.clone(),
+                            )));
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .add_enabled(
+                                    index + 1 < statuses.len(),
+                                    egui::Button::new(gettext(locale, "Next").as_ref()),
+                                )
+                                .clicked()
+                            {
+                                actions.push(Action::HoldStatusPreview(Some(
+                                    statuses[index + 1].id.clone(),
+                                )));
+                            }
+                        });
+                    });
                 });
         });
 }
@@ -1725,12 +1886,7 @@ fn viewer_panel(
                             );
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                widgets::rich_text(
-                                    ui,
-                                    &name,
-                                    theme::medium(14.0),
-                                    palette.text,
-                                );
+                                widgets::rich_text(ui, &name, theme::medium(14.0), palette.text);
                                 widgets::rich_text(
                                     ui,
                                     &crate::util::chat_stamp(locale, viewer.at),

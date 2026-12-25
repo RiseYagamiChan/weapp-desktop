@@ -1,13 +1,13 @@
-# We-App v0.24.49
+# We-App v0.24.50
 
 ## Yang baru
-- Tekan dan tahan status di daftar untuk melihat pratinjaunya tanpa ketahuan: tidak ditandai sudah dilihat dan tidak ada tanda terima yang terkirim. Lepas untuk menutup, klik biasa tetap membuka seperti sebelumnya.
+- Pratinjau status diam-diam sekarang tetap terbuka setelah mouse dilepas: tekan dan tahan status sampai pratinjaunya muncul, lalu lepas dan lihat semua status orang itu dengan tombol Sebelumnya/Berikutnya, tanpa ketahuan. Tutup dengan tombol X, Esc, atau klik di luar kartu.
 
 ## Perbaikan
-- Pratinjau tahan menampilkan foto, teks, dan video status dalam kartu melayang yang rapi, lengkap dengan caption-nya.
+- Video di pratinjau status sekarang jalan otomatis dengan suara dan garis kemajuannya, bukan cuma gambar sampul. Status teks juga tidak lagi tertutup sendiri sebentar setelah dibuka.
 
 ## What's new
-- Press and hold a status in the list to preview it stealthily: it is not marked viewed and no receipt is sent. Release to close; a normal click still opens it as before.
+- The stealth status preview now stays open after you release the mouse: press and hold a status until the preview appears, then release and browse all of that person's posts with Previous/Next, unseen. Close with the X, Esc, or a click outside the card.
 
 ## Fixes
-- The hold preview shows the status photo, text, and video in a tidy floating card, caption included.
+- Videos in the status preview now play automatically with sound and a progress bar instead of showing only a thumbnail. Text statuses no longer close by themselves a moment after opening.
