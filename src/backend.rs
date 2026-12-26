@@ -733,6 +733,12 @@ pub enum Command {
         path: PathBuf,
         caption: Option<String>,
     },
+    SendStatusVideo {
+        attempt: u64,
+        path: PathBuf,
+        caption: Option<String>,
+        seconds: u32,
+    },
     /// Picks a picture for a status post with the desktop picker; `token`
     /// comes back with the answer, so a late pick cannot fill a newer draft.
     PickStatusImage {

@@ -3765,6 +3765,9 @@ pub enum Action {
         files: Vec<(PathBuf, String)>,
     },
     OpenUrl(String),
+    InstantView(String),
+    DownloadStatus(String),
+    RepostStatus(String),
     /// Opens a link the phishing warning already showed.
     OpenUrlAnyway(String),
     /// Joins a call link once its confirmation is accepted.

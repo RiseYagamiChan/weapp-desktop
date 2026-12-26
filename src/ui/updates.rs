@@ -725,6 +725,20 @@ fn hold_preview(
                     }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
+                        if ui.button("Repost").clicked() {
+                            actions.push(Action::RepostStatus(status.id.clone()));
+                        }
+                        if ui.button("Download").clicked() {
+                            actions.push(Action::DownloadStatus(status.id.clone()));
+                        }
+                        if let Some(url) = status.caption().and_then(crate::instant_view::find_url) {
+                            let is_video = crate::video_link::embed_url(&url).is_some();
+                            if ui.button(if is_video { "▶ Putar" } else { "⚡ INSTANT VIEW" }).clicked() {
+                                actions.push(if is_video { Action::OpenUrl(url) } else { Action::InstantView(url) });
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         if ui
                             .add_enabled(
                                 index > 0,
@@ -1629,6 +1643,22 @@ fn bottom_bar(
             palette.dim,
         );
         return;
+    }
+    if !status.from_me && theme::icon_button(ui, Icon::Forward, 18.0, palette.secondary, palette.text, "Repost status").clicked() {
+        actions.push(Action::RepostStatus(status.id.clone()));
+    }
+    if theme::icon_button(ui, Icon::Download, 18.0, palette.secondary, palette.text, "Download status").clicked() {
+        actions.push(Action::DownloadStatus(status.id.clone()));
+    }
+    if let Some(url) = status.caption().and_then(crate::instant_view::find_url) {
+        let label = if crate::video_link::embed_url(&url).is_some() { "▶ Putar" } else { "⚡ INSTANT VIEW" };
+        if ui.button(label).clicked() {
+            if crate::video_link::embed_url(&url).is_some() {
+                actions.push(Action::OpenUrl(url));
+            } else {
+                actions.push(Action::InstantView(url));
+            }
+        }
     }
     if status.from_me {
         // A group status has no broadcast read receipts, so it has no

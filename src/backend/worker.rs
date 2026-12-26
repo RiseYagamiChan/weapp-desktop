@@ -161,7 +161,6 @@ fn channel_deleted_posts(
     deleted
 }
 
-
 /// Whether a channel's metadata may be read again: never read, or the
 /// last read is at least a minute old.
 fn channel_meta_due(elapsed: Option<Duration>) -> bool {
@@ -8727,9 +8726,8 @@ impl Worker {
     /// the value from the last reconnect (new followers never showed).
     /// At most once a minute per channel, one read in flight.
     fn refresh_channel_metadata(&mut self, chat: &ChatId) {
-        if !channel_meta_due(
-            self.channel_meta_refreshed.get(chat).map(Instant::elapsed),
-        ) || self.channel_meta_fetching.contains(chat)
+        if !channel_meta_due(self.channel_meta_refreshed.get(chat).map(Instant::elapsed))
+            || self.channel_meta_fetching.contains(chat)
         {
             return;
         }
@@ -8753,9 +8751,7 @@ impl Worker {
                     // The library reads subscribers_count as 0 when the
                     // server sends it as a number (our own channel);
                     // re-read the raw response, like the list query.
-                    followers = fetch_channel_count_raw(&client, &chat)
-                        .await
-                        .unwrap_or(0);
+                    followers = fetch_channel_count_raw(&client, &chat).await.unwrap_or(0);
                 }
                 let _ = commands.send(Command::ChannelMeta {
                     chat: chat.clone(),
@@ -9574,6 +9570,12 @@ impl Worker {
                 path,
                 caption,
             } => self.send_status_image(attempt, path, caption),
+            Command::SendStatusVideo {
+                attempt,
+                path,
+                caption,
+                seconds,
+            } => self.send_status_video(attempt, path, caption, seconds),
             Command::PickStatusImage { token } => self.pick_status_image(token),
             Command::MarkStatusViewed {
                 id,
@@ -11610,10 +11612,7 @@ impl Worker {
                     }
                     // A 0 parse must not erase a known count.
                     if followers > 0 && known.channel_followers != Some(followers) {
-                        changed |= self
-                            .archive
-                            .set_channel_followers(&chat, followers)
-                            .is_ok();
+                        changed |= self.archive.set_channel_followers(&chat, followers).is_ok();
                     }
                     if changed {
                         self.emit_chat(&chat);
@@ -13389,10 +13388,14 @@ impl Worker {
         let jobs: Vec<_> = messages
             .iter()
             .filter_map(|message| {
-                self.forward_job(&from_chat, message, &to_chat)
-                    .map(|(id, message, expiration, media)| {
-                        (id, (to_chat.clone(), jid.clone(), message, expiration, media))
-                    })
+                self.forward_job(&from_chat, message, &to_chat).map(
+                    |(id, message, expiration, media)| {
+                        (
+                            id,
+                            (to_chat.clone(), jid.clone(), message, expiration, media),
+                        )
+                    },
+                )
             })
             .collect();
         if jobs.is_empty() {
@@ -13645,9 +13648,8 @@ impl Worker {
                 info.server_message_id = row
                     .history_order
                     .and_then(|order| i32::try_from(order).ok());
-                info.content_type = Some(
-                    wa::context_info::forwarded_newsletter_message_info::ContentType::UPDATE,
-                );
+                info.content_type =
+                    Some(wa::context_info::forwarded_newsletter_message_info::ContentType::UPDATE);
                 info
             });
             message.set_context_info(context);
@@ -16524,8 +16526,10 @@ fn merge_forward_media(rebuilt: &mut wa::Message, original: &wa::Message, captio
     if let Some(document) = rebuilt.document_message.as_option_mut() {
         document.caption = caption.map(str::to_owned);
         if let Some(from) = original.document_message.as_option() {
-            document.jpeg_thumbnail =
-                from.jpeg_thumbnail.clone().or(document.jpeg_thumbnail.take());
+            document.jpeg_thumbnail = from
+                .jpeg_thumbnail
+                .clone()
+                .or(document.jpeg_thumbnail.take());
             document.file_name = from.file_name.clone().or(document.file_name.take());
             document.title = from.title.clone().or(document.title.take());
             document.page_count = from.page_count.or(document.page_count);
@@ -17052,11 +17056,7 @@ fn contact_vcard(name: &str, phone: &str) -> String {
     )
 }
 
-fn outgoing_contact(
-    name: &str,
-    vcard: &str,
-    context: Option<wa::ContextInfo>,
-) -> wa::Message {
+fn outgoing_contact(name: &str, vcard: &str, context: Option<wa::ContextInfo>) -> wa::Message {
     let mut message = wa::Message::default();
     let mut contact = wa::message::ContactMessage::default();
     contact.display_name = Some(name.to_owned());
@@ -26114,7 +26114,15 @@ mod receipt_tests {
             let chat = Chat::new(PEER.to_owned(), "Fixture".to_owned());
             worker.archive.upsert_chat(&chat).unwrap();
             let mut queue = ForwardQueue::new();
-            let payload = || (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None, None);
+            let payload = || {
+                (
+                    PEER.to_owned(),
+                    Jid::pn(PEER),
+                    wa::Message::default(),
+                    None,
+                    None,
+                )
+            };
             queue
                 .push(vec![
                     ("running".to_owned(), payload()),
@@ -26165,7 +26173,13 @@ mod receipt_tests {
             .push(vec![
                 (
                     "running".to_owned(),
-                    (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None, None),
+                    (
+                        PEER.to_owned(),
+                        Jid::pn(PEER),
+                        wa::Message::default(),
+                        None,
+                        None,
+                    ),
                 ),
                 (
                     "blocked".to_owned(),
@@ -26189,7 +26203,13 @@ mod receipt_tests {
                 ),
                 (
                     "allowed".to_owned(),
-                    (PEER.to_owned(), Jid::pn(PEER), wa::Message::default(), None, None),
+                    (
+                        PEER.to_owned(),
+                        Jid::pn(PEER),
+                        wa::Message::default(),
+                        None,
+                        None,
+                    ),
                 ),
             ])
             .unwrap();
@@ -26317,11 +26337,23 @@ mod receipt_tests {
             .push(vec![
                 (
                     "a".to_owned(),
-                    (to_chat.clone(), jid.clone(), wa::Message::default(), None, None),
+                    (
+                        to_chat.clone(),
+                        jid.clone(),
+                        wa::Message::default(),
+                        None,
+                        None,
+                    ),
                 ),
                 (
                     "b".to_owned(),
-                    (to_chat.clone(), jid.clone(), wa::Message::default(), None, None),
+                    (
+                        to_chat.clone(),
+                        jid.clone(),
+                        wa::Message::default(),
+                        None,
+                        None,
+                    ),
                 ),
             ])
             .expect("the first job of the batch");

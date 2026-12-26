@@ -1120,6 +1120,7 @@ fastframe_icons::icons! {
         Contact => "contact",
         Copy => lucide "copy",
         Download => "download",
+        Zap => "zap",
         Timer => "timer",
         Ellipsis => lucide "ellipsis",
         Eraser => "eraser",

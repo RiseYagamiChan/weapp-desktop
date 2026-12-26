@@ -134,6 +134,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     update::show(app, ctx);
     picker::show(app, ctx);
     dialogs::show(app, ctx);
+    crate::instant_view::show(app, ctx);
+    crate::instant_view::repost_show(app, ctx);
     image_preview::show(app, ctx);
     pdf_viewer::show(app, ctx);
     sheet_viewer::show(app, ctx);

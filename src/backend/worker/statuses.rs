@@ -119,7 +119,6 @@ impl Worker {
         self.emit(Event::Statuses(statuses));
     }
 
-
     /// The group gets a notice when someone mentions it in their
     /// status; the status itself may carry no group mention we can
     /// read. Tag that sender's status near the notice (or remember
@@ -342,7 +341,8 @@ impl Worker {
         };
         let mut tagged_groups = tagged_groups;
         if group.is_none() {
-            for name in self.pending_group_mentions(&sender, info.timestamp.as_secs().max(0) as u64) {
+            for name in self.pending_group_mentions(&sender, info.timestamp.as_secs().max(0) as u64)
+            {
                 if !tagged_groups.contains(&name) {
                     tagged_groups.push(name);
                 }
@@ -682,6 +682,68 @@ impl Worker {
                         background: None,
                     }
                 }
+                Err(error) => Command::StatusFailed {
+                    session,
+                    attempt,
+                    error,
+                },
+            };
+            let _ = commands.send(command);
+        });
+    }
+
+
+    pub(super) fn send_status_video(
+        &mut self,
+        attempt: u64,
+        path: PathBuf,
+        caption: Option<String>,
+        seconds: u32,
+    ) {
+        let Some((client, recipients, privacy)) = self.status_send_target(attempt) else {
+            return;
+        };
+        let options = whatsapp_rust::StatusSendOptions::default().with_privacy(privacy);
+        let session = self.account_session;
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            let send = async {
+                let data = tokio::fs::read(&path)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let upload = client
+                    .upload(data, MediaType::Video, UploadOptions::default())
+                    .await
+                    .map_err(|error| error.to_string())?;
+                client
+                    .status()
+                    .send_video(upload, Vec::new(), seconds, caption.as_deref(), &recipients, options)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            .await;
+            let command = match send {
+                Ok(sent) => Command::StatusPosted {
+                    session,
+                    attempt,
+                    id: sent.message_id.to_string(),
+                    content: Content::Video {
+                        caption,
+                        media: Media {
+                            mime: "video/mp4".to_owned(),
+                            size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                            width: None,
+                            height: None,
+                            album: None,
+                            path: Some(path),
+                            state: Default::default(),
+                        },
+                        seconds: Some(seconds),
+                        gif: false,
+                        note: false,
+                    },
+                    background: None,
+                },
                 Err(error) => Command::StatusFailed {
                     session,
                     attempt,

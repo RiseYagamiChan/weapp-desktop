@@ -607,6 +607,8 @@ pub struct App {
     pub pdf_results: Option<(String, Vec<crate::pdf::Found>)>,
     /// A PDF open in the in-app viewer, over the chat.
     pub pdf_viewer: Option<crate::pdf::Viewer>,
+    pub instant_view: Option<crate::instant_view::Viewer>,
+    pub repost_status: Option<(String, String)>,
     /// A spreadsheet open in the in-app table viewer, over the chat.
     pub sheet_viewer: Option<crate::spreadsheet::Viewer>,
     /// Keyboard-highlighted member in the mention suggestions.
@@ -1813,6 +1815,8 @@ impl App {
             pdf_selected: 0,
             pdf_results: None,
             pdf_viewer: None,
+            instant_view: None,
+            repost_status: None,
             sheet_viewer: None,
             reply_to: None,
             editing: None,
@@ -9918,7 +9922,13 @@ impl App {
                 } else if let Some(url) = crate::safety::external_url(&url) {
                     let reasons = crate::safety::phishing_reasons(&url);
                     if reasons.is_empty() {
-                        ctx.open_url(egui::OpenUrl::new_tab(url));
+                        if let Some(embed) = crate::video_link::embed_url(&url) {
+                            if !crate::video_link::play_in_app(&embed) {
+                                ctx.open_url(egui::OpenUrl::new_tab(url));
+                            }
+                        } else {
+                            ctx.open_url(egui::OpenUrl::new_tab(url));
+                        }
                     } else {
                         self.dialog = Some(Dialog::PhishingWarning { url, reasons });
                     }
@@ -9938,6 +9948,21 @@ impl App {
                     self.dialog = None;
                 }
                 self.join_call_link(token, video);
+            }
+            Action::InstantView(url) => {
+                self.instant_view = Some(crate::instant_view::Viewer::open(url));
+            }
+            Action::DownloadStatus(id) => self.download_status(&id),
+            Action::RepostStatus(id) => {
+                if let Some(status) = self.statuses.iter().find(|s| s.id == id) {
+                    let caption = match status.caption() {
+                        Some(c) if !c.trim().is_empty() => {
+                            format!("{c}\n\nRepost dari {}", status.display_name())
+                        }
+                        _ => format!("Repost dari {}", status.display_name()),
+                    };
+                    self.repost_status = Some((id, caption));
+                }
             }
             Action::OpenUrlAnyway(url) => {
                 self.dialog = None;
@@ -12503,6 +12528,105 @@ impl App {
             if let Some(folder) = path.parent() {
                 self.actions.push(Action::OpenFolder(folder.to_owned()));
             }
+        }
+    }
+
+
+    /// Save another person's status (photo/video file, or text as .txt)
+    /// into the download folder.
+    fn download_status(&mut self, id: &str) {
+        let Some(status) = self.statuses.iter().find(|s| s.id == id).cloned() else {
+            return;
+        };
+        let folder = self
+            .settings
+            .download_folder
+            .clone()
+            .or_else(|| directories::UserDirs::new().and_then(|u| u.download_dir().map(|p| p.to_path_buf())))
+            .unwrap_or_else(|| self.dirs.cache.clone());
+        let _ = std::fs::create_dir_all(&folder);
+        let sender: String = status
+            .display_name()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
+            .collect();
+        let stamp = status.timestamp;
+        let result: std::io::Result<std::path::PathBuf> = (|| {
+            match status.content.effective() {
+                crate::model::Content::Image { media, .. }
+                | crate::model::Content::Video { media, .. } => {
+                    let source = media
+                        .path
+                        .as_deref()
+                        .filter(|p| p.is_file())
+                        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "media"))?;
+                    let ext = source
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("bin")
+                        .to_owned();
+                    let target = folder.join(format!("status-{sender}-{stamp}.{ext}"));
+                    std::fs::copy(source, &target)?;
+                    Ok(target)
+                }
+                crate::model::Content::Text { text, .. } => {
+                    let target = folder.join(format!("status-{sender}-{stamp}.txt"));
+                    std::fs::write(&target, text)?;
+                    Ok(target)
+                }
+                _ => Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "kind")),
+            }
+        })();
+        match result {
+            Ok(path) => self.toast(format!("Status tersimpan: {}", path.display())),
+            Err(_) => self.toast_error("Status belum bisa disimpan, medianya mungkin belum terunduh."),
+        }
+    }
+
+
+    pub fn confirm_repost(&mut self, id: &str, caption: String) {
+        let Some(status) = self.statuses.iter().find(|s| s.id == id).cloned() else {
+            return;
+        };
+        let caption_opt = (!caption.trim().is_empty()).then_some(caption.clone());
+        self.status_attempt += 1;
+        let attempt = self.status_attempt;
+        match status.content.effective() {
+            crate::model::Content::Text { .. } => {
+                self.backend.send(Command::SendStatusText {
+                    attempt,
+                    text: caption,
+                    background: status.background.unwrap_or(0xFF00_7A5E),
+                });
+            }
+            crate::model::Content::Image { media, .. } => {
+                match media.path.as_deref().filter(|p| p.is_file()) {
+                    Some(path) => self.backend.send(Command::SendStatusImage {
+                        attempt,
+                        path: path.to_owned(),
+                        caption: caption_opt,
+                    }),
+                    None => {
+                        self.backend.send(Command::FetchStatusMedia { id: id.to_owned() });
+                        self.toast_error("Foto statusnya belum terunduh, coba lagi sebentar ya.");
+                    }
+                }
+            }
+            crate::model::Content::Video { media, seconds, .. } => {
+                match media.path.as_deref().filter(|p| p.is_file()) {
+                    Some(path) => self.backend.send(Command::SendStatusVideo {
+                        attempt,
+                        path: path.to_owned(),
+                        caption: caption_opt,
+                        seconds: seconds.unwrap_or(0),
+                    }),
+                    None => {
+                        self.backend.send(Command::FetchStatusMedia { id: id.to_owned() });
+                        self.toast_error("Video statusnya belum terunduh, coba lagi sebentar ya.");
+                    }
+                }
+            }
+            _ => self.toast_error("Status jenis ini belum bisa direpost."),
         }
     }
 
