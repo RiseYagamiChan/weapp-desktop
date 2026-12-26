@@ -28,6 +28,7 @@ pub mod demo;
 pub mod diagnostics;
 pub mod emoji;
 pub mod gemini;
+pub mod heartbeat;
 pub mod geo;
 pub mod group_admin;
 pub mod i18n;

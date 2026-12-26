@@ -1,13 +1,13 @@
-# We-App v0.24.50
+# We-App v0.24.51
 
 ## Yang baru
-- Pratinjau status diam-diam sekarang tetap terbuka setelah mouse dilepas: tekan dan tahan status sampai pratinjaunya muncul, lalu lepas dan lihat semua status orang itu dengan tombol Sebelumnya/Berikutnya, tanpa ketahuan. Tutup dengan tombol X, Esc, atau klik di luar kartu.
+- Portal We-App sekarang bisa menghitung pengguna aslinya dengan jujur: aplikasi mengirim tanda aktif anonim saat dibuka dan tiap 6 jam, hanya berisi kode perangkat acak, versi aplikasi, dan sistem operasi. Tidak ada nomor WhatsApp, nama, atau isi chat yang dikirim.
 
 ## Perbaikan
-- Video di pratinjau status sekarang jalan otomatis dengan suara dan garis kemajuannya, bukan cuma gambar sampul. Status teks juga tidak lagi tertutup sendiri sebentar setelah dibuka.
+- Angka pengguna aktif di portal tidak lagi angka manual. Panel admin sekarang menampilkan download tercatat, perangkat yang benar-benar memakai We-App, dan yang aktif 24 jam, 7 hari, dan 30 hari terakhir.
 
 ## What's new
-- The stealth status preview now stays open after you release the mouse: press and hold a status until the preview appears, then release and browse all of that person's posts with Previous/Next, unseen. Close with the X, Esc, or a click outside the card.
+- The We-App portal can now count its real users honestly: the app sends an anonymous active signal on startup and every 6 hours, containing only a random device code, the app version, and the operating system. No WhatsApp number, name, or chat content is sent.
 
 ## Fixes
-- Videos in the status preview now play automatically with sound and a progress bar instead of showing only a thumbnail. Text statuses no longer close by themselves a moment after opening.
+- The portal's active-user number is no longer a manual figure. The admin panel now shows recorded downloads, devices actually using We-App, and activity in the last 24 hours, 7 days, and 30 days.

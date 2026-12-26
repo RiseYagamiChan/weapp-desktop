@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use weapp_desktop::{app, backend, paths, settings, single_instance};
+use weapp_desktop::{app, backend, heartbeat, paths, settings, single_instance};
 
 use clap::Parser;
 
@@ -369,6 +369,9 @@ fn run() -> eframe::Result<()> {
     // directories have been created and secured successfully.
     dirs.ensure()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
+    if !demo {
+        heartbeat::spawn(dirs.config.clone());
+    }
     let logging = fastframe_log::Logging::new("zapfast", env!("CARGO_PKG_VERSION"))
         .filter(default_filter)
         .panic_log(dirs.panic_log())
