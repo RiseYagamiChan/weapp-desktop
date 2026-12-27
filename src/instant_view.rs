@@ -304,25 +304,25 @@ pub fn show(app: &mut crate::app::App, ctx: &egui::Context) {
     let palette = app.palette;
     let mut close = false;
     let mut open_original: Option<String> = None;
-    egui::Window::new("Instant View")
+    let screen = ctx.content_rect();
+    let default_size = egui::vec2(640.0_f32.min(screen.width() - 32.0), 760.0_f32.min(screen.height() - 32.0));
+    egui::Window::new(egui::RichText::new("⚡ Instant View").size(13.0).strong())
+        .id(egui::Id::unique("instant-view-window"))
         .collapsible(false)
+        .movable(true)
         .resizable(true)
-        .default_size([640.0, 760.0])
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .default_size(default_size)
+        .default_pos(screen.center() - default_size / 2.0)
+        .min_size([360.0, 420.0])
         .frame(
             egui::Frame::new()
                 .fill(palette.window)
-                .corner_radius(14.0)
-                .inner_margin(egui::Margin::same(18)),
+                .corner_radius(12.0)
+                .inner_margin(egui::Margin::symmetric(14, 8)),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("⚡ INSTANT VIEW")
-                        .size(12.0)
-                        .strong()
-                        .color(palette.accent),
-                );
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("✕").clicked() {
                         close = true;
