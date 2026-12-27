@@ -192,7 +192,7 @@ pub fn play_in_app(embed: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::embed_url;
+    use super::{cookie_header, embed_url, find_mp4};
     #[test]
     fn detects_supported_video_links() {
         assert!(embed_url("https://www.youtube.com/watch?v=abc123").unwrap().contains("/embed/abc123"));
@@ -205,6 +205,16 @@ mod tests {
         assert!(embed_url("https://example.com/movie.mp4").is_some());
         assert!(embed_url("https://example.com/article").is_none());
     }
+    #[test]
+    fn tiktok_play_addr_and_cookies() {
+        let html = r#"{"playAddr":"https:\u002F\u002Fv16.tiktok.com\u002Fvideo\u002Ftos\u002Fx\u002F?mime_type=video_mp4&sig=1"}"#;
+        let found = find_mp4(html, &["playAddr"]).unwrap();
+        assert!(found.starts_with("https://v16.tiktok.com/video/tos/"), "{found}");
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.append(reqwest::header::SET_COOKIE, "ttwid=abc; Path=/; HttpOnly".parse().unwrap());
+        headers.append(reqwest::header::SET_COOKIE, "tt_chain_token=xyz; Path=/".parse().unwrap());
+        assert_eq!(cookie_header(&headers).unwrap(), "ttwid=abc; tt_chain_token=xyz");
+    }
 }
 
 /// Resolve + download a playable MP4 for inline playback. Err is a
@@ -216,7 +226,8 @@ pub fn download_inline(url: &str) -> Result<std::path::PathBuf, String> {
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36");
     if let Some(proxy) = crate::proxy::reqwest_proxy() { builder = builder.proxy(proxy); }
     let client = builder.build().map_err(|e| e.to_string())?;
-    let direct = resolve_direct(&client, url)?;
+    let resolved = resolve_direct(&client, url)?;
+    let direct = resolved.url.clone();
     // Cache by hash of original url.
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new(); url.hash(&mut h);
@@ -224,7 +235,9 @@ pub fn download_inline(url: &str) -> Result<std::path::PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{:x}.mp4", h.finish()));
     if path.is_file() && std::fs::metadata(&path).map(|m| m.len() > 100_000).unwrap_or(false) { return Ok(path); }
-    let mut resp = client.get(&direct).header("Referer", url).send().and_then(|r| r.error_for_status()).map_err(|_| "Video tidak bisa diambil langsung dari platformnya.".to_owned())?;
+    let mut req = client.get(&direct).header("Referer", resolved.referer.as_deref().unwrap_or(url));
+    if let Some(cookie) = &resolved.cookie { req = req.header("Cookie", cookie); }
+    let mut resp = req.send().and_then(|r| r.error_for_status()).map_err(|_| "Video tidak bisa diambil langsung dari platformnya.".to_owned())?;
     let mut bytes = Vec::new();
     use std::io::Read;
     resp.by_ref().take(250_000_000).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
@@ -269,49 +282,64 @@ fn og_video(html: &str) -> Option<String> {
     None
 }
 
-fn resolve_direct(client: &reqwest::blocking::Client, url: &str) -> Result<String, String> {
+struct Resolved { url: String, cookie: Option<String>, referer: Option<String> }
+impl From<String> for Resolved { fn from(url: String) -> Self { Self { url, cookie: None, referer: None } } }
+impl From<&str> for Resolved { fn from(url: &str) -> Self { Self::from(url.to_owned()) } }
+/// Cookie header from a response's Set-Cookie headers (name=value pairs).
+fn cookie_header(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let pairs: Vec<String> = headers.get_all(reqwest::header::SET_COOKIE).iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|v| v.split(';').next().map(|p| p.trim().to_owned()))
+        .filter(|p| p.contains('=')).collect();
+    (!pairs.is_empty()).then(|| pairs.join("; "))
+}
+fn resolve_direct(client: &reqwest::blocking::Client, url: &str) -> Result<Resolved, String> {
     let (host, path, _q) = host_path(url).ok_or("Link tidak valid")?;
     let lower = path.to_ascii_lowercase();
     if [".mp4", ".webm", ".mov", ".m4v"].iter().any(|e| lower.ends_with(e)) { return Ok(url.into()); }
+    let plain = |r: Result<String, String>| r.map(Resolved::from);
     match host.as_str() {
         "youtube.com" | "youtube-nocookie.com" | "music.youtube.com" | "youtu.be" =>
             Err("YouTube memblokir stream langsung; video tidak bisa diputar inline tanpa player resminya.".into()),
         "twitch.tv" | "clips.twitch.tv" =>
             Err("Twitch memblokir stream langsung di aplikasi luar.".into()),
         "tiktok.com" | "vm.tiktok.com" | "vt.tiktok.com" => {
-            // Short links redirect to the canonical video page.
+            // Short links redirect to the canonical video page. The
+            // playAddr stream 403s without the session cookies that
+            // page set (ttwid etc), so carry them to the download.
             let resp = client.get(url).send().map_err(|_| "TikTok tidak bisa dijangkau.".to_owned())?;
+            let cookie = cookie_header(resp.headers());
             let final_url = resp.url().to_string();
             let html = resp.text().unwrap_or_default();
-            find_mp4(&html, &["playAddr", "downloadAddr", "play_addr", "\"url\""])
-                .or_else(|| fetch_text(client, &final_url).and_then(|h| find_mp4(&h, &["playAddr", "downloadAddr"])))
-                .ok_or_else(|| "TikTok memblokir video ini untuk diputar langsung.".into())
+            let stream = find_mp4(&html, &["playAddr", "play_addr"])
+                .ok_or_else(|| "TikTok memblokir video ini untuk diputar langsung.".to_owned())?;
+            Ok(Resolved { url: stream, cookie, referer: Some(final_url) })
         }
-        "instagram.com" | "facebook.com" | "fb.watch" | "fb.com" | "x.com" | "twitter.com" => {
+        "instagram.com" | "facebook.com" | "fb.watch" | "fb.com" | "x.com" | "twitter.com" => plain({
             let html = fetch_text(client, url).ok_or("Halaman video tidak bisa dibuka.")?;
             og_video(&html).filter(|u| u.contains(".mp4"))
                 .or_else(|| find_mp4(&html, &["video_url", "playable_url", "contentUrl"]))
                 .ok_or_else(|| "Platform ini butuh login / memblokir stream langsung.".into())
-        }
-        "vimeo.com" => {
+        }),
+        "vimeo.com" => plain({
             let id = seg(&path, 0).ok_or("Link Vimeo tidak valid")?;
             let cfg = fetch_text(client, &format!("https://player.vimeo.com/video/{id}/config")).ok_or("Vimeo tidak bisa dijangkau.")?;
             find_mp4(&cfg, &["\"url\""]).ok_or_else(|| "Vimeo memblokir stream langsung untuk video ini.".into())
-        }
-        "dailymotion.com" | "dai.ly" => {
+        }),
+        "dailymotion.com" | "dai.ly" => plain({
             let id = if host == "dai.ly" { seg(&path, 0).unwrap_or("") } else { seg(&path, 1).unwrap_or("").split('_').next().unwrap_or("") };
             let meta = fetch_text(client, &format!("https://www.dailymotion.com/player/metadata/video/{id}")).ok_or("Dailymotion tidak bisa dijangkau.")?;
             find_mp4(&meta, &["\"url\""]).ok_or_else(|| "Dailymotion hanya memberi stream adaptif untuk video ini.".into())
-        }
-        "streamable.com" => {
+        }),
+        "streamable.com" => plain({
             let html = fetch_text(client, url).ok_or("Streamable tidak bisa dibuka.")?;
             og_video(&html).or_else(|| find_mp4(&html, &["mp4"])).ok_or_else(|| "Streamable memblokir stream langsung.".into())
-        }
-        "reddit.com" | "old.reddit.com" => {
+        }),
+        "reddit.com" | "old.reddit.com" => plain({
             let json_url = format!("{}.json", url.split('?').next().unwrap_or(url).trim_end_matches('/'));
             let json = fetch_text(client, &json_url).ok_or("Reddit tidak bisa dibuka.")?;
             find_mp4(&json, &["fallback_url"]).ok_or_else(|| "Reddit memblokir stream langsung untuk post ini.".into())
-        }
+        }),
         _ => Err("Link video ini belum didukung untuk diputar inline.".into()),
     }
 }

@@ -15471,20 +15471,22 @@ fn preview_card(
             preview_layout(ui, &palette, preview, if is_video { None } else { thumbnail }, card_width);
         })
         .response;
-    ui.ctx().data_mut(|data| {
-        data.insert_temp(
-            bubble_id(&view.chat.id, &message.id).with("preview"),
-            response.rect,
-        );
-    });
-    let response = ui
-        .interact(
+    // The card's own click target must not cover the inline video
+    // thumbnail inside it: registered after the frame, it would win
+    // every click and swallow the play button. Video cards rely on
+    // the thumbnail response alone.
+    let mut card_rect = response.rect;
+    let response = if is_video {
+        response
+    } else {
+        ui.interact(
             response.rect,
             ui.scope_id().with(("preview", &message.id)),
             Sense::click(),
         )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() && crate::video_link::embed_url(&preview.url).is_none() {
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    };
+    if response.clicked() && !is_video {
         match parse_message_link(&preview.url) {
             Some((chat, message)) => actions.push(Action::OpenMessage { chat, message }),
             None => actions.push(Action::OpenUrl(preview.url.clone())),
@@ -15499,14 +15501,25 @@ fn preview_card(
         let label = "⚡ INSTANT VIEW";
         let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.accent);
         ui.painter().galley(bar.center() - galley.size()/2.0, galley, palette.accent);
+        card_rect = card_rect.union(bar);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             actions.push(Action::InstantView(preview.url.clone()));
         }
     }
+    // Store card + Instant View bar as one rect: rich_body expands its
+    // text-selection target over the whole bubble and only excludes
+    // this rect, so leaving the bar out let that later target cover
+    // the bar and eat its clicks.
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(
+            bubble_id(&view.chat.id, &message.id).with("preview"),
+            card_rect,
+        );
+    });
     if ui.input(|input| input.pointer.secondary_clicked())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
         && ui.clip_rect().contains(pos)
-        && response.rect.contains(pos)
+        && card_rect.contains(pos)
         && let Some(url) = copyable_link(&preview.url)
     {
         ui.ctx().data_mut(|data| {

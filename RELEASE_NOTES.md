@@ -1,15 +1,17 @@
-# We-App v0.24.53
+# We-App v0.24.54
 
 ## Yang baru
-- Link video sekarang tampil langsung di bubble chat: thumbnail besar dengan tombol play di tengah, klik dan videonya main di tempat yang sama lengkap dengan kontrol play/pause, geser posisi, dan suara. Berlaku juga untuk link video di status. TikTok (termasuk link pendek vt/vm), Instagram, Facebook, X, Vimeo, Dailymotion, Streamable, Reddit, dan file MP4 langsung diputar inline selama platformnya mengizinkan stream langsung.
+- Nggak ada fitur baru di versi ini, fokusnya benerin dua tombol yang kemarin nggak bisa diklik.
 
 ## Perbaikan
-- Tombol Putar di We-App yang dulu membuka jendela browser tidak jelas sudah dihapus. Platform yang memblokir stream langsung, seperti YouTube dan Twitch, sekarang menampilkan pesan jujur di dalam aplikasi, bukan membuka browser.
-- Tombol INSTANT VIEW sekarang berupa bar selebar kartu preview di bagian bawah seperti Telegram, di tengah dan jelas bisa diklik, bukan pill kecil di kanan.
+- Bar INSTANT VIEW sekarang beneran bisa diklik dan membuka artikelnya di dalam We-App. Kemarin area seleksi teks di bubble menutupi bar-nya, jadi kliknya ketelan.
+- Thumbnail video TikTok dan link video lain sekarang beneran bisa diklik untuk play inline di bubble chat. Kemarin lapisan klik kartu preview menutupi thumbnail-nya.
+- Video TikTok sekarang ikut membawa cookie sesi dari halaman videonya saat diambil, jadi stream-nya nggak ditolak 403 lagi dan videonya bisa main langsung di chat.
 
 ## What's new
-- Video links now appear right inside the chat bubble: a large thumbnail with a play button in the middle, click and the video plays in place with play/pause, seek, and sound controls. This also applies to video links in statuses. TikTok (including vt/vm short links), Instagram, Facebook, X, Vimeo, Dailymotion, Streamable, Reddit, and direct MP4 files play inline where the platform allows a direct stream.
+- No new features in this version; it fixes the two buttons that could not be clicked.
 
 ## Fixes
-- The old Play in We-App button that opened an unclear browser window is gone. Platforms that block direct streams, such as YouTube and Twitch, now show an honest message inside the app instead of opening a browser.
-- The INSTANT VIEW button is now a full-width bar at the bottom of the preview card like Telegram, centered and clearly clickable, not a small pill on the right.
+- The INSTANT VIEW bar is now actually clickable and opens the article inside We-App. The bubble's text-selection area was covering the bar and swallowing clicks.
+- TikTok and other video-link thumbnails are now actually clickable to play inline in the chat bubble. The preview card's click layer was covering the thumbnail.
+- TikTok videos now carry the session cookies from the video page when fetched, so the stream is no longer rejected with 403 and plays right in the chat.
