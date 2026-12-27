@@ -14,6 +14,7 @@ pub struct Article {
     pub author: Option<String>,
     pub date: Option<String>,
     pub hero: Option<String>,
+    pub hero_bytes: Option<Vec<u8>>,
     pub paragraphs: Vec<String>,
 }
 
@@ -92,10 +93,39 @@ fn fetch(url: &str) -> Result<Article, String> {
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.text())
         .map_err(|_| url.to_owned())?;
-    extract(&html, url).ok_or_else(|| url.to_owned())
+    let mut article = extract(&html, url).ok_or_else(|| url.to_owned())?;
+    // egui has no HTTP image loader here, so fetch hero bytes ourselves.
+    if let Some(hero) = article.hero.clone() {
+        if let Ok(resp) = client.get(&hero).header("Referer", url).send().and_then(|r| r.error_for_status()) {
+            if let Ok(bytes) = resp.bytes() {
+                if bytes.len() > 1024 && bytes.len() < 15_000_000 {
+                    article.hero_bytes = Some(bytes.to_vec());
+                }
+            }
+        }
+    }
+    Ok(article)
 }
 
 fn decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find("&#") {
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos + 2..];
+        let end = tail.find(';').unwrap_or(0);
+        let code = &tail[..end.min(tail.len())];
+        let ch = code.strip_prefix(['x', 'X'])
+            .and_then(|h| u32::from_str_radix(h, 16).ok())
+            .or_else(|| code.parse::<u32>().ok())
+            .and_then(char::from_u32);
+        match ch {
+            Some(c) => { out.push(c); rest = &tail[end + 1..]; }
+            None => { out.push_str("&#"); rest = tail; }
+        }
+    }
+    out.push_str(rest);
+    let s = &out;
     s.replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -157,6 +187,25 @@ fn between<'a>(html: &'a str, open: &str, close: &str) -> Option<&'a str> {
     Some(&html[start..end])
 }
 
+fn clean_paragraph(text: &str) -> Option<String> {
+    let mut t = text.trim().trim_start_matches(['⚠', '•', '|', ' ']).trim().to_owned();
+    for junk in ["**", "__", "``"] { t = t.replace(junk, ""); }
+    let lower = t.to_ascii_lowercase();
+    const JUNK: &[&str] = &["tautan telah disalin", "link telah disalin", "bagikan artikel",
+        "share artikel", "baca juga", "lihat juga", "simak juga", "scroll untuk melanjutkan",
+        "advertisement", "iklan -", "dapatkan update berita", "follow whatsapp channel",
+        "ikuti whatsapp channel", "klik di sini untuk", "sumber:", "editor:"];
+    if JUNK.iter().any(|j| lower.contains(j)) { return None; }
+    // Caption merged into paragraph: cut at Foto:/Ilustrasi markers.
+    for marker in [" (Foto:", " Foto:", " (Ilustrasi", " Ilustrasi:"] {
+        if let Some(pos) = t.find(marker) {
+            if pos > 60 { t.truncate(pos); } else { return None; }
+        }
+    }
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    (t.chars().count() >= 40).then_some(t)
+}
+
 pub fn extract(html: &str, url: &str) -> Option<Article> {
     let title = meta(html, "og:title")
         .or_else(|| between(html, "<title", "</title>").map(|t| strip_tags(&format!("<x{t}"))))
@@ -176,7 +225,7 @@ pub fn extract(html: &str, url: &str) -> Option<Article> {
         .or_else(|| between(html, "<main", "</main>"))
         .unwrap_or(html);
     let mut cleaned = body.to_owned();
-    for tag in ["script", "style", "nav", "footer", "header", "aside", "form", "noscript"] {
+    for tag in ["script", "style", "nav", "footer", "header", "aside", "form", "noscript", "figure", "figcaption", "button", "svg", "iframe"] {
         loop {
             let lower = cleaned.to_ascii_lowercase();
             let Some(start) = lower.find(&format!("<{tag}")) else { break };
@@ -193,8 +242,8 @@ pub fn extract(html: &str, url: &str) -> Option<Article> {
         let Some(gt) = cleaned[start..].find('>') else { break };
         let content_start = start + gt + 1;
         let Some(end_rel) = lower[content_start..].find("</p>") else { break };
-        let text = strip_tags(&cleaned[content_start..content_start + end_rel]);
-        if text.chars().count() >= 40 && !paragraphs.contains(&text) {
+        let raw = strip_tags(&cleaned[content_start..content_start + end_rel]);
+        if let Some(text) = clean_paragraph(&raw).filter(|t| !paragraphs.contains(t)) {
             paragraphs.push(text);
         }
         pos = content_start + end_rel + 4;
@@ -213,7 +262,8 @@ pub fn extract(html: &str, url: &str) -> Option<Article> {
         author: meta(html, "author").or_else(|| meta(html, "article:author")),
         date: meta(html, "article:published_time")
             .map(|d| d.chars().take(10).collect()),
-        hero: meta(html, "og:image"),
+        hero: meta(html, "og:image").or_else(|| meta(html, "twitter:image")),
+        hero_bytes: None,
         paragraphs,
     })
 }
@@ -242,6 +292,8 @@ mod tests {
         let a = super::extract(html, "https://example.com/a").unwrap();
         assert_eq!(a.title, "Judul");
         assert_eq!(a.paragraphs.len(), 4);
+        assert!(super::clean_paragraph("⚠ Tautan telah disalin ke clipboard anda sekarang juga ya").is_none());
+        assert_eq!(super::decode("a &#8212; b &#x2014; c"), "a — b — c");
     }
 }
 
@@ -319,12 +371,15 @@ pub fn show(app: &mut crate::app::App, ctx: &egui::Context) {
                                     .color(palette.secondary),
                             );
                         }
-                        if let Some(hero) = &article.hero {
+                        if let Some(bytes) = &article.hero_bytes {
                             ui.add_space(8.0);
                             ui.add(
-                                egui::Image::new(hero.as_str())
-                                    .max_width(ui.available_width())
-                                    .corner_radius(10.0),
+                                egui::Image::from_bytes(
+                                    format!("bytes://instant-hero-{}", article.url),
+                                    bytes.clone(),
+                                )
+                                .max_width(ui.available_width())
+                                .corner_radius(10.0),
                             );
                         }
                         ui.add_space(10.0);

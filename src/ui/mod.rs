@@ -125,6 +125,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // A call the reader stepped away from keeps a strip along the top,
     // under the brand/title bars and above the main view.
     call::strip(app, ui);
+    // Esc closes Instant View / silent status preview only, returning
+    // to the chat; consume it before the main view sees it.
+    if (app.instant_view.is_some() || app.status_hold_preview.is_some())
+        && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        if app.instant_view.is_some() {
+            app.instant_view = None;
+        } else {
+            app.status_hold_preview = None;
+        }
+    }
     match slide {
         Some(progress) => slide_in(app, ui, list_only, progress),
         None => main_view(app, ui, list_only),

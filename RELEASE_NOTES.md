@@ -1,19 +1,17 @@
-# We-App v0.24.54
+# We-App v0.24.55
 
 ## Yang baru
-- Nggak ada fitur baru di versi ini, fokusnya benerin dua tombol yang kemarin nggak bisa diklik.
+- Video link inline sekarang bisa diperbesar: ada tombol layar penuh di kontrolnya dan klik dua kali thumbnail-nya membuka tampilan besar, Esc untuk keluar.
 
 ## Perbaikan
-- Bar INSTANT VIEW sekarang beneran bisa diklik dan membuka artikelnya di dalam We-App. Kemarin area seleksi teks di bubble menutupi bar-nya, jadi kliknya ketelan.
-- Thumbnail video TikTok dan link video lain sekarang beneran bisa diklik untuk play inline di bubble chat. Kemarin lapisan klik kartu preview menutupi thumbnail-nya.
-- Status teks yang panjang sekarang terbungkus rapi di dalam kartu pratinjau diam-diam dan bisa digeser ke bawah, tidak lagi lari keluar layar.
-- Video TikTok sekarang ikut membawa cookie sesi dari halaman videonya saat diambil, jadi stream-nya nggak ditolak 403 lagi dan videonya bisa main langsung di chat.
+- Instant View sekarang menampilkan gambar utama artikelnya. Kemarin gambarnya tidak muncul karena aplikasi tidak punya pemuat gambar internet.
+- Tombol Esc sekarang menutup Instant View dan pratinjau status diam-diam saja, lalu kembali ke chat.
+- Isi Instant View lebih bersih: teks sampah seperti "Tautan telah disalin", tombol bagikan, caption foto yang nyampur, dan simbol format aneh sudah dibuang, paragrafnya rapi.
 
 ## What's new
-- No new features in this version; it fixes the two buttons that could not be clicked.
+- Inline link videos can now be enlarged: a fullscreen button in the controls and double-clicking the thumbnail opens the large view, Esc to leave.
 
 ## Fixes
-- The INSTANT VIEW bar is now actually clickable and opens the article inside We-App. The bubble's text-selection area was covering the bar and swallowing clicks.
-- TikTok and other video-link thumbnails are now actually clickable to play inline in the chat bubble. The preview card's click layer was covering the thumbnail.
-- Long text statuses now wrap neatly inside the stealth preview card and scroll vertically instead of running off-screen.
-- TikTok videos now carry the session cookies from the video page when fetched, so the stream is no longer rejected with 403 and plays right in the chat.
+- Instant View now shows the article hero image. It was missing because the app has no internet image loader.
+- Esc now closes Instant View and the stealth status preview only, returning to the chat.
+- Instant View content is cleaner: junk text like copy-link notices, share buttons, merged photo captions, and stray formatting symbols are removed, paragraphs are tidy.

@@ -15459,11 +15459,18 @@ fn preview_card(
                     ui.painter().circle_filled(rect.center(), 28.0, Color32::from_black_alpha(160));
                     theme::paint_icon(ui, Icon::Play, Rect::from_center_size(rect.center(), Vec2::splat(30.0)), 30.0, Color32::WHITE);
                 }
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.double_clicked() {
+                    if let Some(path) = view.video.path().map(|p| p.to_owned()) {
+                        actions.push(expand_video_action(&message.id, &path));
+                    } else {
+                        actions.push(Action::PlayVideoLink { message: message.id.clone(), url: preview.url.clone() });
+                    }
+                } else if resp.clicked() {
                     actions.push(Action::PlayVideoLink { message: message.id.clone(), url: preview.url.clone() });
                 }
                 if let (Some(st), Some(path)) = (status, view.video.path().map(|p| p.to_owned())) {
-                    let controls = VideoControls { player: view.video, locale: view.locale, accent: palette.accent, expanded: false, window: false, fullscreen: false };
+                    let controls = VideoControls { player: view.video, locale: view.locale, accent: palette.accent, expanded: false, window: true, fullscreen: false };
                     video_controls(ui, &controls, &message.id, &path, rect, &st, actions);
                 }
                 ui.add_space(6.0);
