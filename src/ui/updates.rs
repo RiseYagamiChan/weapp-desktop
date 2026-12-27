@@ -613,13 +613,32 @@ fn hold_preview(
                                 let draw = Rect::from_center_size(rect.center(), shape*scale);
                                 ui.painter().image(frame.id(), draw, Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
                             }
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                text,
-                                theme::semibold(18.0),
-                                Color32::WHITE,
+                            // Wrap inside the card (painter.text does not
+                            // wrap, so long statuses ran off-screen),
+                            // shrink a little for long text, and scroll
+                            // vertically when it still does not fit.
+                            let inner = rect.shrink2(vec2(16.0, 12.0));
+                            let size = if text.chars().count() > 280 { 14.0 }
+                                else if text.chars().count() > 120 { 16.0 } else { 18.0 };
+                            let laid = widgets::paragraph(
+                                ui, text, theme::semibold(size), Color32::WHITE,
+                                inner.width(), Align::Center,
                             );
+                            let height = laid.size().y;
+                            let mut child = ui.new_child(
+                                egui::UiBuilder::new().max_rect(inner)
+                                    .layout(Layout::top_down(Align::Center)),
+                            );
+                            egui::ScrollArea::vertical()
+                                .id_salt(("status-hold-text", &status.id))
+                                .max_height(inner.height())
+                                .auto_shrink([false, true])
+                                .show(&mut child, |ui| {
+                                    ui.vertical_centered(|ui| {
+                                        ui.add_space(((inner.height() - height) / 2.0).max(0.0));
+                                        laid.show(ui, Color32::WHITE);
+                                    });
+                                });
                         }
                         Content::Image { media, .. } => {
                             if let Some(path) = &media.path {
