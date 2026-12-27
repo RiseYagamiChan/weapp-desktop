@@ -606,6 +606,13 @@ fn hold_preview(
                                 Sense::hover(),
                             );
                             ui.painter().rect_filled(rect, 10.0, bg);
+                            if let Some(frame) = app.video.status(&status.id).and_then(|p| p.frame) {
+                                app.video.saw(&status.id);
+                                let shape = frame.resolution_vec2();
+                                let scale = (rect.width()/shape.x.max(1.0)).min(rect.height()/shape.y.max(1.0));
+                                let draw = Rect::from_center_size(rect.center(), shape*scale);
+                                ui.painter().image(frame.id(), draw, Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
+                            }
                             ui.painter().text(
                                 rect.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -734,7 +741,7 @@ fn hold_preview(
                         if let Some(url) = status.caption().and_then(crate::instant_view::find_url) {
                             let is_video = crate::video_link::embed_url(&url).is_some();
                             if ui.button(if is_video { "▶ Putar" } else { "⚡ INSTANT VIEW" }).clicked() {
-                                actions.push(if is_video { Action::OpenUrl(url) } else { Action::InstantView(url) });
+                                actions.push(if is_video { Action::PlayVideoLink { message: status.id.clone(), url } } else { Action::InstantView(url) });
                             }
                         }
                     });

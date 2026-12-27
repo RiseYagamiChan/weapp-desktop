@@ -608,6 +608,7 @@ pub struct App {
     /// A PDF open in the in-app viewer, over the chat.
     pub pdf_viewer: Option<crate::pdf::Viewer>,
     pub instant_view: Option<crate::instant_view::Viewer>,
+    pub video_link_rx: Option<(String, std::sync::mpsc::Receiver<Result<std::path::PathBuf,String>>)>, 
     pub repost_status: Option<(String, String)>,
     /// A spreadsheet open in the in-app table viewer, over the chat.
     pub sheet_viewer: Option<crate::spreadsheet::Viewer>,
@@ -1816,6 +1817,7 @@ impl App {
             pdf_results: None,
             pdf_viewer: None,
             instant_view: None,
+            video_link_rx: None,
             repost_status: None,
             sheet_viewer: None,
             reply_to: None,
@@ -9922,10 +9924,8 @@ impl App {
                 } else if let Some(url) = crate::safety::external_url(&url) {
                     let reasons = crate::safety::phishing_reasons(&url);
                     if reasons.is_empty() {
-                        if let Some(embed) = crate::video_link::embed_url(&url) {
-                            if !crate::video_link::play_in_app(&embed) {
-                                ctx.open_url(egui::OpenUrl::new_tab(url));
-                            }
+                        if crate::video_link::embed_url(&url).is_some() {
+                            self.toast("Klik thumbnail videonya untuk memutar langsung di dalam chat.");
                         } else {
                             ctx.open_url(egui::OpenUrl::new_tab(url));
                         }
@@ -9948,6 +9948,16 @@ impl App {
                     self.dialog = None;
                 }
                 self.join_call_link(token, video);
+            }
+            Action::PlayVideoLink { message, url } => {
+                if self.video.message() == Some(message.as_str()) {
+                    if let Some(path) = self.video.path().map(|p| p.to_owned()) { self.play_video(message, path); }
+                } else {
+                    self.toast("Menyiapkan video…");
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || { let _ = tx.send(crate::video_link::download_inline(&url)); });
+                    self.video_link_rx = Some((message, rx));
+                }
             }
             Action::InstantView(url) => {
                 self.instant_view = Some(crate::instant_view::Viewer::open(url));
@@ -13292,6 +13302,12 @@ impl App {
         // it is open.
         self.video
             .set_expanded(self.image_preview.is_some() || status_video);
+        if let Some((msg, rx)) = &self.video_link_rx {
+            if let Ok(result) = rx.try_recv() {
+                let msg = msg.clone(); self.video_link_rx = None;
+                match result { Ok(path) => self.play_video(msg, path), Err(e) => self.toast_error(e) }
+            }
+        }
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
             self.toast(crate::i18n::gettext(
                 self.locale,

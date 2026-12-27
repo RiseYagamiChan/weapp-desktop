@@ -3766,6 +3766,7 @@ pub enum Action {
     },
     OpenUrl(String),
     InstantView(String),
+    PlayVideoLink { message: String, url: String },
     DownloadStatus(String),
     RepostStatus(String),
     /// Opens a link the phishing warning already showed.

@@ -15430,15 +15430,45 @@ fn preview_card(
         .thumbnail
         .as_deref()
         .map(|bytes| (message.chat.as_str(), message.id.as_str(), bytes));
+    let is_video = crate::video_link::embed_url(&preview.url).is_some();
     let response = Frame::new()
         .fill(palette.window.gamma_multiply(0.35))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
-            // Include margins in the settled card width.
             let card_width = (width - 16.0).max(0.0);
             ui.set_width(card_width);
-            preview_layout(ui, &palette, preview, thumbnail, card_width);
+            if is_video {
+                // Inline player: big thumbnail / live frame in the bubble.
+                let h = (card_width * 0.62).clamp(140.0, 320.0);
+                let (rect, resp) = ui.allocate_exact_size(vec2(card_width, h), Sense::click());
+                ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(200));
+                let status = view.video.status(&message.id);
+                if status.is_some() { view.video.saw(&message.id); }
+                let frame = status.as_ref().and_then(|st| st.frame.clone());
+                if let Some(frame) = frame {
+                    let shape = frame.resolution_vec2();
+                    let scale = (rect.width()/shape.x.max(1.0)).min(rect.height()/shape.y.max(1.0));
+                    let draw = Rect::from_center_size(rect.center(), shape*scale);
+                    ui.painter().image(frame.id(), draw, Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
+                } else if let Some((chat,id,bytes)) = thumbnail {
+                    let uri = thumbnail_uri(ui.ctx(), chat, id, bytes);
+                    egui::Image::new(uri).fit_to_exact_size(rect.size()).corner_radius(8.0).paint_at(ui, rect);
+                }
+                if status.is_none() {
+                    ui.painter().circle_filled(rect.center(), 28.0, Color32::from_black_alpha(160));
+                    theme::paint_icon(ui, Icon::Play, Rect::from_center_size(rect.center(), Vec2::splat(30.0)), 30.0, Color32::WHITE);
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    actions.push(Action::PlayVideoLink { message: message.id.clone(), url: preview.url.clone() });
+                }
+                if let (Some(st), Some(path)) = (status, view.video.path().map(|p| p.to_owned())) {
+                    let controls = VideoControls { player: view.video, locale: view.locale, accent: palette.accent, expanded: false, window: false, fullscreen: false };
+                    video_controls(ui, &controls, &message.id, &path, rect, &st, actions);
+                }
+                ui.add_space(6.0);
+            }
+            preview_layout(ui, &palette, preview, if is_video { None } else { thumbnail }, card_width);
         })
         .response;
     ui.ctx().data_mut(|data| {
@@ -15454,19 +15484,24 @@ fn preview_card(
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() {
+    if response.clicked() && crate::video_link::embed_url(&preview.url).is_none() {
         match parse_message_link(&preview.url) {
             Some((chat, message)) => actions.push(Action::OpenMessage { chat, message }),
             None => actions.push(Action::OpenUrl(preview.url.clone())),
         }
     }
     // Telegram-style Instant View / in-app video play under the card.
-    if crate::video_link::embed_url(&preview.url).is_some() {
-        if ui.button("▶ Putar di We-App").clicked() {
-            actions.push(Action::OpenUrl(preview.url.clone()));
+    if crate::video_link::embed_url(&preview.url).is_none() && preview.url.starts_with("http") {
+        ui.add_space(4.0);
+        let (bar, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+        let hover = resp.hovered();
+        ui.painter().rect_filled(bar, 6.0, palette.window.gamma_multiply(if hover { 0.55 } else { 0.35 }));
+        let label = "⚡ INSTANT VIEW";
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.accent);
+        ui.painter().galley(bar.center() - galley.size()/2.0, galley, palette.accent);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            actions.push(Action::InstantView(preview.url.clone()));
         }
-    } else if preview.url.starts_with("http") && ui.button("⚡ INSTANT VIEW").clicked() {
-        actions.push(Action::InstantView(preview.url.clone()));
     }
     if ui.input(|input| input.pointer.secondary_clicked())
         && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
