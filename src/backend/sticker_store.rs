@@ -57,14 +57,28 @@ pub fn sound_sidecar(sticker: &Path) -> PathBuf {
     sticker.with_extension("ogg")
 }
 
+/// The sound file a sticker already has beside it, if any: the sidecar,
+/// or the `{chat}-{id}-audio.ogg` a received sticker's sound downloads
+/// as beside its `{chat}-{id}.webp` picture in the media cache.
+pub fn existing_sound(sticker: &Path) -> Option<PathBuf> {
+    let sidecar = sound_sidecar(sticker);
+    if sidecar.exists() {
+        return Some(sidecar);
+    }
+    let stem = sticker.file_stem()?.to_string_lossy();
+    let downloaded = sticker.with_file_name(format!("{stem}-audio.ogg"));
+    downloaded.exists().then_some(downloaded)
+}
+
 /// Copies a sticker's sound beside its copy at `target`, when it has
 /// one. A sound already at the target stays: saving the same picture
 /// from a chat, where its sound is not beside it, must not lose the
 /// sound an earlier save kept.
 fn carry_sound(source: &Path, target: &Path) {
-    let from = sound_sidecar(source);
     let to = sound_sidecar(target);
-    if from != to && from.exists() {
+    if let Some(from) = existing_sound(source)
+        && from != to
+    {
         let _ = std::fs::copy(&from, &to);
     }
 }
@@ -335,6 +349,27 @@ mod tests {
         assert!(
             sound_sidecar(&favorite).exists(),
             "the favorite keeps its sound"
+        );
+    }
+
+    #[test]
+    fn a_received_stickers_downloaded_sound_is_found_and_carried() {
+        let root = tempfile::tempdir().expect("temp");
+        let cache = root.path().join("cache");
+        let received = sticker(&cache, "chat-msg.webp", b"sun");
+        // How a received sound downloads: beside the picture, -audio.
+        std::fs::write(cache.join("chat-msg-audio.ogg"), b"ogg").expect("sound");
+        assert_eq!(
+            existing_sound(&received),
+            Some(cache.join("chat-msg-audio.ogg"))
+        );
+        let saved_dir = root.path().join("saved");
+        let hash = save(&saved_dir, &received).expect("saves");
+        assert_eq!(
+            std::fs::read(sound_sidecar(&saved_dir.join(format!("{hash}.webp"))))
+                .expect("sound saved"),
+            b"ogg",
+            "saving a received audio sticker keeps its sound"
         );
     }
 

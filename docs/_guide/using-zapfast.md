@@ -280,9 +280,11 @@ The sticker is a 512 × 512 WebP under WhatsApp's 100 KB limit.
 **Add a sound** in the same window makes it an audio sticker: choose an MP3,
 M4A, OGG, WAV or similar file and its first ten seconds are kept, trimmed
 exactly there and converted for WhatsApp. A shorter sound is kept whole.
-The sound is kept beside the sticker here, so favorites, your own packs and
-sending it again from the picker keep it; the copy that syncs to your phone
-is the picture only.
+The picture is sent as a looping animated sticker, as phones only play the
+sound on an animated one. The sound is kept beside the sticker here, so
+favorites, your own packs and sending it again from the picker keep it,
+including for an audio sticker someone sent you; the copy that syncs to
+your phone is the picture only.
 
 **Make a sticker from a video…** turns the first five seconds of a video
 into an animated sticker at its own speed; a longer video is trimmed there,
@@ -750,10 +752,13 @@ the left and right arrow keys. A post you see on screen is marked seen here,
 and the read receipt goes to the poster when read receipts are on for the
 number and its privacy setting allows them, as for chat messages. A status you
 posted from any of your devices appears under **My status**. A post's picture
-downloads in the background. A video downloads once you open its post and
-then plays there, with the controls a video in a chat has (pause, seek, sound
-and speed); once it ends, click it to play it again. A picture or video that
-could not be downloaded offers **Try again** while the post is live. Posts
+downloads in the background, and a picture or video that is not here yet
+downloads once you open its post; a video then plays there, with the
+controls a video in a chat has (pause, seek, sound and speed), and once it
+ends, click it to play it again. A picture or video that could not be
+downloaded offers **Try again** while the post is live. A post deleted
+before its picture or video downloaded says it was deleted by the sender
+instead of loading forever, with no retry. Posts
 older than 24 hours disappear on their own, even while the page stays open.
 
 The **New status** button in the list's header opens the composer. Write text

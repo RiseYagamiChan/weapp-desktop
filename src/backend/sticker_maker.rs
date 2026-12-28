@@ -2,9 +2,10 @@
 //! pixels, encoded as a still WebP under WhatsApp's 100 KB limit, with the
 //! chosen emojis in its metadata.
 //!
-//! A sticker can also carry a sound (an audio sticker): the picture stays
-//! a still WebP and the sound rides beside it in the message, trimmed to
-//! ten seconds and converted to OGG/Opus, the format phones play for it.
+//! A sticker can also carry a sound (an audio sticker): phones only play
+//! the sound on an animated WebP, so a still picture is made into a
+//! looping animation as long as its sound, trimmed to ten seconds and
+//! converted to OGG/Opus, the format phones play for it.
 //! A video becomes an animated WebP sticker, trimmed to five seconds.
 
 use std::path::{Path, PathBuf};
@@ -41,6 +42,29 @@ pub fn make(
     transparent: bool,
     emojis: &[String],
 ) -> Result<Vec<u8>, String> {
+    make_inner(bytes, crop, transparent, emojis, None)
+}
+
+/// Makes a picture sticker that will carry a sound of `sound_seconds`:
+/// the same picture as a looping animated WebP, because phones do not
+/// play an audio sticker whose picture is still.
+pub fn make_for_sound(
+    bytes: &[u8],
+    crop: StickerCrop,
+    transparent: bool,
+    emojis: &[String],
+    sound_seconds: f32,
+) -> Result<Vec<u8>, String> {
+    make_inner(bytes, crop, transparent, emojis, Some(sound_seconds))
+}
+
+fn make_inner(
+    bytes: &[u8],
+    crop: StickerCrop,
+    transparent: bool,
+    emojis: &[String],
+    sound_seconds: Option<f32>,
+) -> Result<Vec<u8>, String> {
     let picture = image::load_from_memory(bytes)
         .map_err(|error| format!("This picture could not be read: {error}"))?
         .to_rgba8();
@@ -59,14 +83,34 @@ pub fn make(
             pixel[3] = 255;
         }
     }
-    let webp = encode(&sticker)?;
-    let info = crate::sticker_meta::StickerInfo {
-        pack_id: "zapfast".to_owned(),
-        pack_name: "We-App".to_owned(),
-        emojis: emojis.to_vec(),
-        ..Default::default()
+    let webp = match sound_seconds {
+        Some(seconds) => encode_looping(&sticker, seconds)?,
+        None => encode(&sticker)?,
     };
-    Ok(crate::sticker_meta::write(&webp, &info).unwrap_or(webp))
+    Ok(with_emojis(webp, emojis))
+}
+
+/// One picture as a looping animated WebP as long as its sound: the same
+/// frame twice, so the file stays small while phones treat the sticker
+/// as animated and play its sound. The second frame's alpha differs by
+/// one least-significant step everywhere, invisibly, because the
+/// encoder folds two identical (or near-identical) frames back into a
+/// still.
+fn encode_looping(sticker: &image::RgbaImage, sound_seconds: f32) -> Result<Vec<u8>, String> {
+    let total_ms = ((sound_seconds.clamp(1.0, SOUND_SECONDS)) * 1000.0) as u32;
+    let mut second = sticker.clone();
+    for pixel in second.pixels_mut() {
+        pixel[3] = if pixel[3] == 0 { 1 } else { pixel[3] - 1 };
+    }
+    let frames = [(sticker.clone(), 0), (second, total_ms / 2)];
+    let kept: Vec<&(image::RgbaImage, u32)> = frames.iter().collect();
+    for quality in [72.0, 52.0, 36.0] {
+        let webp = encode_animated(&kept, total_ms, quality)?;
+        if webp.len() <= ANIMATED_LIMIT {
+            return Ok(webp);
+        }
+    }
+    Err("This picture is too detailed to fit WhatsApp's animated sticker size".to_owned())
 }
 
 /// A lossy still WebP, lowering quality until it fits WhatsApp's limit.
@@ -319,6 +363,26 @@ pub fn inspect_video(source: &Path, dir: &Path) -> Result<(PathBuf, u32, u32, f3
 /// rate step down until it fits WhatsApp's animated limit; a video too
 /// detailed even then is refused rather than sent oversized.
 pub fn make_video(source: &Path, crop: StickerCrop, emojis: &[String]) -> Result<Vec<u8>, String> {
+    make_video_inner(source, crop, emojis, None)
+}
+
+/// [`make_video`] for a sticker that will carry a sound: even a video of
+/// one picture stays animated, or phones will not play the sound.
+pub fn make_video_for_sound(
+    source: &Path,
+    crop: StickerCrop,
+    emojis: &[String],
+    sound_seconds: f32,
+) -> Result<Vec<u8>, String> {
+    make_video_inner(source, crop, emojis, Some(sound_seconds))
+}
+
+fn make_video_inner(
+    source: &Path,
+    crop: StickerCrop,
+    emojis: &[String],
+    sound_seconds: Option<f32>,
+) -> Result<Vec<u8>, String> {
     let (frames, total_ms) = video_frames(source, crop)
         .or_else(|| video_frames_ffmpeg(source, crop))
         .ok_or_else(|| "This video could not be read".to_owned())?;
@@ -326,8 +390,12 @@ pub fn make_video(source: &Path, crop: StickerCrop, emojis: &[String]) -> Result
         return Err("This video could not be read".to_owned());
     }
     if frames.len() == 1 {
-        // A video of one picture is a still sticker.
-        let webp = encode(&frames[0].0)?;
+        // A video of one picture is a still sticker, unless it carries a
+        // sound: then it loops like a picture sticker with a sound.
+        let webp = match sound_seconds {
+            Some(seconds) => encode_looping(&frames[0].0, seconds)?,
+            None => encode(&frames[0].0)?,
+        };
         return Ok(with_emojis(webp, emojis));
     }
     for (step, quality) in [
@@ -959,6 +1027,18 @@ mod tests {
             "the see-through half stays"
         );
         assert_eq!(crate::sticker_meta::emojis(&sticker), vec!["🎨"]);
+    }
+
+    #[test]
+    fn a_picture_with_a_sound_becomes_an_animated_sticker() {
+        // Phones do not play an audio sticker whose picture is still.
+        let source = png(64, 64, false);
+        let sticker =
+            make_for_sound(&source, StickerCrop::centered(64, 64), false, &[], 3.0).expect("makes");
+        let decoder =
+            image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(&sticker)).expect("webp");
+        assert!(decoder.has_animation(), "animated for its sound");
+        assert!(sticker.len() <= ANIMATED_LIMIT);
     }
 
     #[test]

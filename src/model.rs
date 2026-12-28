@@ -2601,6 +2601,44 @@ impl StatusUpdate {
         }
     }
 
+    /// The downloaded picture or video file, when it is still on disk.
+    pub fn media_file(&self) -> Option<&Path> {
+        self.content
+            .media()?
+            .path
+            .as_deref()
+            .filter(|path| path.is_file())
+    }
+
+    /// Whether this post's picture or video is settled as unavailable:
+    /// deleted before it downloaded, a download that failed, or a file
+    /// the cache has lost. The viewer says so instead of spinning or
+    /// offering a retry that cannot succeed for a deleted post.
+    pub fn media_unavailable(&self) -> bool {
+        matches!(
+            self.content.effective(),
+            Content::Image { .. } | Content::Video { .. }
+        ) && self.media_file().is_none()
+            && (self.deleted
+                || self.download_failed
+                || self
+                    .content
+                    .media()
+                    .is_some_and(|media| media.path.is_some()))
+    }
+
+    /// Whether the viewer has something settled to show: words, the
+    /// downloaded file, or the unavailable notice. A post still
+    /// downloading is not seen yet, so no receipt goes out for it.
+    pub fn renderable(&self) -> bool {
+        match self.content.effective() {
+            Content::Image { .. } | Content::Video { .. } => {
+                self.media_file().is_some() || self.media_unavailable()
+            }
+            _ => true,
+        }
+    }
+
     /// Whether the post is still within its 24-hour life at `now` (unix secs).
     pub fn is_live(&self, now: i64) -> bool {
         now - self.timestamp < STATUS_LIFE_SECS
@@ -3391,9 +3429,9 @@ pub enum Action {
     RetryStatusMedia {
         id: String,
     },
-    /// The viewer shows a video status that has not downloaded yet: it is
-    /// asked for once.
-    FetchStatusVideo {
+    /// The viewer or preview shows a status picture or video that has
+    /// not downloaded yet: it is asked for once.
+    FetchStatusMedia {
         id: String,
     },
     /// Press-and-hold stealth preview of a status post: Some(id) while
@@ -3766,7 +3804,10 @@ pub enum Action {
     },
     OpenUrl(String),
     InstantView(String),
-    PlayVideoLink { message: String, url: String },
+    PlayVideoLink {
+        message: String,
+        url: String,
+    },
     DownloadStatus(String),
     RepostStatus(String),
     /// Opens a link the phishing warning already showed.

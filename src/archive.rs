@@ -1816,15 +1816,16 @@ impl Archive {
             "UPDATE messages SET sender = ?3 WHERE sender IN (?1, ?2)",
             params![lid_chat, hosted_chat, phone_chat],
         )?;
-        let members_changed = members_changed + self.connection.execute(
-            "UPDATE chats SET participants = REPLACE(REPLACE(participants, ?1, ?3), ?2, ?3)
+        let members_changed = members_changed
+            + self.connection.execute(
+                "UPDATE chats SET participants = REPLACE(REPLACE(participants, ?1, ?3), ?2, ?3)
              WHERE participants LIKE '%' || ?1 || '%' OR participants LIKE '%' || ?2 || '%'",
-            params![
-                format!("\"{lid_chat}\""),
-                format!("\"{hosted_chat}\""),
-                format!("\"{phone_chat}\"")
-            ],
-        )?;
+                params![
+                    format!("\"{lid_chat}\""),
+                    format!("\"{hosted_chat}\""),
+                    format!("\"{phone_chat}\"")
+                ],
+            )?;
         let removed = self.connection.execute(
             "DELETE FROM messages WHERE chat IN (?1, ?2) AND id IN
              (SELECT id FROM message_removals WHERE chat = ?1
@@ -1982,7 +1983,12 @@ impl Archive {
         self.purge_chat_rows(&lid_chat)?;
         transaction.execute("DELETE FROM chats WHERE id = ?1", params![lid_chat])?;
         transaction.commit()?;
-        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || restored > 0 || members_changed > 0)
+        Ok(changed > 0
+            || favorite
+            || removed > 0
+            || had_lid_chat
+            || restored > 0
+            || members_changed > 0)
     }
 
     /// Both copies of each message that merging `from` into `to` meets and
@@ -2188,7 +2194,8 @@ impl Archive {
     /// or an unavailable fanout files for a message this device could not
     /// open, view-once among them) never replaces a copy that arrived
     /// whole, nor its raw protobuf with the download keys: the whole copy
-    /// wins whichever order they land in.
+    /// wins whichever order they land in. A plain sticker replay likewise
+    /// never replaces an audio sticker or the raw keys to its sound.
     ///
     /// Both preservation rules run inside the UPSERT: the stored delivery state
     /// only moves forward, and a history row that arrives without reactions
@@ -2205,8 +2212,12 @@ impl Archive {
                 history_order = COALESCE(excluded.history_order, messages.history_order),
                 sender_name = COALESCE(excluded.sender_name, sender_name),
                 content = CASE
-                    WHEN json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
-                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported')
+                    WHEN (json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
+                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported'))
+                      OR (json_extract(excluded.content, '$.kind') = 'sticker'
+                     AND json_extract(excluded.content, '$.audio') IS NULL
+                     AND json_extract(messages.content, '$.kind') = 'sticker'
+                     AND json_extract(messages.content, '$.audio') IS NOT NULL)
                     THEN messages.content ELSE excluded.content END,
                 status = CASE
                     WHEN messages.status > excluded.status AND excluded.status <> ?18
@@ -2220,8 +2231,12 @@ impl Archive {
                 END,
                 edited = excluded.edited,
                 raw = CASE
-                    WHEN json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
-                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported')
+                    WHEN (json_extract(excluded.content, '$.kind') IN ('phoneonly', 'unsupported')
+                     AND json_extract(messages.content, '$.kind') NOT IN ('phoneonly', 'unsupported'))
+                      OR (json_extract(excluded.content, '$.kind') = 'sticker'
+                     AND json_extract(excluded.content, '$.audio') IS NULL
+                     AND json_extract(messages.content, '$.kind') = 'sticker'
+                     AND json_extract(messages.content, '$.audio') IS NOT NULL)
                     THEN COALESCE(raw, excluded.raw)
                     ELSE COALESCE(excluded.raw, raw) END,
                 thumbnail = COALESCE(excluded.thumbnail, thumbnail),
@@ -2624,6 +2639,21 @@ impl Archive {
             "SELECT chat, id, raw FROM messages WHERE raw IS NOT NULL AND json_valid(content)
              AND json_extract(content, '$.kind') = 'unsupported'
              AND json_extract(content, '$.what') = 'message'",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    }
+
+    /// Unsupported messages and plain stickers, with their raw protobuf:
+    /// the rows a wrapped (Lottie/audio) sticker may be hiding in, the
+    /// plain ones filed before their sound was read.
+    pub fn wrapped_sticker_candidates(&self) -> Result<Vec<(String, String, Vec<u8>)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT chat, id, raw FROM messages WHERE raw IS NOT NULL AND json_valid(content)
+             AND ((json_extract(content, '$.kind') = 'unsupported'
+                   AND json_extract(content, '$.what') = 'message')
+                  OR (json_extract(content, '$.kind') = 'sticker'
+                      AND json_extract(content, '$.audio') IS NULL))",
         )?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         rows.collect()
@@ -6890,6 +6920,11 @@ pub(crate) mod tests {
             .expect("insert");
         assert!(
             archive
+                .set_status(chat, "m1", Delivery::Sent, 400)
+                .expect("status")
+        );
+        assert!(
+            archive
                 .set_status(chat, "m1", Delivery::Read, 500)
                 .expect("status")
         );
@@ -8523,6 +8558,40 @@ mod sticker_tests {
             .expect("filed");
         let list = archive.phone_stickers().expect("lists");
         assert_eq!(list[1].path.as_deref(), Some(Path::new("/tmp/aa.webp")));
+    }
+
+    #[test]
+    fn a_plain_sticker_replay_never_erases_an_audio_sticker() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.ensure_chat("a@s.whatsapp.net", "A").expect("chat");
+        let mut whole = sticker("a@s.whatsapp.net", "s1", 10, Some("/cache/s1.webp"));
+        if let Content::Sticker { audio, .. } = &mut whole.content {
+            *audio = Some(crate::model::Motion {
+                path: Some("/cache/s1-audio.ogg".into()),
+                state: MediaState::Idle,
+            });
+        }
+        archive
+            .insert_message(&whole, Some(b"raw with sound keys"))
+            .expect("inserted");
+        // A later stripped copy of the same sticker, sound gone.
+        let plain = sticker("a@s.whatsapp.net", "s1", 10, None);
+        archive
+            .insert_message(&plain, Some(b"stripped raw"))
+            .expect("replayed");
+        let stored = archive
+            .message("a@s.whatsapp.net", "s1")
+            .expect("read")
+            .expect("there");
+        assert!(
+            stored.content.sticker_audio().is_some(),
+            "the sound survives the replay"
+        );
+        assert_eq!(
+            archive.raw("a@s.whatsapp.net", "s1").expect("raw"),
+            Some(b"raw with sound keys".to_vec()),
+            "and so do its download keys"
+        );
     }
 
     #[test]

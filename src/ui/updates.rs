@@ -606,27 +606,44 @@ fn hold_preview(
                                 Sense::hover(),
                             );
                             ui.painter().rect_filled(rect, 10.0, bg);
-                            if let Some(frame) = app.video.status(&status.id).and_then(|p| p.frame) {
+                            if let Some(frame) = app.video.status(&status.id).and_then(|p| p.frame)
+                            {
                                 app.video.saw(&status.id);
                                 let shape = frame.resolution_vec2();
-                                let scale = (rect.width()/shape.x.max(1.0)).min(rect.height()/shape.y.max(1.0));
-                                let draw = Rect::from_center_size(rect.center(), shape*scale);
-                                ui.painter().image(frame.id(), draw, Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
+                                let scale = (rect.width() / shape.x.max(1.0))
+                                    .min(rect.height() / shape.y.max(1.0));
+                                let draw = Rect::from_center_size(rect.center(), shape * scale);
+                                ui.painter().image(
+                                    frame.id(),
+                                    draw,
+                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
                             }
                             // Wrap inside the card (painter.text does not
                             // wrap, so long statuses ran off-screen),
                             // shrink a little for long text, and scroll
                             // vertically when it still does not fit.
                             let inner = rect.shrink2(vec2(16.0, 12.0));
-                            let size = if text.chars().count() > 280 { 14.0 }
-                                else if text.chars().count() > 120 { 16.0 } else { 18.0 };
+                            let size = if text.chars().count() > 280 {
+                                14.0
+                            } else if text.chars().count() > 120 {
+                                16.0
+                            } else {
+                                18.0
+                            };
                             let laid = widgets::paragraph(
-                                ui, text, theme::semibold(size), Color32::WHITE,
-                                inner.width(), Align::Center,
+                                ui,
+                                text,
+                                theme::semibold(size),
+                                Color32::WHITE,
+                                inner.width(),
+                                Align::Center,
                             );
                             let height = laid.size().y;
                             let mut child = ui.new_child(
-                                egui::UiBuilder::new().max_rect(inner)
+                                egui::UiBuilder::new()
+                                    .max_rect(inner)
                                     .layout(Layout::top_down(Align::Center)),
                             );
                             egui::ScrollArea::vertical()
@@ -641,17 +658,40 @@ fn hold_preview(
                                 });
                         }
                         Content::Image { media, .. } => {
-                            if let Some(path) = &media.path {
+                            if let Some(path) = media.path.as_deref().filter(|path| path.is_file())
+                            {
                                 ui.add(
                                     widgets::file_image(ui, path)
                                         .max_size(vec2(ui.available_width(), media_height)),
                                 );
                             } else {
-                                theme::text(
+                                let failed = status.media_unavailable();
+                                if !failed {
+                                    actions.push(Action::FetchStatusMedia {
+                                        id: status.id.clone(),
+                                    });
+                                }
+                                let (rect, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), media_height),
+                                    Sense::hover(),
+                                );
+                                missing(
                                     ui,
-                                    status.content.summary(),
-                                    theme::regular(13.5),
-                                    palette.secondary,
+                                    palette,
+                                    rect,
+                                    MissingMedia {
+                                        failed,
+                                        unavailable: status.deleted,
+                                        downloading: gettext(locale, "Downloading the picture…"),
+                                        could_not: if status.deleted {
+                                            gettext(locale, "Deleted by sender")
+                                        } else {
+                                            gettext(locale, "Could not download the picture")
+                                        },
+                                        try_again: gettext(locale, "Try again"),
+                                    },
+                                    &status.id,
+                                    actions,
                                 );
                             }
                         }
@@ -719,17 +759,30 @@ fn hold_preview(
                                     ui.ctx().request_repaint();
                                 }
                                 None => {
-                                    if !status.download_failed {
-                                        actions.push(Action::FetchStatusVideo {
+                                    let failed = status.media_unavailable();
+                                    if !failed {
+                                        actions.push(Action::FetchStatusMedia {
                                             id: status.id.clone(),
                                         });
                                     }
                                     ui.painter().rect_filled(rect, 10.0, palette.surface_active);
-                                    theme::paint_spinner(
+                                    missing(
                                         ui,
-                                        Rect::from_center_size(rect.center(), Vec2::splat(48.0)),
-                                        22.0,
-                                        palette.text,
+                                        palette,
+                                        rect,
+                                        MissingMedia {
+                                            failed,
+                                            unavailable: status.deleted,
+                                            downloading: gettext(locale, "Downloading the video…"),
+                                            could_not: if status.deleted {
+                                                gettext(locale, "Deleted by sender")
+                                            } else {
+                                                gettext(locale, "Could not download the video")
+                                            },
+                                            try_again: gettext(locale, "Try again"),
+                                        },
+                                        &status.id,
+                                        actions,
                                     );
                                 }
                             }
@@ -757,10 +810,25 @@ fn hold_preview(
                         if ui.button("Download").clicked() {
                             actions.push(Action::DownloadStatus(status.id.clone()));
                         }
-                        if let Some(url) = status.caption().and_then(crate::instant_view::find_url) {
+                        if let Some(url) = status.caption().and_then(crate::instant_view::find_url)
+                        {
                             let is_video = crate::video_link::embed_url(&url).is_some();
-                            if ui.button(if is_video { "▶ Putar" } else { "⚡ INSTANT VIEW" }).clicked() {
-                                actions.push(if is_video { Action::PlayVideoLink { message: status.id.clone(), url } } else { Action::InstantView(url) });
+                            if ui
+                                .button(if is_video {
+                                    "▶ Putar"
+                                } else {
+                                    "⚡ INSTANT VIEW"
+                                })
+                                .clicked()
+                            {
+                                actions.push(if is_video {
+                                    Action::PlayVideoLink {
+                                        message: status.id.clone(),
+                                        url,
+                                    }
+                                } else {
+                                    Action::InstantView(url)
+                                });
                             }
                         }
                     });
@@ -1457,8 +1525,9 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     let index = app.status_index.min(group.statuses.len() - 1);
     let status = group.statuses[index].clone();
     forget_status_zoom_unless(ui.ctx(), Some(&status.id));
-    // What is drawn is seen: the app marks it, when the window shows it.
-    if !status.viewed {
+    // What is drawn is seen: the app marks it, when the window shows
+    // it. A post still downloading is not seen yet.
+    if !status.viewed && status.renderable() {
         app.actions.push(Action::MarkStatusViewed {
             id: status.id.clone(),
             sender: status.sender.clone(),
@@ -1670,14 +1739,37 @@ fn bottom_bar(
         );
         return;
     }
-    if !status.from_me && theme::icon_button(ui, Icon::Forward, 18.0, palette.secondary, palette.text, "Repost status").clicked() {
+    if !status.from_me
+        && theme::icon_button(
+            ui,
+            Icon::Forward,
+            18.0,
+            palette.secondary,
+            palette.text,
+            "Repost status",
+        )
+        .clicked()
+    {
         actions.push(Action::RepostStatus(status.id.clone()));
     }
-    if theme::icon_button(ui, Icon::Download, 18.0, palette.secondary, palette.text, "Download status").clicked() {
+    if theme::icon_button(
+        ui,
+        Icon::Download,
+        18.0,
+        palette.secondary,
+        palette.text,
+        "Download status",
+    )
+    .clicked()
+    {
         actions.push(Action::DownloadStatus(status.id.clone()));
     }
     if let Some(url) = status.caption().and_then(crate::instant_view::find_url) {
-        let label = if crate::video_link::embed_url(&url).is_some() { "▶ Putar" } else { "⚡ INSTANT VIEW" };
+        let label = if crate::video_link::embed_url(&url).is_some() {
+            "▶ Putar"
+        } else {
+            "⚡ INSTANT VIEW"
+        };
         if ui.button(label).clicked() {
             if crate::video_link::embed_url(&url).is_some() {
                 actions.push(Action::OpenUrl(url));
@@ -2153,19 +2245,35 @@ fn post(
                     );
                     ui.set_clip_rect(clip);
                 }
-                None => missing(
-                    ui,
-                    &palette,
-                    picture_area,
-                    MissingMedia {
-                        failed: media.path.is_some() || status.download_failed,
-                        downloading: gettext(locale, "Downloading the picture…"),
-                        could_not: gettext(locale, "Could not download the picture"),
-                        try_again: gettext(locale, "Try again"),
-                    },
-                    &status.id,
-                    actions,
-                ),
+                None => {
+                    let failed = status.media_unavailable();
+                    // A picture downloads once its post is on screen,
+                    // like a clip: history and group posts may never
+                    // have fetched theirs.
+                    if !failed {
+                        actions.push(Action::FetchStatusMedia {
+                            id: status.id.clone(),
+                        });
+                    }
+                    missing(
+                        ui,
+                        &palette,
+                        picture_area,
+                        MissingMedia {
+                            failed,
+                            unavailable: status.deleted,
+                            downloading: gettext(locale, "Downloading the picture…"),
+                            could_not: if status.deleted {
+                                gettext(locale, "Deleted by sender")
+                            } else {
+                                gettext(locale, "Could not download the picture")
+                            },
+                            try_again: gettext(locale, "Try again"),
+                        },
+                        &status.id,
+                        actions,
+                    )
+                }
             }
             if let Some(caption) = caption {
                 caption_below(ui, &palette, inner, picture_area, caption);
@@ -2239,10 +2347,10 @@ fn post(
                     )
                 }
                 None => {
-                    let failed = media.path.is_some() || status.download_failed;
+                    let failed = status.media_unavailable();
                     // A clip downloads once its post is on screen.
                     if !failed {
-                        actions.push(Action::FetchStatusVideo {
+                        actions.push(Action::FetchStatusMedia {
                             id: status.id.clone(),
                         });
                     }
@@ -2252,8 +2360,13 @@ fn post(
                         picture_area,
                         MissingMedia {
                             failed,
+                            unavailable: status.deleted,
                             downloading: gettext(locale, "Downloading the video…"),
-                            could_not: gettext(locale, "Could not download the video"),
+                            could_not: if status.deleted {
+                                gettext(locale, "Deleted by sender")
+                            } else {
+                                gettext(locale, "Could not download the video")
+                            },
                             try_again: gettext(locale, "Try again"),
                         },
                         &status.id,
@@ -2340,13 +2453,16 @@ fn caption_below(ui: &mut egui::Ui, palette: &Palette, inner: Rect, above: Rect,
 /// What a post says while its picture or video is not here.
 struct MissingMedia<'a> {
     failed: bool,
+    /// Deleted before it downloaded: settled for good, no Try again.
+    unavailable: bool,
     downloading: std::borrow::Cow<'a, str>,
     could_not: std::borrow::Cow<'a, str>,
     try_again: std::borrow::Cow<'a, str>,
 }
 
 /// A picture or video still downloading, or one that could not, with Try
-/// again while the post is live.
+/// again while the post is live. A deleted post says so and offers no
+/// retry: its media is gone.
 fn missing(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -2365,7 +2481,8 @@ fn missing(
             .max_rect(area)
             .layout(Layout::top_down(Align::Center)),
     );
-    let height = if texts.failed { 64.0 } else { 20.0 };
+    let retry = texts.failed && !texts.unavailable;
+    let height = if retry { 64.0 } else { 20.0 };
     middle.add_space(((area.height() - height) / 2.0).max(0.0));
     theme::text(
         &mut middle,
@@ -2373,10 +2490,10 @@ fn missing(
         theme::regular(14.0),
         palette.secondary,
     );
-    if texts.failed {
+    if retry {
         middle.add_space(8.0);
     }
-    if texts.failed
+    if retry
         && theme::icon_button(
             &mut middle,
             Icon::Refresh,

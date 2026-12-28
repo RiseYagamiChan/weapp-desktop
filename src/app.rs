@@ -608,7 +608,10 @@ pub struct App {
     /// A PDF open in the in-app viewer, over the chat.
     pub pdf_viewer: Option<crate::pdf::Viewer>,
     pub instant_view: Option<crate::instant_view::Viewer>,
-    pub video_link_rx: Option<(String, std::sync::mpsc::Receiver<Result<std::path::PathBuf,String>>)>, 
+    pub video_link_rx: Option<(
+        String,
+        std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>,
+    )>,
     pub repost_status: Option<(String, String)>,
     /// A spreadsheet open in the in-app table viewer, over the chat.
     pub sheet_viewer: Option<crate::spreadsheet::Viewer>,
@@ -4805,6 +4808,13 @@ impl App {
                 // draws it, so a post that moved into its place is marked
                 // only once it is seen.
                 let shown = self.shown_status_id();
+                // A settled post may be asked for again if its file is
+                // later lost; only an in-flight ask stays latched.
+                for status in &statuses {
+                    if status.renderable() {
+                        self.status_media_asked.remove(&status.id);
+                    }
+                }
                 self.statuses = statuses;
                 self.statuses_loaded = true;
                 if let Some(id) = shown
@@ -5687,9 +5697,18 @@ impl App {
                             }
                         }
                         Err(error) => {
-                            motion.state = MediaState::Failed(error);
+                            motion.state = MediaState::Failed(error.clone());
                             if requested {
                                 self.motion_playing = None;
+                                if sticker {
+                                    self.toast_error(format!(
+                                        "{}: {error}",
+                                        crate::i18n::gettext(
+                                            self.locale,
+                                            "Could not download the sticker's sound"
+                                        )
+                                    ));
+                                }
                             }
                         }
                     }
@@ -6435,7 +6454,7 @@ impl App {
                 self.statuses_loaded = false;
                 self.status_viewer = None;
                 self.status_index = 0;
-                self.status_videos_asked.clear();
+                self.status_media_asked.clear();
                 self.status_composing = false;
                 self.status_text.clear();
                 self.status_image = None;
@@ -9105,11 +9124,11 @@ impl App {
                 });
             }
             Action::RetryStatusMedia { id } => {
-                self.status_videos_asked.insert(id.clone());
+                self.status_media_asked.insert(id.clone());
                 self.backend.send(Command::FetchStatusMedia { id });
             }
-            Action::FetchStatusVideo { id } => {
-                if self.status_videos_asked.insert(id.clone()) {
+            Action::FetchStatusMedia { id } => {
+                if self.status_media_asked.insert(id.clone()) {
                     self.backend.send(Command::FetchStatusMedia { id });
                 }
             }
@@ -9520,7 +9539,7 @@ impl App {
                 self.motion_playing = Some(playing);
                 if self
                     .motion_mut(&chat, &message)
-                    .is_some_and(|motion| motion.path.is_none())
+                    .is_some_and(|motion| motion.path.as_deref().is_none_or(|path| !path.is_file()))
                 {
                     self.actions.push(Action::DownloadMotion { chat, message });
                 }
@@ -9925,7 +9944,9 @@ impl App {
                     let reasons = crate::safety::phishing_reasons(&url);
                     if reasons.is_empty() {
                         if crate::video_link::embed_url(&url).is_some() {
-                            self.toast("Klik thumbnail videonya untuk memutar langsung di dalam chat.");
+                            self.toast(
+                                "Klik thumbnail videonya untuk memutar langsung di dalam chat.",
+                            );
                         } else {
                             ctx.open_url(egui::OpenUrl::new_tab(url));
                         }
@@ -9951,11 +9972,15 @@ impl App {
             }
             Action::PlayVideoLink { message, url } => {
                 if self.video.message() == Some(message.as_str()) {
-                    if let Some(path) = self.video.path().map(|p| p.to_owned()) { self.play_video(message, path); }
+                    if let Some(path) = self.video.path().map(|p| p.to_owned()) {
+                        self.play_video(message, path);
+                    }
                 } else {
                     self.toast("Menyiapkan video…");
                     let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || { let _ = tx.send(crate::video_link::download_inline(&url)); });
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::video_link::download_inline(&url));
+                    });
                     self.video_link_rx = Some((message, rx));
                 }
             }
@@ -12541,7 +12566,6 @@ impl App {
         }
     }
 
-
     /// Save another person's status (photo/video file, or text as .txt)
     /// into the download folder.
     fn download_status(&mut self, id: &str) {
@@ -12552,7 +12576,9 @@ impl App {
             .settings
             .download_folder
             .clone()
-            .or_else(|| directories::UserDirs::new().and_then(|u| u.download_dir().map(|p| p.to_path_buf())))
+            .or_else(|| {
+                directories::UserDirs::new().and_then(|u| u.download_dir().map(|p| p.to_path_buf()))
+            })
             .unwrap_or_else(|| self.dirs.cache.clone());
         let _ = std::fs::create_dir_all(&folder);
         let sender: String = status
@@ -12561,38 +12587,37 @@ impl App {
             .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-')
             .collect();
         let stamp = status.timestamp;
-        let result: std::io::Result<std::path::PathBuf> = (|| {
-            match status.content.effective() {
-                crate::model::Content::Image { media, .. }
-                | crate::model::Content::Video { media, .. } => {
-                    let source = media
-                        .path
-                        .as_deref()
-                        .filter(|p| p.is_file())
-                        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "media"))?;
-                    let ext = source
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("bin")
-                        .to_owned();
-                    let target = folder.join(format!("status-{sender}-{stamp}.{ext}"));
-                    std::fs::copy(source, &target)?;
-                    Ok(target)
-                }
-                crate::model::Content::Text { text, .. } => {
-                    let target = folder.join(format!("status-{sender}-{stamp}.txt"));
-                    std::fs::write(&target, text)?;
-                    Ok(target)
-                }
-                _ => Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "kind")),
+        let result: std::io::Result<std::path::PathBuf> = (|| match status.content.effective() {
+            crate::model::Content::Image { media, .. }
+            | crate::model::Content::Video { media, .. } => {
+                let source = media
+                    .path
+                    .as_deref()
+                    .filter(|p| p.is_file())
+                    .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "media"))?;
+                let ext = source
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("bin")
+                    .to_owned();
+                let target = folder.join(format!("status-{sender}-{stamp}.{ext}"));
+                std::fs::copy(source, &target)?;
+                Ok(target)
             }
+            crate::model::Content::Text { text, .. } => {
+                let target = folder.join(format!("status-{sender}-{stamp}.txt"));
+                std::fs::write(&target, text)?;
+                Ok(target)
+            }
+            _ => Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "kind")),
         })();
         match result {
             Ok(path) => self.toast(format!("Status tersimpan: {}", path.display())),
-            Err(_) => self.toast_error("Status belum bisa disimpan, medianya mungkin belum terunduh."),
+            Err(_) => {
+                self.toast_error("Status belum bisa disimpan, medianya mungkin belum terunduh.")
+            }
         }
     }
-
 
     pub fn confirm_repost(&mut self, id: &str, caption: String) {
         let Some(status) = self.statuses.iter().find(|s| s.id == id).cloned() else {
@@ -12617,7 +12642,8 @@ impl App {
                         caption: caption_opt,
                     }),
                     None => {
-                        self.backend.send(Command::FetchStatusMedia { id: id.to_owned() });
+                        self.backend
+                            .send(Command::FetchStatusMedia { id: id.to_owned() });
                         self.toast_error("Foto statusnya belum terunduh, coba lagi sebentar ya.");
                     }
                 }
@@ -12631,7 +12657,8 @@ impl App {
                         seconds: seconds.unwrap_or(0),
                     }),
                     None => {
-                        self.backend.send(Command::FetchStatusMedia { id: id.to_owned() });
+                        self.backend
+                            .send(Command::FetchStatusMedia { id: id.to_owned() });
                         self.toast_error("Video statusnya belum terunduh, coba lagi sebentar ya.");
                     }
                 }
@@ -13304,8 +13331,12 @@ impl App {
             .set_expanded(self.image_preview.is_some() || status_video);
         if let Some((msg, rx)) = &self.video_link_rx {
             if let Ok(result) = rx.try_recv() {
-                let msg = msg.clone(); self.video_link_rx = None;
-                match result { Ok(path) => self.play_video(msg, path), Err(e) => self.toast_error(e) }
+                let msg = msg.clone();
+                self.video_link_rx = None;
+                match result {
+                    Ok(path) => self.play_video(msg, path),
+                    Err(e) => self.toast_error(e),
+                }
             }
         }
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
@@ -30313,7 +30344,10 @@ mod tests {
     #[test]
     fn a_paused_sticker_sound_starts_over_with_its_picture() {
         let chat = "1@s.whatsapp.net";
-        let sticker = audio_sticker(chat, "sticker", Some("/sound.ogg"));
+        let dir = tempfile::tempdir().expect("temp");
+        let sound = dir.path().join("sound.ogg");
+        std::fs::write(&sound, b"ogg").expect("sound file");
+        let sticker = audio_sticker(chat, "sticker", Some(&sound.to_string_lossy()));
         let audio = sticker.content.sticker_audio().unwrap();
         // Resuming would play the sound from where the voice bar paused it,
         // while the picture starts over. Playing it needs a sound device, so
@@ -31135,12 +31169,12 @@ mod name_tests {
     /// A video status is asked for once when the viewer reaches it, however
     /// many frames draw it, and Try again asks again.
     #[test]
-    fn a_video_status_downloads_once_when_shown() {
+    fn a_status_media_downloads_once_when_shown() {
         let mut app = app();
         let (backend, mut commands) = Backend::recording();
         app.backend = backend;
         let ctx = egui::Context::default();
-        let fetch = || Action::FetchStatusVideo {
+        let fetch = || Action::FetchStatusMedia {
             id: "status-1".into(),
         };
         app.apply(fetch(), &ctx);

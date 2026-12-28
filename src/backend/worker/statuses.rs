@@ -119,6 +119,28 @@ impl Worker {
         self.emit(Event::Statuses(statuses));
     }
 
+    /// Marks a post deleted by its poster. Anti-delete keeps the post,
+    /// and a downloaded file keeps showing; a picture or video that
+    /// never downloaded is settled unavailable at once, because its
+    /// media is gone from WhatsApp and retrying can only spin.
+    fn mark_status_deleted(&mut self, id: &str) {
+        let unavailable = self
+            .archive
+            .status(id)
+            .ok()
+            .flatten()
+            .is_some_and(|status| {
+                matches!(
+                    status.content.effective(),
+                    Content::Image { .. } | Content::Video { .. }
+                ) && status.media_file().is_none()
+            });
+        let _ = self.archive.mark_status_deleted(id);
+        if unavailable {
+            let _ = self.archive.set_status_download_failed(id, true);
+        }
+    }
+
     /// The group gets a notice when someone mentions it in their
     /// status; the status itself may carry no group mention we can
     /// read. Tag that sender's status near the notice (or remember
@@ -224,7 +246,7 @@ impl Worker {
             if protocol.r#type == Some(wa::message::protocol_message::Type::REVOKE)
                 && let Some(target) = protocol.key.as_option().and_then(|key| key.id.clone())
             {
-                let _ = self.archive.mark_status_deleted(&target);
+                self.mark_status_deleted(&target);
                 self.emit_statuses();
             }
             // An edit made on the phone changes the post's words in place.
@@ -271,13 +293,11 @@ impl Worker {
             other => other,
         };
         // The picture already in the archive stays, however this copy came.
-        let already_downloaded = self
-            .archive
-            .status(&info.id)
-            .ok()
-            .flatten()
-            .and_then(|stored| stored.content.media().and_then(|media| media.path.clone()))
-            .is_some();
+        let existing = self.archive.status(&info.id).ok().flatten();
+        let already_downloaded = existing
+            .as_ref()
+            .is_some_and(|stored| stored.media_file().is_some());
+        let deleted = existing.as_ref().is_some_and(|stored| stored.deleted);
         let sender_name = (!info.push_name.is_empty())
             .then(|| info.push_name.to_string())
             .or_else(|| self.name_for(&sender));
@@ -377,7 +397,11 @@ impl Worker {
         // A status picture downloads like any attachment, into the cache. A
         // video waits until the viewer reaches it: clips are larger, and most
         // are never opened.
-        if !already_downloaded && let Some(image) = base.image_message.as_option() {
+        if deleted && !already_downloaded {
+            // A redelivery after the revoke: the media is gone, so the
+            // post settles unavailable instead of downloading again.
+            let _ = self.archive.set_status_download_failed(&status.id, true);
+        } else if !already_downloaded && let Some(image) = base.image_message.as_option() {
             self.download_status_media(&status.id, &sender, StatusMedia::Image(image.clone()));
         }
         self.emit_statuses();
@@ -418,6 +442,9 @@ impl Worker {
     /// time per status.
     fn download_status_media(&mut self, id: &str, sender: &str, media: StatusMedia) {
         if !self.status_downloads.insert(id.to_owned()) {
+            // Already in flight: say so with the current state rather
+            // than dropping the ask silently.
+            self.emit_statuses();
             return;
         }
         let Some(client) = self.client.clone() else {
@@ -448,12 +475,27 @@ impl Worker {
     }
 
     /// Downloads a status's picture or video from the post's stored
-    /// protobuf: a video once the viewer shows it, and either one again after
-    /// a failed download or one the media cache has lost.
+    /// protobuf: either one once the viewer or preview shows it, and
+    /// either one again after a failed download or one the media cache
+    /// has lost. A deleted post whose file never arrived is settled
+    /// unavailable, never fetched from dead media.
     pub(super) fn fetch_status_media(&mut self, id: String) {
         let Some(status) = self.archive.status(&id).ok().flatten() else {
+            // Gone (expired or pruned): hand the window the current
+            // list so an open viewer closes instead of waiting.
+            self.emit_statuses();
             return;
         };
+        if status.deleted && status.media_file().is_none() {
+            let _ = self.archive.set_status_download_failed(&id, true);
+            self.emit_statuses();
+            return;
+        }
+        if status.media_file().is_some() {
+            let _ = self.archive.set_status_download_failed(&id, false);
+            self.emit_statuses();
+            return;
+        }
         let media = self
             .archive
             .status_raw(&id)
@@ -692,7 +734,6 @@ impl Worker {
         });
     }
 
-
     pub(super) fn send_status_video(
         &mut self,
         attempt: u64,
@@ -717,7 +758,14 @@ impl Worker {
                     .map_err(|error| error.to_string())?;
                 client
                     .status()
-                    .send_video(upload, Vec::new(), seconds, caption.as_deref(), &recipients, options)
+                    .send_video(
+                        upload,
+                        Vec::new(),
+                        seconds,
+                        caption.as_deref(),
+                        &recipients,
+                        options,
+                    )
                     .await
                     .map_err(|error| error.to_string())
             }
@@ -928,7 +976,7 @@ impl Worker {
     pub(super) fn status_delete_settled(&mut self, id: String, error: Option<String>) {
         match error {
             None => {
-                let _ = self.archive.mark_status_deleted(&id);
+                self.mark_status_deleted(&id);
                 self.emit(Event::Info(
                     crate::i18n::gettext(self.locale, "Status deleted").into_owned(),
                 ));
@@ -1518,6 +1566,65 @@ mod tests {
         });
         assert!(told, "the window hears it");
         assert!(worker.status_downloads.is_empty(), "nothing is in flight");
+    }
+
+    /// A status deleted before its picture downloaded settles
+    /// unavailable: fetching it starts no download and offers no
+    /// endless spinner.
+    #[test]
+    fn a_deleted_status_without_its_file_settles_unavailable() {
+        let (mut worker, events, _commands, _wa) = super::super::receipt_tests::worker();
+        let status = StatusUpdate {
+            id: "status-gone".into(),
+            sender: "1@s.whatsapp.net".into(),
+            sender_name: None,
+            timestamp: crate::util::now(),
+            from_me: false,
+            content: crate::model::Content::Image {
+                caption: None,
+                media: crate::model::Media {
+                    mime: "image/jpeg".into(),
+                    size: 10,
+                    width: None,
+                    height: None,
+                    album: None,
+                    path: None,
+                    state: Default::default(),
+                },
+                motion: None,
+            },
+            background: None,
+            viewed: false,
+            download_failed: false,
+            group: None,
+            viewers: Vec::new(),
+            deleted: false,
+            tagged_groups: Vec::new(),
+            liked: false,
+        };
+        worker.archive.put_status(&status).expect("stored");
+        worker.mark_status_deleted("status-gone");
+        let stored = worker
+            .archive
+            .status("status-gone")
+            .expect("read")
+            .expect("there");
+        assert!(stored.deleted);
+        assert!(stored.download_failed, "settled, not spinning");
+        assert!(stored.media_unavailable());
+        assert!(stored.renderable(), "the unavailable notice can show");
+        worker.fetch_status_media("status-gone".into());
+        assert!(
+            worker.status_downloads.is_empty(),
+            "dead media is never fetched"
+        );
+        let told = events.try_iter().any(|event| {
+            matches!(&event, Event::Statuses(statuses)
+            if statuses.iter().any(|status| {
+                status.id == "status-gone" && status.deleted && status.download_failed
+            }))
+        });
+        assert!(told, "the window hears it");
     }
 
     fn jid(id: &str) -> Jid {

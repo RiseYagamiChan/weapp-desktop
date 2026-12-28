@@ -15442,40 +15442,78 @@ fn preview_card(
                 // Inline player: big thumbnail / live frame in the bubble.
                 let h = (card_width * 0.62).clamp(140.0, 320.0);
                 let (rect, resp) = ui.allocate_exact_size(vec2(card_width, h), Sense::click());
-                ui.painter().rect_filled(rect, 8.0, Color32::from_black_alpha(200));
+                ui.painter()
+                    .rect_filled(rect, 8.0, Color32::from_black_alpha(200));
                 let status = view.video.status(&message.id);
-                if status.is_some() { view.video.saw(&message.id); }
+                if status.is_some() {
+                    view.video.saw(&message.id);
+                }
                 let frame = status.as_ref().and_then(|st| st.frame.clone());
                 if let Some(frame) = frame {
                     let shape = frame.resolution_vec2();
-                    let scale = (rect.width()/shape.x.max(1.0)).min(rect.height()/shape.y.max(1.0));
-                    let draw = Rect::from_center_size(rect.center(), shape*scale);
-                    ui.painter().image(frame.id(), draw, Rect::from_min_max(pos2(0.0,0.0),pos2(1.0,1.0)), Color32::WHITE);
-                } else if let Some((chat,id,bytes)) = thumbnail {
+                    let scale =
+                        (rect.width() / shape.x.max(1.0)).min(rect.height() / shape.y.max(1.0));
+                    let draw = Rect::from_center_size(rect.center(), shape * scale);
+                    ui.painter().image(
+                        frame.id(),
+                        draw,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else if let Some((chat, id, bytes)) = thumbnail {
                     let uri = thumbnail_uri(ui.ctx(), chat, id, bytes);
-                    egui::Image::new(uri).fit_to_exact_size(rect.size()).corner_radius(8.0).paint_at(ui, rect);
+                    egui::Image::new(uri)
+                        .fit_to_exact_size(rect.size())
+                        .corner_radius(8.0)
+                        .paint_at(ui, rect);
                 }
                 if status.is_none() {
-                    ui.painter().circle_filled(rect.center(), 28.0, Color32::from_black_alpha(160));
-                    theme::paint_icon(ui, Icon::Play, Rect::from_center_size(rect.center(), Vec2::splat(30.0)), 30.0, Color32::WHITE);
+                    ui.painter()
+                        .circle_filled(rect.center(), 28.0, Color32::from_black_alpha(160));
+                    theme::paint_icon(
+                        ui,
+                        Icon::Play,
+                        Rect::from_center_size(rect.center(), Vec2::splat(30.0)),
+                        30.0,
+                        Color32::WHITE,
+                    );
                 }
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if resp.double_clicked() {
                     if let Some(path) = view.video.path().map(|p| p.to_owned()) {
                         actions.push(expand_video_action(&message.id, &path));
                     } else {
-                        actions.push(Action::PlayVideoLink { message: message.id.clone(), url: preview.url.clone() });
+                        actions.push(Action::PlayVideoLink {
+                            message: message.id.clone(),
+                            url: preview.url.clone(),
+                        });
                     }
                 } else if resp.clicked() {
-                    actions.push(Action::PlayVideoLink { message: message.id.clone(), url: preview.url.clone() });
+                    actions.push(Action::PlayVideoLink {
+                        message: message.id.clone(),
+                        url: preview.url.clone(),
+                    });
                 }
                 if let (Some(st), Some(path)) = (status, view.video.path().map(|p| p.to_owned())) {
-                    let controls = VideoControls { player: view.video, locale: view.locale, accent: palette.accent, expanded: false, window: true, fullscreen: false };
+                    let controls = VideoControls {
+                        player: view.video,
+                        locale: view.locale,
+                        accent: palette.accent,
+                        expanded: false,
+                        window: true,
+                        fullscreen: false,
+                    };
                     video_controls(ui, &controls, &message.id, &path, rect, &st, actions);
                 }
                 ui.add_space(6.0);
             }
-            preview_layout(ui, &palette, preview, if is_video { None } else { thumbnail }, card_width);
+            preview_layout(
+                ui,
+                &palette,
+                preview,
+                if is_video { None } else { thumbnail },
+                card_width,
+            );
         })
         .response;
     // The card's own click target must not cover the inline video
@@ -15504,12 +15542,24 @@ fn preview_card(
         ui.add_space(4.0);
         let (bar, resp) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
         let hover = resp.hovered();
-        ui.painter().rect_filled(bar, 6.0, palette.window.gamma_multiply(if hover { 0.55 } else { 0.35 }));
+        ui.painter().rect_filled(
+            bar,
+            6.0,
+            palette
+                .window
+                .gamma_multiply(if hover { 0.55 } else { 0.35 }),
+        );
         let label = "⚡ INSTANT VIEW";
-        let galley = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.accent);
-        ui.painter().galley(bar.center() - galley.size()/2.0, galley, palette.accent);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), theme::semibold(13.0), palette.accent);
+        ui.painter()
+            .galley(bar.center() - galley.size() / 2.0, galley, palette.accent);
         card_rect = card_rect.union(bar);
-        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        if resp
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
             actions.push(Action::InstantView(preview.url.clone()));
         }
     }
@@ -16177,13 +16227,16 @@ pub(crate) fn sound_action(
     state: crate::audio::State,
 ) -> Action {
     match &audio.path {
-        Some(_) if matches!(state, crate::audio::State::Playing) => Action::StopVoice,
-        Some(path) => Action::SeekVoice {
+        Some(path) if path.is_file() && matches!(state, crate::audio::State::Playing) => {
+            Action::StopVoice
+        }
+        Some(path) if path.is_file() => Action::SeekVoice {
             message: message.to_owned(),
             path: path.clone(),
             fraction: 0.0,
         },
-        None => Action::ToggleMotion {
+        // No file yet, or the cache lost the one named: fetch it.
+        _ => Action::ToggleMotion {
             chat: chat.to_owned(),
             message: message.to_owned(),
         },

@@ -173,9 +173,9 @@ pub struct Account {
     /// The poster whose statuses the viewer shows, and where in them it is.
     pub status_viewer: Option<ChatId>,
     pub status_index: usize,
-    /// The video statuses already asked for when the viewer reached them,
-    /// so a post drawn every frame asks once.
-    pub status_videos_asked: std::collections::HashSet<String>,
+    /// The status media already asked for when the viewer or preview
+    /// reached it, so a post drawn every frame asks once.
+    pub status_media_asked: std::collections::HashSet<String>,
     /// Whether the composer for a new status is open, with its text,
     /// background, and picked picture and caption.
     pub status_composing: bool,
@@ -354,7 +354,7 @@ impl Account {
             statuses_loaded: false,
             status_viewer: None,
             status_index: 0,
-            status_videos_asked: std::collections::HashSet::new(),
+            status_media_asked: std::collections::HashSet::new(),
             status_composing: false,
             status_text: String::new(),
             status_background: crate::ui::updates::BACKGROUNDS[0],

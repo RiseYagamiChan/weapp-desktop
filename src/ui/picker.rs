@@ -1952,7 +1952,7 @@ fn paint_tile(
         }
     }
     // A sticker with a sound kept beside it says so, as its bubble does.
-    if crate::backend::sticker_store::sound_sidecar(path).exists() {
+    if crate::backend::sticker_store::existing_sound(path).is_some() {
         let badge = Rect::from_center_size(shown.max - vec2(10.0, 10.0), Vec2::splat(18.0));
         ui.painter()
             .circle_filled(badge.center(), 9.0, palette.surface);

@@ -297,7 +297,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let escape = (!menu_open || app.reaction_target.is_some())
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     if escape {
-        if app.show_update {
+        // The topmost overlays first: Instant View, then the silent
+        // status preview. Escape closes only that overlay, never the
+        // status viewer or page behind it.
+        if app.instant_view.is_some() {
+            app.instant_view = None;
+        } else if app.status_hold_preview.is_some() {
+            actions.push(Action::HoldStatusPreview(None));
+        } else if app.show_update {
             actions.push(Action::CloseUpdate);
         } else if app.dialog.is_some() {
             actions.push(Action::CloseDialog);
@@ -1833,6 +1840,36 @@ mod tests {
         assert!(matches!(
             app.actions.as_slice(),
             [Action::Open(Page::Chats)]
+        ));
+    }
+
+    #[test]
+    fn escape_closes_only_the_silent_status_preview_first() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        app.page = Page::Updates;
+        app.status_viewer = Some("ada@s.whatsapp.net".into());
+        app.status_hold_preview = Some("status-1".into());
+        let ctx = egui::Context::default();
+        escape(&mut app, &ctx);
+        assert!(
+            matches!(app.actions.as_slice(), [Action::HoldStatusPreview(None)]),
+            "only the preview closes: {:?}",
+            app.actions
+        );
+        assert_eq!(app.page, Page::Updates, "the page stays");
+        assert!(app.status_viewer.is_some(), "the viewer behind it stays");
+        // The next Escape behaves normally and closes the viewer.
+        app.actions.clear();
+        app.status_hold_preview = None;
+        escape(&mut app, &ctx);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::CloseStatusViewer]
         ));
     }
 
