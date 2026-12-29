@@ -4125,9 +4125,25 @@ impl Archive {
         self.put_status(&status)
     }
 
-    /// Forgets statuses posted before `before` (unix seconds); their 24 hours
-    /// are up.
-    pub fn prune_statuses(&self, before: i64) -> Result<()> {
+    /// Forgets statuses posted before `before` (unix seconds); their 24
+    /// hours are up. Returns how many went and their downloaded media
+    /// files, so the caller deletes the local copies with the rows: a
+    /// status file never outlives its 24 hours on this device.
+    pub fn prune_statuses(&self, before: i64) -> Result<(usize, Vec<std::path::PathBuf>)> {
+        let expired: Vec<StatusUpdate> = self
+            .query_statuses(
+                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, group_chat, deleted, tagged_groups, liked FROM statuses",
+            )
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|status| status.timestamp < before)
+            .collect();
+        // query_statuses takes no parameters; the filter above is the
+        // bound. (The table holds at most a day of posts.)
+        let files = expired
+            .iter()
+            .filter_map(|status| status.content.media().and_then(|media| media.path.clone()))
+            .collect();
         self.connection.execute(
             "DELETE FROM status_viewers WHERE status_id IN
                 (SELECT id FROM statuses WHERE timestamp < ?1)",
@@ -4137,9 +4153,10 @@ impl Archive {
             "DELETE FROM pending_status_viewers WHERE at < ?1",
             params![before],
         )?;
-        self.connection
+        let gone = self
+            .connection
             .execute("DELETE FROM statuses WHERE timestamp < ?1", params![before])?;
-        Ok(())
+        Ok((gone, files))
     }
 
     /// Forgets one status update.
@@ -8251,9 +8268,11 @@ pub(crate) mod tests {
                 .and_then(|media| media.path.as_deref()),
             Some(std::path::Path::new("/cache/status-1.jpg"))
         );
-        archive
+        let (gone, files) = archive
             .prune_statuses(stored.timestamp + 1)
             .expect("pruned");
+        assert_eq!(gone, 1);
+        assert_eq!(files, [std::path::PathBuf::from("/cache/status-1.jpg")]);
         assert!(archive.status("status-1").expect("read").is_none());
     }
 

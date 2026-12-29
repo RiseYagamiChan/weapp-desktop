@@ -1312,6 +1312,11 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
+    /// Where the reader left each chat, as points above its bottom (0 is
+    /// the newest message). Reopening a chat returns there instead of
+    /// jumping to the bottom. Missing in older files.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub chat_scroll: HashMap<String, f32>,
 }
 
 impl Default for AccountSettings {
@@ -1328,6 +1333,7 @@ impl Default for AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            chat_scroll: HashMap::new(),
         }
     }
 }
@@ -1346,6 +1352,7 @@ impl AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            chat_scroll: HashMap::new(),
         }
     }
 

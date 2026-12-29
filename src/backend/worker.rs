@@ -1627,6 +1627,9 @@ pub async fn run(
     // file never is: a favourite fetched when the process died would
     // otherwise stay there forever, this folder having no other sweep.
     discard_attachment_staging(&worker.dirs.saved_sticker_dir());
+    // Statuses whose 24 hours ran out while the laptop was off go now,
+    // files and all, before anything shows them.
+    worker.expire_statuses();
     worker.start_bot().await;
     let mut wa_events = wa_events;
     let mut tick = tokio::time::interval(link_watch::CHECK_INTERVAL);
@@ -1713,6 +1716,11 @@ pub async fn run(
                 worker.emit_chats();
             }
             _ = tick.tick() => {
+                // A status file is deleted the moment its 24 hours
+                // from creation are up, not at the next event.
+                if worker.expire_statuses() {
+                    worker.emit_statuses();
+                }
                 worker.watch_link();
                 worker.reveal_unconfirmed_after_grace();
                 worker.settle_presence();
@@ -5441,6 +5449,10 @@ impl Worker {
                 self.drop_own_chat_calls();
                 self.set_status(LinkStatus::Connected);
                 self.fetch_blocklist();
+                // Status media still missing downloads in the
+                // background now the app is online, with no viewed
+                // receipt.
+                self.sweep_status_media();
                 self.retry_message_removals();
                 self.refresh_communities();
                 // A new connection may reach a phone that was away before.

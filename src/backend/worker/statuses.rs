@@ -1,9 +1,14 @@
 //! The worker side of the account status ("story") updates.
 //!
 //! Incoming posts are filed in the archive `statuses` table, with their own
-//! protobuf so their media can be downloaded again. Pictures download into
-//! the media cache on arrival, like any attachment; a video once the viewer
-//! shows its post. Outgoing posts go through the
+//! protobuf so their media can be downloaded again. Pictures and videos
+//! download into the media cache in the background on arrival (and on
+//! reconnect for any still missing), without any viewed receipt: the
+//! sender sees nothing until the post is actually opened. A downloaded
+//! copy of a deleted post stays viewable, marked deleted, until its 24
+//! hours from creation are up, when row and file are deleted together —
+//! on the worker's tick while running, and at startup after the laptop
+//! was off past the deadline. Outgoing posts go through the
 //! protocol library status API, to the audience the phone's privacy setting
 //! names, and never to a wider one.
 
@@ -56,8 +61,9 @@ impl StatusMedia {
         .unwrap_or_default()
     }
 
-    /// A picture downloads on its own, under the automatic limit; a video
-    /// only once the person opens the post, like a clip clicked in a chat.
+    /// The limit when the person opens the post: a picture under the
+    /// automatic limit, a video whole, like a clip clicked in a chat.
+    /// Background downloads use the automatic limit for both.
     fn limit(&self) -> u64 {
         match self {
             Self::Image(_) => ATTACHMENT_DOWNLOAD_LIMIT,
@@ -109,14 +115,69 @@ fn status_audience(
 
 impl Worker {
     /// Reads the live statuses from the archive and hands them to the
-    /// Updates page. Statuses older than their 24 hours are forgotten first.
+    /// Updates page. Statuses older than their 24 hours are forgotten
+    /// first, files and all.
     pub(super) fn emit_statuses(&mut self) {
-        let before = crate::util::now() - STATUS_LIFE_SECS;
-        if let Err(error) = self.archive.prune_statuses(before) {
-            log::warn!("could not prune old statuses: {error}");
-        }
+        self.expire_statuses();
         let statuses = self.archive.statuses().unwrap_or_default();
         self.emit(Event::Statuses(statuses));
+    }
+
+    /// Deletes every status whose 24 hours from creation are up, with
+    /// its downloaded file. Runs on the worker's tick (realtime while
+    /// the app is open), at startup (the laptop may have been off past
+    /// the deadline), and before statuses are handed to the window.
+    /// Returns whether anything went, so the tick can refresh the feed.
+    pub(super) fn expire_statuses(&mut self) -> bool {
+        let before = crate::util::now() - STATUS_LIFE_SECS;
+        match self.archive.prune_statuses(before) {
+            Ok((gone, files)) => {
+                let cache = self.dirs.media_cache_dir();
+                for file in files {
+                    // Only files this app downloaded into its own cache
+                    // are deleted, never a path that points elsewhere.
+                    if file.starts_with(&cache) {
+                        let _ = std::fs::remove_file(&file);
+                    }
+                }
+                gone > 0
+            }
+            Err(error) => {
+                log::warn!("could not prune old statuses: {error}");
+                false
+            }
+        }
+    }
+
+    /// Downloads every live status picture and video still missing its
+    /// file, in the background and without any viewed receipt. Runs on
+    /// reconnect, so a status that arrived while offline (or whose
+    /// download failed then) is fetched once the app is online again.
+    /// A deleted post with no file is settled unavailable, never
+    /// fetched from dead media; one with a file keeps showing it.
+    pub(super) fn sweep_status_media(&mut self) {
+        if self.client.is_none() {
+            return;
+        }
+        self.expire_statuses();
+        let missing: Vec<String> = self
+            .archive
+            .statuses()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|status| {
+                !status.deleted
+                    && matches!(
+                        status.content.effective(),
+                        Content::Image { .. } | Content::Video { .. }
+                    )
+                    && status.media_file().is_none()
+            })
+            .map(|status| status.id)
+            .collect();
+        for id in missing {
+            self.fetch_status_media_limited(id, ATTACHMENT_DOWNLOAD_LIMIT);
+        }
     }
 
     /// Marks a post deleted by its poster. Anti-delete keeps the post,
@@ -394,15 +455,16 @@ impl Worker {
         {
             log::warn!("could not store a status update's raw message: {error}");
         }
-        // A status picture downloads like any attachment, into the cache. A
-        // video waits until the viewer reaches it: clips are larger, and most
-        // are never opened.
+        // A status picture or video downloads in the background, into
+        // the cache, under the automatic limit and with no viewed
+        // receipt: a deleted post's local copy then stays viewable,
+        // marked deleted, for its 24 hours.
         if deleted && !already_downloaded {
             // A redelivery after the revoke: the media is gone, so the
             // post settles unavailable instead of downloading again.
             let _ = self.archive.set_status_download_failed(&status.id, true);
-        } else if !already_downloaded && let Some(image) = base.image_message.as_option() {
-            self.download_status_media(&status.id, &sender, StatusMedia::Image(image.clone()));
+        } else if !already_downloaded && let Some(media) = StatusMedia::of(base) {
+            self.download_status_media(&status.id, &sender, media, ATTACHMENT_DOWNLOAD_LIMIT);
         }
         self.emit_statuses();
     }
@@ -440,7 +502,7 @@ impl Worker {
 
     /// Downloads a status picture or video into the media cache, once at a
     /// time per status.
-    fn download_status_media(&mut self, id: &str, sender: &str, media: StatusMedia) {
+    fn download_status_media(&mut self, id: &str, sender: &str, media: StatusMedia, limit: u64) {
         if !self.status_downloads.insert(id.to_owned()) {
             // Already in flight: say so with the current state rather
             // than dropping the ask silently.
@@ -463,7 +525,7 @@ impl Worker {
             let path = media_path(&dir, &sender, &id, &media.mime(), None);
             let result = with_attachment_deadline(
                 attachment_deadline(media.downloadable().file_length()),
-                download_attachment(&client, media.downloadable(), &dir, &path, media.limit()),
+                download_attachment(&client, media.downloadable(), &dir, &path, limit),
             )
             .await;
             let _ = commands.send(Command::StatusDownloaded {
@@ -480,6 +542,10 @@ impl Worker {
     /// has lost. A deleted post whose file never arrived is settled
     /// unavailable, never fetched from dead media.
     pub(super) fn fetch_status_media(&mut self, id: String) {
+        self.fetch_status_media_limited(id, u64::MAX);
+    }
+
+    fn fetch_status_media_limited(&mut self, id: String, limit: u64) {
         let Some(status) = self.archive.status(&id).ok().flatten() else {
             // Gone (expired or pruned): hand the window the current
             // list so an open viewer closes instead of waiting.
@@ -511,7 +577,8 @@ impl Worker {
             return;
         };
         let sender = status.sender.clone();
-        self.download_status_media(&id, &sender, media);
+        let limit = limit.min(media.limit());
+        self.download_status_media(&id, &sender, media, limit);
     }
 
     /// Files a downloaded status picture or video, or records that it failed.

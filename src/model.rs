@@ -3694,6 +3694,38 @@ pub enum Action {
     },
     /// Plays a video in the open chat once its download finishes.
     PlayVideoWhenDownloaded(String),
+    /// Plays or pauses a voice note from the chat preview. Unlike
+    /// [`Action::PlayVoice`] it sends no played receipt and does not mark
+    /// the chat read: previewing stays invisible to the sender.
+    PreviewPlayVoice {
+        chat: ChatId,
+        message: String,
+        path: PathBuf,
+    },
+    /// Seeks a voice note from the chat preview, as silently.
+    PreviewSeekVoice {
+        chat: ChatId,
+        message: String,
+        path: PathBuf,
+        fraction: f32,
+    },
+    /// Plays a preview voice note once its download finishes, silently.
+    PreviewPlayVoiceWhenDownloaded {
+        chat: ChatId,
+        message: String,
+    },
+    /// Plays or pauses a video from the chat preview, silently: no played
+    /// receipt for a round video message, no read mark.
+    PreviewPlayVideo {
+        chat: ChatId,
+        message: String,
+        path: PathBuf,
+    },
+    /// Plays a preview video once its download finishes, silently.
+    PreviewPlayVideoWhenDownloaded {
+        chat: ChatId,
+        message: String,
+    },
     /// Jumps to a fraction from 0 to 1 of the playing video.
     SeekVideo {
         message: String,
