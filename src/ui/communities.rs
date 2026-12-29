@@ -74,6 +74,26 @@ fn visible_announcements<'a>(
         .filter(|sg| !is_locked(app, &sg.id))
 }
 
+/// Visible subgroups that are ordinary groups, not the Announcements group.
+fn regular_groups<'a>(app: &App, community: &'a CommunityInfo) -> Vec<&'a CommunitySubgroup> {
+    visible_subgroups(app, community)
+        .into_iter()
+        .filter(|sg| !sg.is_default_sub_group)
+        .collect()
+}
+
+/// Whether the community has an Announcements group and no other group:
+/// shown as such instead of as an empty community with a useless View all.
+fn announcement_only(app: &App, community: &CommunityInfo) -> bool {
+    visible_announcements(app, community).is_some() && regular_groups(app, community).is_empty()
+}
+
+/// How many of a community's subgroup rows the list leaves out, which is
+/// what decides whether View all earns its row.
+fn hidden_rows(total_visible: usize, shown: usize) -> usize {
+    total_visible.saturating_sub(shown)
+}
+
 /// Returns the community or Announcements badge to display on a chat card, if any.
 pub fn chat_badge(app: &App, chat: &Chat) -> Option<(String, Color32)> {
     if !chat.is_group() {
@@ -182,6 +202,14 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         })
         .cloned()
         .collect();
+    // Communities with something unread first, then by name, so the list
+    // does not bury an active community under quiet ones.
+    let mut communities = communities;
+    communities.sort_by(|a, b| {
+        app.community_unread(b)
+            .cmp(&app.community_unread(a))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 
     if communities.is_empty() {
         widgets::empty_state(
@@ -248,6 +276,8 @@ struct Entry<'a> {
     chevron: bool,
     selected: bool,
     stop: Stop,
+    /// Extra left room: subgroup rows sit indented under their community.
+    indent: f32,
 }
 
 fn entry_row(app: &mut App, ui: &mut egui::Ui, entry: Entry<'_>) -> egui::Response {
@@ -283,7 +313,10 @@ fn entry_row(app: &mut App, ui: &mut egui::Ui, entry: Entry<'_>) -> egui::Respon
         widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
     }
     let lead = Rect::from_center_size(
-        pos2(rect.left() + row_layout::AVATAR_CENTER, rect.center().y),
+        pos2(
+            rect.left() + entry.indent + row_layout::AVATAR_CENTER,
+            rect.center().y,
+        ),
         Vec2::splat(row_layout::AVATAR),
     );
     match entry.lead {
@@ -302,7 +335,7 @@ fn entry_row(app: &mut App, ui: &mut egui::Ui, entry: Entry<'_>) -> egui::Respon
                 .paint_at(ui, Rect::from_center_size(lead.center(), Vec2::splat(22.0)));
         }
     }
-    let left = rect.left() + row_layout::TEXT_LEFT;
+    let left = rect.left() + entry.indent + row_layout::TEXT_LEFT;
     let right = rect.right() - row_layout::RIGHT_INSET;
     let unread = entry
         .unread
@@ -366,17 +399,25 @@ fn entry_row(app: &mut App, ui: &mut egui::Ui, entry: Entry<'_>) -> egui::Respon
     response
 }
 
-/// What a community's own row says under its name.
-fn community_meta(locale: Locale, groups: usize, members: Option<u32>) -> String {
-    match (groups, members) {
-        (g, Some(m)) if g > 0 => format!(
-            "{} · {}",
-            groups_count_label(locale, g),
-            members_count_label(locale, m as usize)
-        ),
-        (g, None) if g > 0 => groups_count_label(locale, g),
-        (_, Some(m)) => members_count_label(locale, m as usize),
-        _ => gettext(locale, "Community").into_owned(),
+/// What a community's own row says under its name. `groups` counts ordinary
+/// groups only; an announcement-only community says so plainly instead of
+/// reading as a community with one unexplained group.
+fn community_meta(
+    locale: Locale,
+    groups: usize,
+    announcement_only: bool,
+    members: Option<u32>,
+) -> String {
+    let head = if announcement_only {
+        gettext(locale, "Announcements only").into_owned()
+    } else if groups > 0 {
+        groups_count_label(locale, groups)
+    } else {
+        gettext(locale, "Community").into_owned()
+    };
+    match members {
+        Some(m) => format!("{head} · {}", members_count_label(locale, m as usize)),
+        None => head,
     }
 }
 
@@ -393,7 +434,12 @@ fn community_rows(
     let locale = app.locale;
     let visible_count = visible_subgroups(app, community).len();
     let unread = app.community_unread(community);
-    let meta = community_meta(locale, visible_count, community.participant_count);
+    let meta = community_meta(
+        locale,
+        regular_groups(app, community).len(),
+        announcement_only(app, community),
+        community.participant_count,
+    );
     let response = entry_row(
         app,
         ui,
@@ -411,6 +457,7 @@ fn community_rows(
             selected: app.selected_community.as_deref() == Some(community.id.as_str())
                 && app.open_chat.is_none(),
             stop: next_stop(stop_index, Stop::CommunityList),
+            indent: 0.0,
         },
     );
     if response.clicked() {
@@ -418,9 +465,11 @@ fn community_rows(
             .push(Action::OpenCommunity(community.id.clone()));
     }
 
+    let mut shown = 0usize;
     if let Some(announce) = visible_announcements(app, community) {
         let stop = next_stop(stop_index, Stop::CommunityList);
-        subgroup_row(app, ui, community, announce, true, stop);
+        subgroup_row(app, ui, community, announce, true, stop, SUBGROUP_INDENT);
+        shown += 1;
     }
 
     // Up to three joined groups, the latest active first (or those matching
@@ -437,10 +486,13 @@ fn community_rows(
     });
     for sg in joined.iter().take(3) {
         let stop = next_stop(stop_index, Stop::CommunityList);
-        subgroup_row(app, ui, community, sg, false, stop);
+        subgroup_row(app, ui, community, sg, false, stop, SUBGROUP_INDENT);
+        shown += 1;
     }
 
-    if visible_count > 0 {
+    // View all only when the list actually leaves rows out; an
+    // announcement-only community already shows everything it has.
+    if hidden_rows(visible_count, shown) > 0 {
         // View all lines up with the rows' text.
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
         let view = ui
@@ -475,7 +527,7 @@ fn community_rows(
             text.paint(
                 ui,
                 pos2(
-                    rect.left() + row_layout::TEXT_LEFT,
+                    rect.left() + SUBGROUP_INDENT + row_layout::TEXT_LEFT,
                     rect.center().y - text.size().y / 2.0,
                 ),
                 palette.accent,
@@ -495,6 +547,9 @@ fn last_message_preview(app: &App, last: &crate::model::LastMessage) -> String {
 
 /// A subgroup's row: its chat's latest message when joined, its size and a
 /// way in when not. A click opens its chat, or joins it.
+/// How far subgroup rows sit in from their community's row in the list.
+const SUBGROUP_INDENT: f32 = 28.0;
+
 fn subgroup_row(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -502,6 +557,7 @@ fn subgroup_row(
     sg: &CommunitySubgroup,
     is_announcements: bool,
     stop: Stop,
+    indent: f32,
 ) {
     if is_locked(app, &sg.id) {
         return;
@@ -559,6 +615,7 @@ fn subgroup_row(
             chevron: false,
             selected: app.open_chat.as_deref() == Some(sg.id.as_str()),
             stop,
+            indent,
         },
     );
     if response.clicked() {
@@ -691,15 +748,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         return;
     };
 
-    let visible_count = visible_subgroups(app, &community).len();
-    let mut meta = vec![gettext(locale, "Community").into_owned()];
-    meta.push(groups_count_label(locale, visible_count));
-    if let Some(members) = community.participant_count {
-        meta.push(members_count_label(locale, members as usize));
-    }
+    let meta = community_meta(
+        locale,
+        regular_groups(app, &community).len(),
+        announcement_only(app, &community),
+        community.participant_count,
+    );
     // The overview's own margin is the only gap under the header.
     ui.spacing_mut().item_spacing.y = 0.0;
-    if header(app, ui, &community, &meta.join(" · ")) {
+    if header(app, ui, &community, &meta) {
         app.actions.push(Action::SelectCommunity(None));
     }
     let mut overview_stop: u16 = 0;
@@ -771,24 +828,60 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             });
                     }
 
-                    // Joined and unjoined groups (locked subgroups excluded,
-                    // left subgroups offered to join).
+                    // Announcements first, in its own section; the group
+                    // sections below hold ordinary groups only, so nothing
+                    // is listed twice.
+                    if let Some(announce) = visible_announcements(app, &community).cloned() {
+                        section(ui, &palette, gettext(locale, "Announcements").as_ref());
+                        let stop = next_stop(&mut overview_stop, Stop::CommunityOverview);
+                        subgroup_row(app, ui, &community, &announce, true, stop, 0.0);
+                    }
+
+                    // Joined and unjoined ordinary groups (locked subgroups
+                    // excluded, left subgroups offered to join).
                     let joined: Vec<CommunitySubgroup> = community
                         .subgroups
                         .iter()
-                        .filter(|sg| is_joined(app, &sg.id))
+                        .filter(|sg| !sg.is_default_sub_group && is_joined(app, &sg.id))
                         .cloned()
                         .collect();
                     let unjoined: Vec<CommunitySubgroup> = community
                         .subgroups
                         .iter()
                         .filter(|sg| {
-                            !is_locked(app, &sg.id)
+                            !sg.is_default_sub_group
+                                && !is_locked(app, &sg.id)
                                 && !sg.is_hidden_group
                                 && !is_joined(app, &sg.id)
                         })
                         .cloned()
                         .collect();
+
+                    if announcement_only(app, &community) {
+                        ui.add_space(SECTION_GAP);
+                        theme::paragraph(
+                            ui,
+                            gettext(
+                                locale,
+                                "This community only has Announcements, no other groups.",
+                            )
+                            .as_ref(),
+                            theme::regular(13.0),
+                            palette.dim,
+                        );
+                    } else if joined.is_empty() && unjoined.is_empty() {
+                        ui.add_space(SECTION_GAP);
+                        theme::paragraph(
+                            ui,
+                            gettext(
+                                locale,
+                                "No groups found for this community yet. Try Refresh.",
+                            )
+                            .as_ref(),
+                            theme::regular(13.0),
+                            palette.dim,
+                        );
+                    }
 
                     if !joined.is_empty() {
                         section(
@@ -798,7 +891,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                         );
                         for sg in &joined {
                             let stop = next_stop(&mut overview_stop, Stop::CommunityOverview);
-                            subgroup_row(app, ui, &community, sg, sg.is_default_sub_group, stop);
+                            subgroup_row(app, ui, &community, sg, false, stop, 0.0);
                         }
                     }
 
@@ -950,7 +1043,10 @@ pub fn switcher_popup(
                 format!(
                     "{} · {}",
                     gettext(locale, "Community"),
-                    groups_count_label(locale, visible.len())
+                    groups_count_label(
+                        locale,
+                        visible.iter().filter(|sg| !sg.is_default_sub_group).count(),
+                    )
                 ),
                 theme::regular(11.0),
                 palette.dim,
@@ -1153,7 +1249,10 @@ pub fn info_section(
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
                     theme::text(ui, &community.name, theme::semibold(13.5), palette.text);
-                    let groups = groups_count_label(locale, visible.len());
+                    let groups = groups_count_label(
+                        locale,
+                        visible.iter().filter(|sg| !sg.is_default_sub_group).count(),
+                    );
                     let meta = match community.participant_count {
                         Some(m) => {
                             format!("{groups} · {}", members_count_label(locale, m as usize))
@@ -1467,5 +1566,45 @@ mod tests {
             crate::ui::focus::control(&ctx, Stop::CommunityBack).is_some(),
             "the community overview must offer a Back control"
         );
+    }
+
+    #[test]
+    fn announcement_only_community_reads_as_such_and_hides_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let sg = |id: &str, is_default: bool| CommunitySubgroup {
+            id: id.into(),
+            name: id.into(),
+            participant_count: Some(9),
+            is_default_sub_group: is_default,
+            is_general_chat: false,
+            is_hidden_group: false,
+        };
+        let only = CommunityInfo {
+            id: "only@g.us".into(),
+            name: "Only".into(),
+            description: None,
+            participant_count: Some(9),
+            subgroups: vec![sg("only-ann@g.us", true)],
+        };
+        let with_groups = CommunityInfo {
+            subgroups: vec![sg("ann@g.us", true), sg("sub@g.us", false)],
+            ..only.clone()
+        };
+        app.communities = vec![only.clone(), with_groups.clone()];
+
+        assert!(announcement_only(&app, &only));
+        assert!(!announcement_only(&app, &with_groups));
+        assert_eq!(regular_groups(&app, &only).len(), 0);
+        assert_eq!(regular_groups(&app, &with_groups).len(), 1);
+        // The list shows the Announcements row, so nothing is hidden and
+        // View all earns no row; a community with more rows than shown does.
+        assert_eq!(hidden_rows(1, 1), 0);
+        assert_eq!(hidden_rows(6, 4), 2);
+        let meta = community_meta(Locale::English, 0, true, Some(9));
+        assert!(meta.starts_with("Announcements only"), "{meta}");
+        let meta = community_meta(Locale::English, 3, false, Some(9));
+        assert!(meta.starts_with("3 groups"), "{meta}");
     }
 }

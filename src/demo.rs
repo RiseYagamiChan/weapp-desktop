@@ -12767,7 +12767,7 @@ mod tests {
             .rect;
         assert_eq!(row.height(), crate::theme::ROW_HEIGHT);
         let name = find("Berlin Tech Community");
-        let line = find("3 groups · 84 members");
+        let line = find("2 groups · 84 members");
         assert_eq!(name.left(), row.left() + layout::TEXT_LEFT);
         assert_eq!(name.top(), row.top() + layout::NAME_TOP);
         assert_eq!(line.left(), row.left() + layout::TEXT_LEFT);

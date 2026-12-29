@@ -2992,6 +2992,15 @@ impl Worker {
     }
 
     /// Fetches participating WhatsApp Communities and their linked subgroups.
+    ///
+    /// No single WhatsApp answer names every community reliably: the
+    /// participating-metadata query, the slim community list, and the
+    /// hierarchy flags on the participating-groups list each miss some
+    /// communities the others return (announcement-only ones especially),
+    /// and a joined subgroup chat's parent link names its community even
+    /// when all three omit it. The refresh therefore unions all four
+    /// sources instead of trusting the first that answers, and only fails
+    /// when every network source fails, leaving the cache in place.
     fn refresh_communities(&mut self) {
         let Some(client) = self.client.clone() else {
             self.emit(Event::CommunitiesRefreshFailed(
@@ -2999,70 +3008,228 @@ impl Worker {
             ));
             return;
         };
+        // Communities named by a subgroup chat we are still in. A chat we
+        // left proves nothing, so it never resurrects its community.
+        let mut local: Vec<crate::model::CommunityInfo> = Vec::new();
+        if let Ok(chats) = self.archive.chats() {
+            for chat in chats.iter().filter(|chat| !chat.left) {
+                let Some(parent) = chat.parent_group_jid.as_deref() else {
+                    continue;
+                };
+                let community = match local.iter_mut().find(|c| c.id == parent) {
+                    Some(community) => community,
+                    None => {
+                        local.push(crate::model::CommunityInfo {
+                            id: parent.to_owned(),
+                            // An Announcements group usually carries the
+                            // community's own name; a regular subgroup's
+                            // name is not the community's, so leave it to
+                            // a network source and fall back to the id.
+                            name: if chat.is_default_sub_group {
+                                chat.name.clone()
+                            } else {
+                                String::new()
+                            },
+                            description: None,
+                            participant_count: None,
+                            subgroups: Vec::new(),
+                        });
+                        local.last_mut().unwrap()
+                    }
+                };
+                if community.name.is_empty() && chat.is_default_sub_group {
+                    community.name = chat.name.clone();
+                }
+                community.subgroups.push(crate::model::CommunitySubgroup {
+                    id: chat.id.clone(),
+                    name: chat.name.clone(),
+                    participant_count: None,
+                    is_default_sub_group: chat.is_default_sub_group,
+                    is_general_chat: false,
+                    is_hidden_group: false,
+                });
+            }
+        }
         let commands = self.commands.clone();
         let session = self.account_session;
         self.communities_refresh_generation = self.communities_refresh_generation.wrapping_add(1);
         let generation = self.communities_refresh_generation;
         tokio::spawn(async move {
-            let mut communities: Vec<(crate::model::CommunityInfo, bool)> = Vec::new();
-            match client.community().fetch_participating_metadata().await {
-                Ok(map) => {
-                    for (jid, meta) in map {
-                        let name = meta
-                            .subject
-                            .filter(|s| !s.trim().is_empty())
-                            .unwrap_or_else(|| jid.user.to_string());
-                        let description = meta.description.filter(|s| !s.trim().is_empty());
-                        communities.push((
-                            crate::model::CommunityInfo {
-                                id: jid.to_string(),
-                                name,
-                                description,
-                                participant_count: meta.participant_count,
-                                subgroups: Vec::new(),
-                            },
-                            false,
-                        ));
+            use std::collections::HashMap;
+            let mut by_id: HashMap<String, crate::model::CommunityInfo> = HashMap::new();
+            // Subgroups discovered outside `get_subgroups`, by community id.
+            let mut discovered: HashMap<String, Vec<crate::model::CommunitySubgroup>> =
+                HashMap::new();
+            let mut any_source = false;
+            let mut last_error = String::new();
+
+            // Insert or fill in a community; the first source to name it
+            // wins, later ones only fill gaps.
+            fn absorb(
+                by_id: &mut HashMap<String, crate::model::CommunityInfo>,
+                info: crate::model::CommunityInfo,
+            ) {
+                match by_id.entry(info.id.clone()) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(info);
                     }
-                }
-                Err(error) => {
-                    log::warn!("could not fetch participating community metadata: {error}");
-                    match client.community().list_participating().await {
-                        Ok(overviews) => {
-                            for ov in overviews {
-                                let name = ov
-                                    .subject
-                                    .filter(|s| !s.trim().is_empty())
-                                    .unwrap_or_else(|| ov.id.user.to_string());
-                                communities.push((
-                                    crate::model::CommunityInfo {
-                                        id: ov.id.to_string(),
-                                        name,
-                                        description: None,
-                                        participant_count: ov.participant_count,
-                                        subgroups: Vec::new(),
-                                    },
-                                    false,
-                                ));
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        let existing = slot.get_mut();
+                        if existing.name.trim().is_empty()
+                            || existing.name == existing.id.split('@').next().unwrap_or_default()
+                        {
+                            if !info.name.trim().is_empty() {
+                                existing.name = info.name;
                             }
                         }
-                        Err(overview_error) => {
-                            log::warn!(
-                                "could not list participating communities: {overview_error}"
-                            );
-                            let _ = commands.send(Command::CommunitiesRefreshFailed {
-                                session,
-                                generation,
-                                error: overview_error.to_string(),
-                            });
-                            return;
+                        if existing.description.is_none() {
+                            existing.description = info.description;
+                        }
+                        if existing.participant_count.is_none() {
+                            existing.participant_count = info.participant_count;
                         }
                     }
                 }
             }
 
+            match client.community().fetch_participating_metadata().await {
+                Ok(map) => {
+                    any_source = true;
+                    for (jid, meta) in map {
+                        absorb(
+                            &mut by_id,
+                            crate::model::CommunityInfo {
+                                id: jid.to_string(),
+                                name: meta.subject.unwrap_or_default(),
+                                description: meta.description.filter(|s| !s.trim().is_empty()),
+                                participant_count: meta.participant_count,
+                                subgroups: Vec::new(),
+                            },
+                        );
+                    }
+                }
+                Err(error) => {
+                    log::warn!("could not fetch participating community metadata: {error}");
+                    last_error = error.to_string();
+                }
+            }
+
+            match client.community().list_participating().await {
+                Ok(overviews) => {
+                    any_source = true;
+                    for ov in overviews {
+                        absorb(
+                            &mut by_id,
+                            crate::model::CommunityInfo {
+                                id: ov.id.to_string(),
+                                name: ov.subject.unwrap_or_default(),
+                                description: None,
+                                participant_count: ov.participant_count,
+                                subgroups: Vec::new(),
+                            },
+                        );
+                    }
+                }
+                Err(error) => {
+                    log::warn!("could not list participating communities: {error}");
+                    last_error = error.to_string();
+                }
+            }
+
+            // Every group we are in, with its hierarchy: parents name
+            // communities, subgroups name their parent. This is the source
+            // that catches announcement-only communities the two community
+            // queries above sometimes omit.
+            match client.groups().list_participating().await {
+                Ok(groups) => {
+                    any_source = true;
+                    for group in groups {
+                        if group.is_parent_group() {
+                            absorb(
+                                &mut by_id,
+                                crate::model::CommunityInfo {
+                                    id: group.id.to_string(),
+                                    name: group.subject.unwrap_or_default(),
+                                    description: None,
+                                    participant_count: group.participant_count,
+                                    subgroups: Vec::new(),
+                                },
+                            );
+                        } else if let Some(parent) = group.parent_group_jid() {
+                            let parent = parent.to_string();
+                            let is_default = group.is_default_sub_group();
+                            let is_general = group.is_general_chat();
+                            absorb(
+                                &mut by_id,
+                                crate::model::CommunityInfo {
+                                    id: parent.clone(),
+                                    name: if is_default {
+                                        group.subject.clone().unwrap_or_default()
+                                    } else {
+                                        String::new()
+                                    },
+                                    description: None,
+                                    participant_count: None,
+                                    subgroups: Vec::new(),
+                                },
+                            );
+                            discovered.entry(parent).or_default().push(
+                                crate::model::CommunitySubgroup {
+                                    id: group.id.to_string(),
+                                    name: group.subject.unwrap_or_default(),
+                                    participant_count: group.participant_count,
+                                    is_default_sub_group: is_default,
+                                    is_general_chat: is_general,
+                                    is_hidden_group: false,
+                                },
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    log::warn!("could not list participating groups for communities: {error}");
+                    last_error = error.to_string();
+                }
+            }
+
+            if !any_source {
+                let _ = commands.send(Command::CommunitiesRefreshFailed {
+                    session,
+                    generation,
+                    error: last_error,
+                });
+                return;
+            }
+
+            for community in local {
+                for subgroup in &community.subgroups {
+                    let known = discovered.entry(community.id.clone()).or_default();
+                    if !known.iter().any(|sg| sg.id == subgroup.id) {
+                        known.push(subgroup.clone());
+                    }
+                }
+                absorb(&mut by_id, community);
+            }
+
+            let mut communities: Vec<(crate::model::CommunityInfo, bool)> = by_id
+                .into_values()
+                .map(|mut community| {
+                    if community.name.trim().is_empty() {
+                        community.name = community
+                            .id
+                            .split('@')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned();
+                    }
+                    (community, false)
+                })
+                .collect();
+
             for (community, subgroups_loaded) in &mut communities {
+                let found = discovered.remove(&community.id).unwrap_or_default();
                 let Some(jid) = Self::jid_of(&community.id) else {
+                    community.subgroups = found;
                     continue;
                 };
                 match client.community().get_subgroups(&jid).await {
@@ -3086,6 +3253,21 @@ impl Worker {
                                 is_hidden_group: sg.is_hidden_group,
                             })
                             .collect();
+                        // Union in subgroups the other sources found, so a
+                        // partial MEX answer cannot hide a joined group or
+                        // the Announcements group itself.
+                        for subgroup in found {
+                            match mapped.iter_mut().find(|sg| sg.id == subgroup.id) {
+                                Some(existing) => {
+                                    if existing.participant_count.is_none() {
+                                        existing.participant_count = subgroup.participant_count;
+                                    }
+                                    existing.is_default_sub_group |= subgroup.is_default_sub_group;
+                                    existing.is_general_chat |= subgroup.is_general_chat;
+                                }
+                                None => mapped.push(subgroup),
+                            }
+                        }
                         mapped.sort_by(|a, b| {
                             b.is_default_sub_group
                                 .cmp(&a.is_default_sub_group)
@@ -3097,6 +3279,9 @@ impl Worker {
                     }
                     Err(error) => {
                         log::warn!("could not fetch a community's subgroups: {error}");
+                        // The archive merges these into the cached subgroups
+                        // instead of replacing them.
+                        community.subgroups = found;
                     }
                 }
             }

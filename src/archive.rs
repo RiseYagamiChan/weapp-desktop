@@ -938,7 +938,9 @@ impl Archive {
     ///
     /// Each entry pairs a [`crate::model::CommunityInfo`] with `subgroups_loaded`: when
     /// `false` (transient `get_subgroups` error), that community's previously
-    /// cached subgroups and chat links are preserved; when `true`, its cached
+    /// cached subgroups and chat links are preserved and any subgroups the
+    /// refresh still discovered elsewhere (the participating-groups list, a
+    /// joined chat's parent link) are merged in; when `true`, its cached
     /// subgroups and owned chat links are replaced (even if empty).
     pub fn save_communities(
         &self,
@@ -1008,13 +1010,28 @@ impl Archive {
                 "UPDATE chats SET is_parent_group = 1 WHERE id = ?1",
                 params![community.id],
             )?;
+            // A failed subgroup lookup keeps the cache and unions in whatever
+            // the refresh discovered from other sources, so a community found
+            // only through a joined subgroup still shows that subgroup.
+            let merged_subgroups: Vec<crate::model::CommunitySubgroup> = if *subgroups_loaded {
+                Vec::new()
+            } else {
+                let mut merged = prev_subgroups
+                    .get(&community.id)
+                    .cloned()
+                    .unwrap_or_default();
+                for subgroup in &community.subgroups {
+                    match merged.iter_mut().find(|sg| sg.id == subgroup.id) {
+                        Some(existing) => *existing = subgroup.clone(),
+                        None => merged.push(subgroup.clone()),
+                    }
+                }
+                merged
+            };
             let effective_subgroups: &[crate::model::CommunitySubgroup] = if *subgroups_loaded {
                 &community.subgroups
             } else {
-                prev_subgroups
-                    .get(&community.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[])
+                &merged_subgroups
             };
             for subgroup in effective_subgroups {
                 self.connection.execute(
@@ -1032,7 +1049,7 @@ impl Archive {
                         subgroup.is_hidden_group,
                     ],
                 )?;
-                if *subgroups_loaded {
+                if *subgroups_loaded || community.subgroups.iter().any(|sg| sg.id == subgroup.id) {
                     self.connection.execute(
                         "UPDATE chats
                          SET parent_group_jid = ?2, is_default_sub_group = ?3
@@ -9206,6 +9223,24 @@ mod media_path_tests {
         assert_eq!(
             archive
                 .chat("sub-2@g.us")
+                .unwrap()
+                .unwrap()
+                .parent_group_jid
+                .as_deref(),
+            Some("comm-1@g.us")
+        );
+
+        // A failed lookup still merges subgroups discovered elsewhere, so a
+        // community found only through a joined subgroup shows it.
+        archive.ensure_chat("sub-3@g.us", "Discovered WG").unwrap();
+        let mut discovered = initial.clone();
+        discovered.subgroups = vec![make_sg("sub-3@g.us", "Discovered WG", false)];
+        archive.save_communities(&[(discovered, false)]).unwrap();
+        let after_discovered = archive.communities().unwrap();
+        assert_eq!(after_discovered[0].subgroups.len(), 4);
+        assert_eq!(
+            archive
+                .chat("sub-3@g.us")
                 .unwrap()
                 .unwrap()
                 .parent_group_jid

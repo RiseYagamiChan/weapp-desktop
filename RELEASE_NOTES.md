@@ -1,15 +1,15 @@
-# We-App v0.24.57
+# We-App v0.24.58
 
 ## Yang baru
-- Stiker bersuara sekarang dibuat sebagai stiker animasi yang berputar selama suaranya, jadi suaranya bisa diputar di HP. Stiker bersuara yang diterima juga menyimpan suaranya saat disimpan ke favorit, dimasukkan ke pack sendiri, diteruskan, atau dikirim lagi dari picker.
+- Tab Komunitas lebih rapi: grup-grupnya menjorok di bawah komunitasnya, komunitas yang ada pesan belum dibaca tampil duluan, dan tombol Lihat semua hanya muncul kalau memang ada grup yang belum ditampilkan.
 
 ## Perbaikan
-- Status gambar dan video yang belum terunduh sekarang diunduh saat dibuka atau dipratinjau diam-diam, tidak lagi loading terus. Status yang dihapus sebelum medianya terunduh ditandai sudah dihapus pengirim dan tidak ditawari coba lagi.
-- Esc saat pratinjau status diam-diam terbuka sekarang menutup pratinjau itu saja, tidak ikut menutup halaman status.
+- Komunitas yang cuma punya Pengumuman sekarang ditandai "Pengumuman saja", bukan terlihat seperti komunitas kosong.
+- Komunitas yang sebelumnya tidak terdeteksi sekarang dicari dari beberapa sumber sekaligus, termasuk grup Pengumuman atau grup yang sudah kamu ikuti, jadi tidak hilang dari tab Komunitas.
 
 ## What's new
-- Audio stickers are now made as animated stickers that loop for as long as their sound, so the sound plays on phones. A received audio sticker also keeps its sound when saved to favorites, added to your own pack, forwarded, or sent again from the picker.
+- The Communities tab is tidier: groups sit indented under their community, communities with unread messages come first, and View all only appears when some groups are actually left out.
 
 ## Fixes
-- Status pictures and videos that have not downloaded yet now download when opened or stealth-previewed, instead of loading forever. A status deleted before its media downloaded is marked deleted by the sender, with no retry offered.
-- Esc while the stealth status preview is open now closes only that preview, not the status page behind it.
+- A community that only has Announcements is now labelled "Announcements only" instead of looking like an empty community.
+- Communities that were not detected before are now looked up from several sources at once, including the Announcements group or a group you already joined, so they no longer go missing from the Communities tab.

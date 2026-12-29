@@ -4523,6 +4523,15 @@ msgstr "{names} dan {last} sedang mengetik…"
 msgid "Announcements"
 msgstr "Pengumuman"
 
+msgid "Announcements only"
+msgstr "Pengumuman saja"
+
+msgid "This community only has Announcements, no other groups."
+msgstr "Komunitas ini hanya punya Pengumuman, tidak ada grup lain."
+
+msgid "No groups found for this community yet. Try Refresh."
+msgstr "Belum ada grup yang ditemukan untuk komunitas ini. Coba Muat ulang."
+
 msgid "Group"
 msgstr "Grup"
 

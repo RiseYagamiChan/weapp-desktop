@@ -1123,9 +1123,12 @@ Shift+Tab bring the focused button into view, too.
 
 **Communities** in the rail lists the WhatsApp Communities you belong to:
 each community, its **Announcements** group, and the groups of it you were
-active in last, with **View all** for the rest. ZapFast reads your communities
-and their groups from WhatsApp when it connects and keeps them in the
-account's archive; the refresh button in the list's header reads them again.
+active in last, indented under it, with **View all** only when some groups
+are left out. A community with no groups besides Announcements is labelled
+**Announcements only**. ZapFast reads your communities and their groups from
+WhatsApp when it connects, checking several sources so a community named by
+a group you already joined is not missed, and keeps them in the account's
+archive; the refresh button in the list's header reads them again.
 
 - Click **Announcements** or a group to open its chat beside the list, or a
   group you have not joined to join it. Click a community to see its
