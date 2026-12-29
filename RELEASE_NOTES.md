@@ -1,19 +1,13 @@
-# We-App v0.24.60
+# We-App v0.24.61
 
 ## Yang baru
-- Preview chat sekarang bisa memutar video dan voice note langsung di tempatnya, dan stikernya bergerak serta bersuara seperti di ruang chat, semuanya tanpa menandai chat sudah dibaca.
-- Membuka chat kembali ke posisi terakhir kamu meninggalkannya, bukan lompat ke pesan terbaru.
-- Media status terdownload otomatis di background saat online, tanpa tanda sudah dilihat; status yang dihapus tetap bisa dilihat dari salinan lokalnya bertanda terhapus, dan file-nya terhapus sendiri tepat 24 jam dari status dibuat.
+- Video yang disalin dari desktop lalu ditempel di chat sekarang dinormalisasi sebelum dikirim: formatnya diubah jadi MP4 yang bisa diputar HP (H.264 + AAC, metadata di depan), jadi video hasil paste tidak lagi gagal diputar di HP. Video MP4 yang sudah cocok tetap dikirim apa adanya, dan video yang tidak bisa diubah di komputer ini dikirim sebagai dokumen supaya file aslinya tetap sampai.
 
 ## Perbaikan
-- Bubble di preview chat tidak lagi memanjang kosong; ukurannya mengikuti isi pesannya, jamnya di pojok bawah, dan tampilannya lebih rapi.
-- Status yang sudah dihapus di preview tidak lagi menawarkan Repost dan Download.
+- Metadata video yang dikirim (durasi, ukuran, gambar sampul) sekarang dibaca dari file hasil normalisasi yang benar-benar terkirim, dan video pendek tidak lagi tercatat berdurasi 0 detik.
 
 ## What's new
-- The chat preview now plays videos and voice notes in place, and its stickers move and sound as they do in the room, all without marking the chat read.
-- Reopening a chat returns to where you left it instead of jumping to the newest message.
-- Status media downloads automatically in the background while online, with no seen mark; a deleted status stays viewable from its local copy, marked deleted, and its file deletes itself exactly 24 hours after the status was created.
+- A video copied from the desktop and pasted into a chat is now normalised before sending: it becomes a phone-playable MP4 (H.264 + AAC, metadata up front), so a pasted video no longer fails to play on the phone. An MP4 that already fits is sent untouched, and a video that cannot be converted on this computer goes as a document so the original file still arrives.
 
 ## Fixes
-- A preview bubble no longer stretches empty down the card; it hugs its message, the time sits at its foot, and the preview looks tidier.
-- A deleted status in the preview no longer offers Repost and Download.
+- The sent video's metadata (duration, size, poster frame) is now read from the normalised file actually sent, and a short video no longer reports a 0-second duration.
