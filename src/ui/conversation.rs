@@ -7571,9 +7571,50 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         }
     }
     conversation.key_scroll = key_scroll;
+    let has_messages = !conversation.messages.is_empty();
     app.conversations
         .insert(chat.id.clone(), std::mem::take(&mut conversation));
     app.at_bottom = at_bottom;
+    // A chat reopened away from its bottom returns to the place the
+    // reader left it (points above the bottom, saved per chat), once
+    // its messages are here to measure. A jump or the unread divider
+    // wins over the saved place.
+    let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    let restoring = app
+        .restore_scroll
+        .as_ref()
+        .is_some_and(|(restore_chat, _)| restore_chat == &chat.id);
+    if restoring && has_messages && app.scroll_anchor.is_none() && divider.is_none() {
+        let (_, place) = app.restore_scroll.take().expect("checked above");
+        let target = (max_offset - place).clamp(0.0, max_offset);
+        if (output.state.clamped_offset().y - target).abs() >= 0.5 {
+            super::widgets::scroll_offset_later(
+                ui.ctx(),
+                output.id,
+                vec2(output.state.clamped_offset().x, target),
+            );
+            ui.ctx().request_discard("restored the chat's saved place");
+        }
+        app.at_bottom = place <= 24.0;
+        app.scroll_to_bottom = false;
+    } else if restoring && (app.scroll_anchor.is_some() || divider.is_some()) {
+        app.restore_scroll = None;
+    }
+    // Remember where the reader is in this chat, so reopening it (even
+    // after a restart) returns here. Only a place the reader chose is
+    // saved: the opening pin, a jump, and a restore in flight are the
+    // program's, and saving them would erase the reader's place.
+    if has_messages && !restoring && (reader_moved || at_bottom) && max_offset > 0.0 {
+        let place = (max_offset - output.state.clamped_offset().y).max(0.0);
+        let saved = app.account().settings.chat_scroll.get(&chat.id).copied();
+        if saved.is_none_or(|saved| (saved - place).abs() >= 1.0) {
+            app.account_mut()
+                .settings
+                .chat_scroll
+                .insert(chat.id.clone(), place);
+            app.account_mut().mark_settings_dirty();
+        }
+    }
     if app.scroll_to_bottom
         && (reader_scrolled || (keyboard_navigation.get() && !scroll_forced && !hold_bottom))
     {

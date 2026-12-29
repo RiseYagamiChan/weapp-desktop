@@ -809,6 +809,12 @@ pub struct App {
     pub(crate) status_hold_preview: Option<String>,
     /// Video to play once its download finishes.
     video_wanted: Option<(ChatId, String)>,
+    /// The wanted video was asked for from the chat preview, so it plays
+    /// silently, with no played receipt.
+    video_wanted_preview: bool,
+    /// The wanted voice clip was asked for from the chat preview, so it
+    /// plays silently, with no played receipt.
+    voice_wanted_preview: bool,
     /// The replied message the keys asked to go to while it was not loaded:
     /// the list moves to it once history brings it, and stays put until then.
     pending_follow: Option<PendingFollow>,
@@ -999,6 +1005,10 @@ pub struct App {
     pub at_bottom: bool,
     /// Message id to scroll into view.
     pub scroll_anchor: Option<String>,
+    /// A chat just opened whose saved place (points above its bottom)
+    /// its message list restores on its first showing, instead of
+    /// jumping to the newest message.
+    pub restore_scroll: Option<(ChatId, f32)>,
     /// A message reached from a quote or a search result, which flashes
     /// once it is in view so the eye finds it.
     pub jump_highlight: Option<JumpHighlight>,
@@ -1914,6 +1924,8 @@ impl App {
             video_status: None,
             status_hold_preview: None,
             video_wanted: None,
+            video_wanted_preview: false,
+            voice_wanted_preview: false,
             pending_follow: None,
             voice_chat: None,
             voice_clip_chat: None,
@@ -1997,6 +2009,7 @@ impl App {
             scroll_page: None,
             at_bottom: true,
             scroll_anchor: None,
+            restore_scroll: None,
             jump_highlight: None,
             message_cursor: HashMap::new(),
             cursor_followed: None,
@@ -7389,13 +7402,27 @@ impl App {
             Ok(path) => {
                 if want_video {
                     self.video_wanted = None;
-                    self.actions.push(Action::PlayVideo {
-                        message: id.to_owned(),
-                        path,
-                    });
+                    if std::mem::take(&mut self.video_wanted_preview) {
+                        self.actions.push(Action::PreviewPlayVideo {
+                            chat: chat.to_owned(),
+                            message: id.to_owned(),
+                            path,
+                        });
+                    } else {
+                        self.actions.push(Action::PlayVideo {
+                            message: id.to_owned(),
+                            path,
+                        });
+                    }
                 } else if want_voice {
                     self.voice_wanted = None;
-                    if open {
+                    if std::mem::take(&mut self.voice_wanted_preview) {
+                        self.actions.push(Action::PreviewPlayVoice {
+                            chat: chat.to_owned(),
+                            message: id.to_owned(),
+                            path,
+                        });
+                    } else if open {
                         self.actions.push(Action::PlayVoice {
                             message: id.to_owned(),
                             path,
@@ -7406,6 +7433,11 @@ impl App {
             Err(()) => {
                 if want_voice {
                     self.voice_wanted = None;
+                    self.voice_wanted_preview = false;
+                }
+                if want_video {
+                    self.video_wanted = None;
+                    self.video_wanted_preview = false;
                 }
             }
         }
@@ -7726,8 +7758,32 @@ impl App {
         if !matches!(self.page, Page::Calls | Page::Communities) {
             self.page = Page::Chats;
         }
-        self.scroll_to_bottom = true;
-        self.at_bottom = true;
+        // Reopening a chat returns to where the reader left it, when
+        // that was not the bottom and nothing unread waits: unread
+        // still lands on its divider, as before. A chat already open
+        // keeps the place it is showing.
+        let saved_place = self
+            .account()
+            .settings
+            .chat_scroll
+            .get(&id)
+            .copied()
+            .filter(|place| *place > 24.0);
+        let unread_waiting = self
+            .chat(&id)
+            .is_some_and(|chat| chat.unread > 0 || chat.marked_unread);
+        match saved_place {
+            Some(place) if !unread_waiting && self.scroll_anchor.is_none() => {
+                self.scroll_to_bottom = false;
+                self.at_bottom = false;
+                self.restore_scroll = Some((id.clone(), place));
+            }
+            _ => {
+                self.scroll_to_bottom = true;
+                self.at_bottom = true;
+                self.restore_scroll = None;
+            }
+        }
         self.focus_composer = true;
         self.ensure_loaded(&id);
         // Read again on every open: a pin that expired while the chat was
@@ -10551,7 +10607,46 @@ impl App {
             Action::PlayVideoWhenDownloaded(message) => {
                 self.voice_chat = None;
                 self.voice_wanted = None;
+                self.video_wanted_preview = false;
                 self.video_wanted = self.open_chat.clone().map(|chat| (chat, message));
+            }
+            Action::PreviewPlayVoice {
+                chat,
+                message,
+                path,
+            } => self.preview_play_voice(chat, message, path),
+            Action::PreviewSeekVoice {
+                chat,
+                message,
+                path,
+                fraction,
+            } => {
+                self.video.stop();
+                self.voice_wanted = None;
+                self.voice_wanted_preview = false;
+                self.cancel_sticker_sound();
+                self.voice_chat = None;
+                self.voice_clip_chat = Some(chat);
+                self.player.set_speed(1.0);
+                if let Err(error) = self.player.seek(&message, &path, fraction) {
+                    self.toast_error(error);
+                }
+            }
+            Action::PreviewPlayVoiceWhenDownloaded { chat, message } => {
+                self.voice_wanted_preview = true;
+                self.voice_wanted = Some((chat, message, Instant::now()));
+            }
+            Action::PreviewPlayVideo {
+                chat,
+                message,
+                path,
+            } => self.preview_play_video(chat, message, path),
+            Action::PreviewPlayVideoWhenDownloaded { chat, message } => {
+                self.voice_chat = None;
+                self.voice_wanted = None;
+                self.voice_wanted_preview = false;
+                self.video_wanted_preview = true;
+                self.video_wanted = Some((chat, message));
             }
             Action::SeekVideo { message, fraction } => self.video.seek(&message, fraction),
             Action::ToggleVideoSound => self.video.toggle_mute(),
@@ -13504,6 +13599,36 @@ impl App {
         }
     }
 
+    /// Plays or pauses a voice note from the chat preview. The preview
+    /// never marks anything read, so this sends no played receipt and
+    /// starts no run into the next voice message, whatever chat is open.
+    fn preview_play_voice(&mut self, chat: ChatId, message: String, path: PathBuf) {
+        self.video.stop();
+        self.voice_wanted = None;
+        self.voice_wanted_preview = false;
+        self.cancel_sticker_sound();
+        self.voice_chat = None;
+        self.voice_clip_chat = Some(chat);
+        self.player.set_speed(1.0);
+        if let Err(error) = self.player.toggle(&message, &path) {
+            self.toast_error(error);
+        }
+    }
+
+    /// Plays or pauses a video from the chat preview, as silently: a
+    /// round video message sends no played receipt from here.
+    fn preview_play_video(&mut self, chat: ChatId, message: String, path: PathBuf) {
+        self.player.stop();
+        self.voice_chat = None;
+        self.voice_wanted = None;
+        self.voice_wanted_preview = false;
+        self.cancel_sticker_sound();
+        self.video.set_expanded(false);
+        self.video.toggle(&message, &path);
+        self.video_chat = Some(chat);
+        self.video_status = None;
+    }
+
     /// Whether `message` in `chat` is an audio sticker with a sound.
     fn is_sticker_sound(&self, chat: &str, message: &str) -> bool {
         self.conversations
@@ -15560,6 +15685,43 @@ mod tests {
                 "Ctrl/Cmd+Z crossed the composer ownership boundary"
             );
         }
+    }
+
+    /// Reopening a chat returns to the place the reader left it, saved
+    /// per chat, instead of jumping to the bottom. Unread waiting still
+    /// lands at the bottom (its divider), and a chat left at the bottom
+    /// opens at the bottom.
+    #[test]
+    fn reopening_a_chat_restores_its_saved_place() {
+        let mut app = app();
+        app.chats
+            .push(Chat::new("ada@s.whatsapp.net".into(), "Ada".into()));
+        app.chats
+            .push(Chat::new("bob@s.whatsapp.net".into(), "Bob".into()));
+        app.account_mut()
+            .settings
+            .chat_scroll
+            .insert("ada@s.whatsapp.net".into(), 640.0);
+        app.open_chat("ada@s.whatsapp.net".into());
+        assert_eq!(
+            app.restore_scroll,
+            Some(("ada@s.whatsapp.net".into(), 640.0))
+        );
+        assert!(!app.scroll_to_bottom);
+        assert!(!app.at_bottom);
+
+        // No saved place: the bottom, as before.
+        app.open_chat("bob@s.whatsapp.net".into());
+        assert_eq!(app.restore_scroll, None);
+        assert!(app.scroll_to_bottom);
+
+        // Unread waiting wins over the saved place.
+        if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id.starts_with("ada")) {
+            chat.unread = 2;
+        }
+        app.open_chat("ada@s.whatsapp.net".into());
+        assert_eq!(app.restore_scroll, None);
+        assert!(app.scroll_to_bottom);
     }
 
     /// Normal edits within one ownership lifetime keep ordinary undo/redo.

@@ -836,11 +836,26 @@ fn hold_preview(
                         laid.show(ui, palette.text);
                     }
                     ui.add_space(10.0);
+                    // A deleted or unavailable status has nothing to
+                    // repost or download; say so plainly instead of
+                    // offering buttons that cannot work.
+                    let gone = status.deleted || status.media_unavailable();
+                    if gone {
+                        ui.horizontal(|ui| {
+                            theme::icon(ui, Icon::Ban, 14.0, palette.dim);
+                            theme::text(
+                                ui,
+                                gettext(locale, "Deleted by sender").as_ref(),
+                                theme::regular(13.0),
+                                palette.dim,
+                            );
+                        });
+                    }
                     ui.horizontal(|ui| {
-                        if ui.button("Repost").clicked() {
+                        if !gone && ui.button("Repost").clicked() {
                             actions.push(Action::RepostStatus(status.id.clone()));
                         }
-                        if ui.button("Download").clicked() {
+                        if !gone && ui.button("Download").clicked() {
                             actions.push(Action::DownloadStatus(status.id.clone()));
                         }
                         if let Some(url) = status.caption().and_then(crate::instant_view::find_url)
