@@ -372,9 +372,13 @@ protocol. These notes are for coding agents and new contributors.
 - Status updates (the Updates page, `src/ui/updates.rs`; the worker's
   `backend/worker/statuses.rs`) are filed in the archive's `statuses` table
   for their 24 hours, with each post's raw protobuf so its media can be
-  downloaded again. A picture downloads on arrival; a video only once the
-  viewer reaches its post (`Action::FetchStatusVideo`, asked once per post
-  through `status_videos_asked`), without the automatic size limit. It plays
+  downloaded again. Pictures and videos download in the background on arrival and on
+  reconnect (`sweep_status_media`), under the automatic size limit and
+  with no viewed receipt; opening a post fetches a missing video whole
+  (`Action::FetchStatusMedia`). A deleted post's downloaded copy stays
+  viewable, marked deleted, and row and file are deleted together 24
+  hours after creation: on the worker tick, at startup, and before the
+  feed is emitted (`expire_statuses`). It plays
   in the card through the shared `video::Player`, owned by the post
   (`App::video_status`) rather than a chat: `tick_video` stops it once the
   viewer leaves that post, and it starts by itself once per visit. Posting goes through `client.status()` to the audience

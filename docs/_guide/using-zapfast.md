@@ -942,6 +942,12 @@ When the chips do not fit the chat list's width, the row fades at its edge:
 scroll it with the mouse wheel or a touchpad. The label row scrolls the same
 way.
 
+Press and hold a chat's profile picture to preview the conversation without
+opening it or marking anything read. In the preview, stickers move and sound,
+and videos and voice notes play in place, still without the sender seeing
+anything. Reopening a chat returns to where you left it in that chat, unless
+unread messages are waiting, which open at the first unread as before.
+
 Right-click a chat to pin, favorite, archive, mark as unread, or mute it for
 eight hours, one week, or indefinitely. These changes also apply on your
 phone. **Clear chat** is in this menu and in the chat header's menu; it needs a
