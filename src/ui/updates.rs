@@ -520,6 +520,19 @@ fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action
     .paint(ui, pos2(left, rect.top() + layout::LINE_TOP), line_color);
 }
 
+/// The size a picture of `dimensions` takes inside `room`, scaled to
+/// touch one edge without cropping or stretching. Unknown dimensions
+/// fill the room and let the image widget keep the aspect itself.
+fn fitted_media_size(room: Vec2, dimensions: Option<(u32, u32)>) -> Vec2 {
+    match dimensions {
+        Some((width, height)) if width > 0 && height > 0 => {
+            let size = vec2(width as f32, height as f32);
+            size * (room.x / size.x).min(room.y / size.y)
+        }
+        _ => room,
+    }
+}
+
 /// The stealth preview card: opened by press-and-hold, stays open after
 /// release to browse all of the person's posts. Nothing here marks a
 /// post viewed or tells WhatsApp — that is the point of the preview.
@@ -660,9 +673,21 @@ fn hold_preview(
                         Content::Image { media, .. } => {
                             if let Some(path) = media.path.as_deref().filter(|path| path.is_file())
                             {
-                                ui.add(
-                                    widgets::file_image(ui, path)
-                                        .max_size(vec2(ui.available_width(), media_height)),
+                                // Centre the picture in the full media
+                                // area: a tall picture fitted by height
+                                // used to sit against the left edge with
+                                // all the spare room piled on the right.
+                                let (rect, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), media_height),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(rect, 10.0, palette.surface_active);
+                                let fitted =
+                                    fitted_media_size(rect.size(), media.width.zip(media.height));
+                                let draw = Rect::from_center_size(rect.center(), fitted);
+                                ui.put(
+                                    draw,
+                                    widgets::file_image(ui, path).fit_to_exact_size(draw.size()),
                                 );
                             } else {
                                 let failed = status.media_unavailable();
@@ -800,7 +825,15 @@ fn hold_preview(
                         && let Some(caption) = status.caption().filter(|c| !c.trim().is_empty())
                     {
                         ui.add_space(6.0);
-                        theme::text(ui, caption.to_owned(), theme::regular(13.0), palette.text);
+                        let laid = widgets::paragraph(
+                            ui,
+                            caption,
+                            theme::regular(13.0),
+                            palette.text,
+                            ui.available_width(),
+                            Align::LEFT,
+                        );
+                        laid.show(ui, palette.text);
                     }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
@@ -3082,6 +3115,26 @@ mod tests {
         assert!(reset_status_zoom(&ctx), "Escape resets a zoom");
         assert!(!reset_status_zoom(&ctx), "then Escape is the viewer's");
         assert_eq!(status_zoom(&ctx, "a").scale, 1.0);
+    }
+
+    #[test]
+    fn preview_picture_fits_the_card_without_stretching() {
+        use super::fitted_media_size;
+        // Tall 3:4 picture in the preview card's media area fits by
+        // height and keeps its aspect, leaving equal room both sides
+        // once centred.
+        let fitted = fitted_media_size(vec2(312.0, 370.0), Some((1080, 1440)));
+        assert_eq!(fitted, vec2(277.5, 370.0));
+        // Wide picture fits by width.
+        assert_eq!(
+            fitted_media_size(vec2(312.0, 370.0), Some((1600, 900))),
+            vec2(312.0, 175.5)
+        );
+        // Unknown size fills the room.
+        assert_eq!(
+            fitted_media_size(vec2(312.0, 370.0), None),
+            vec2(312.0, 370.0)
+        );
     }
 
     #[test]

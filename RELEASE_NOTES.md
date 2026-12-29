@@ -1,15 +1,13 @@
-# We-App v0.24.58
+# We-App v0.24.59
 
 ## Yang baru
-- Tab Komunitas lebih rapi: grup-grupnya menjorok di bawah komunitasnya, komunitas yang ada pesan belum dibaca tampil duluan, dan tombol Lihat semua hanya muncul kalau memang ada grup yang belum ditampilkan.
+- Pratinjau status diam-diam lebih rapi: gambarnya pas di tengah kartu.
 
 ## Perbaikan
-- Komunitas yang cuma punya Pengumuman sekarang ditandai "Pengumuman saja", bukan terlihat seperti komunitas kosong.
-- Komunitas yang sebelumnya tidak terdeteksi sekarang dicari dari beberapa sumber sekaligus, termasuk grup Pengumuman atau grup yang sudah kamu ikuti, jadi tidak hilang dari tab Komunitas.
+- Gambar status yang tinggi tidak lagi menempel di kiri dengan ruang kosong besar di kanan; sekarang gambar dipaskan ke area kartu tanpa dipotong atau ditarik, dan caption panjang tampil membungkus rapi di bawahnya.
 
 ## What's new
-- The Communities tab is tidier: groups sit indented under their community, communities with unread messages come first, and View all only appears when some groups are actually left out.
+- The silent status preview is tidier: the picture sits properly centred in its card.
 
 ## Fixes
-- A community that only has Announcements is now labelled "Announcements only" instead of looking like an empty community.
-- Communities that were not detected before are now looked up from several sources at once, including the Announcements group or a group you already joined, so they no longer go missing from the Communities tab.
+- A tall status picture no longer sticks to the left with a big empty gap on the right; it now fits the card area without cropping or stretching, and a long caption wraps neatly underneath.

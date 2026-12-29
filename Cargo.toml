@@ -1,6 +1,6 @@
 [package]
 name = "we-app"
-version = "0.24.58"
+version = "0.24.59"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
