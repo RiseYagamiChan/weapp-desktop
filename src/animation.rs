@@ -725,7 +725,7 @@ pub(crate) fn poster(bytes: &[u8]) -> Option<Poster> {
         .values()
         .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))?;
     let (width, height) = (u32::from(track.width()), u32::from(track.height()));
-    let seconds = mp4.duration().as_secs_f64().round() as u32;
+    let seconds = (mp4.duration().as_secs_f64().round() as u32).max(1);
     // A second in, within what a sixty-frame clip costs to decode.
     let frames = (track.frame_rate().round() as usize).clamp(1, 60);
     let picture = decode_mp4_from(std::io::Cursor::new(bytes), size, frames)

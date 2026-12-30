@@ -1170,19 +1170,46 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
                             // player is the last resort, and the log
                             // keeps both reasons instead of swallowing
                             // Media Foundation's.
-                            Err(mf_reason) => {
-                                log::warn!(
-                                    "video cannot play in the app: {reason}; Media Foundation: {mf_reason}"
-                                );
-                                Err(format!("{reason}; Media Foundation: {mf_reason}"))
-                            }
+                            Err(mf_reason) => Err(format!(
+                                "{reason}; Media Foundation: {mf_reason}"
+                            )),
                         }
                     }
                     #[cfg(not(windows))]
-                    {
-                        Err(reason)
+                    Err(reason)
+                }
+            };
+            // Last in-app chance before the system player: ffmpeg, when
+            // installed, decodes the codecs neither decoder above could
+            // (a status video in HEVC on a Windows without that codec
+            // used to open outside the app). Only while nothing was
+            // sent yet, as above.
+            let outcome = match outcome {
+                Err(reason) => {
+                    let (ff_sent, ff_outcome) =
+                        decode_with_ffmpeg(&path, from, side, &sender, &waker);
+                    match ff_outcome {
+                        Ok(()) => {
+                            log::info!(
+                                "video plays in the app through ffmpeg ({ff_sent} frame(s) so far): {reason}"
+                            );
+                            Ok(())
+                        }
+                        Err(ff_reason) if ff_sent > 0 => {
+                            log::warn!(
+                                "ffmpeg stopped after {ff_sent} frame(s), playing what arrived: {ff_reason}"
+                            );
+                            Ok(())
+                        }
+                        Err(ff_reason) => {
+                            log::warn!(
+                                "video cannot play in the app: {reason}; ffmpeg: {ff_reason}"
+                            );
+                            Err(format!("{reason}; ffmpeg: {ff_reason}"))
+                        }
                     }
                 }
+                other => other,
             };
             let last = match outcome {
                 Ok(()) => Delivery::End,
@@ -1195,6 +1222,101 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
         log::warn!("could not start the video decoder: {error}");
     }
     receiver
+}
+
+/// Decodes `path` from `from` through `ffmpeg` when it is installed,
+/// streaming scaled RGBA frames at up to 30 fps. Returns how many frames
+/// were sent and, on failure, why ffmpeg could not read it either.
+fn decode_with_ffmpeg(
+    path: &Path,
+    from: Duration,
+    side: u32,
+    frames: &SyncSender<Delivery>,
+    waker: &Waker,
+) -> (usize, Result<(), String>) {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let probe = match Command::new("ffprobe")
+        .args([
+            "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height:format=duration",
+            "-of", "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+    {
+        Ok(probe) => probe,
+        Err(error) => return (0, Err(format!("ffmpeg is not available: {error}"))),
+    };
+    let text = String::from_utf8_lossy(&probe.stdout);
+    let mut lines = text.lines();
+    let mut dims = lines.next().unwrap_or_default().split(',');
+    let (Some(width), Some(height)) = (
+        dims.next().and_then(|v| v.trim().parse::<u32>().ok()),
+        dims.next().and_then(|v| v.trim().parse::<u32>().ok()),
+    ) else {
+        return (0, Err("ffprobe found no video stream".to_owned()));
+    };
+    if width == 0 || height == 0 {
+        return (0, Err("ffprobe found no video stream".to_owned()));
+    }
+    if let Some(total) = lines
+        .next()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+    {
+        let _ = frames.send(Delivery::Length(Duration::from_secs_f64(total)));
+        waker.wake();
+    }
+    let (out_width, out_height) = fitted(width, height, side);
+    let fps = 30u32;
+    let mut child = match Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", &format!("{:.3}", from.as_secs_f64()), "-i"])
+        .arg(path)
+        .args([
+            "-an",
+            "-vf",
+            &format!("fps={fps},scale={out_width}:{out_height}"),
+            "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => return (0, Err(format!("ffmpeg is not available: {error}"))),
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        return (0, Err("ffmpeg gave no output".to_owned()));
+    };
+    let frame_bytes = out_width as usize * out_height as usize * 4;
+    let mut buffer = vec![0u8; frame_bytes];
+    let mut sent = 0usize;
+    loop {
+        if stdout.read_exact(&mut buffer).is_err() {
+            break;
+        }
+        let at = from + Duration::from_millis(sent as u64 * 1000 / u64::from(fps));
+        let image = ColorImage::from_rgba_unmultiplied(
+            [out_width as usize, out_height as usize],
+            &buffer,
+        );
+        if frames.send(Delivery::Frame(at, image)).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return (sent, Ok(()));
+        }
+        waker.wake();
+        sent += 1;
+    }
+    let _ = child.wait();
+    if sent == 0 {
+        (0, Err("ffmpeg decoded no frames".to_owned()))
+    } else {
+        (sent, Ok(()))
+    }
 }
 
 /// A video's frames in order, decoded a few ahead on their own thread, for
@@ -1921,6 +2043,39 @@ mod tests {
         };
         assert_eq!(notice, Notice::Unsupported(path));
         assert!(player.message().is_none());
+    }
+
+    #[test]
+    fn a_hevc_video_plays_in_the_app_through_ffmpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("status.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args([
+                "-v", "error", "-f", "lavfi",
+                "-i", "testsrc=size=144x256:rate=10:duration=1",
+                "-c:v", "libx265", "-pix_fmt", "yuv420p", "-y",
+            ])
+            .arg(&path)
+            .status();
+        if !matches!(made, Ok(status) if status.success()) {
+            return; // No ffmpeg or no HEVC encoder here.
+        }
+        let ctx = egui::Context::default();
+        let mut player = Player::new(Waker::default());
+        player.silence();
+        player.toggle("status", &path);
+        let started = Instant::now();
+        loop {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            assert!(player.poll(&ctx).is_none(), "must not go external");
+            if player
+                .status("status")
+                .is_some_and(|status| status.frame.is_some())
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// What a silent video's log line names about its sound track.

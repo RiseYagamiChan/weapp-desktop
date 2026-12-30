@@ -13337,7 +13337,7 @@ impl Worker {
                             mime.as_str(),
                             "image/jpeg" | "image/png" | "image/webp" | "image/bmp" | "image/tiff"
                         );
-                        if !picture && !whatsapp_video_mime(&mime) {
+                        if !picture && !is_video_mime(&mime) {
                             return Err(crate::i18n::gettext(
                                 locale,
                                 "A group status photo or video must be a picture or an MP4 video",
@@ -18581,13 +18581,242 @@ fn whatsapp_audio_mime(mime: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether an attached video goes as a video message. Phones play only MP4
-/// inline, and WhatsApp drops a video message in another container (a
-/// QuickTime `.mov`, WebM, MKV, AVI) without telling either side, so the
-/// recipient gets nothing (#553). Those go as documents and arrive as the
-/// original file; We-App does not transcode.
-fn whatsapp_video_mime(mime: &str) -> bool {
-    mime == "video/mp4"
+/// Whether an attached file is a video at all. Extension-derived MIME is
+/// not enough to promise a phone can play it: an `.mp4` can carry HEVC or
+/// AV1, a fragmented layout, or its `moov` metadata behind the media data,
+/// and WhatsApp then shows a video the phone refuses to play. Such files
+/// are normalised below; only a compatible MP4 goes out untouched.
+fn is_video_mime(mime: &str) -> bool {
+    mime.starts_with("video/")
+}
+
+/// Top-level MP4 boxes as (kind, start, end), or `None` when malformed.
+fn mp4_boxes(bytes: &[u8]) -> Option<Vec<([u8; 4], usize, usize)>> {
+    let mut boxes = Vec::new();
+    let mut at = 0usize;
+    while at + 8 <= bytes.len() {
+        let size32 = u32::from_be_bytes(bytes[at..at + 4].try_into().ok()?) as usize;
+        let kind: [u8; 4] = bytes[at + 4..at + 8].try_into().ok()?;
+        let (size, header) = match size32 {
+            1 => {
+                let large = u64::from_be_bytes(bytes.get(at + 8..at + 16)?.try_into().ok()?);
+                (usize::try_from(large).ok()?, 16)
+            }
+            0 => (bytes.len() - at, 8),
+            size => (size, 8),
+        };
+        if size < header || at + size > bytes.len() {
+            return None;
+        }
+        boxes.push((kind, at, at + size));
+        at += size;
+    }
+    (at == bytes.len() && !boxes.is_empty()).then_some(boxes)
+}
+
+fn mp4_contains(bytes: &[u8], needle: &[u8; 4]) -> bool {
+    bytes.windows(4).any(|window| window == needle)
+}
+
+/// An MP4 a phone plays inline as-is: H.264 video, AAC (or no) audio, not
+/// fragmented, and `moov` ahead of `mdat` so playback can start at once.
+fn phone_ready_mp4(bytes: &[u8]) -> bool {
+    let Some(boxes) = mp4_boxes(bytes) else {
+        return false;
+    };
+    let moov = boxes.iter().find(|(kind, _, _)| kind == b"moov");
+    let mdat = boxes.iter().find(|(kind, _, _)| kind == b"mdat");
+    let (Some((_, moov_at, moov_end)), Some((_, mdat_at, _))) = (moov, mdat) else {
+        return false;
+    };
+    if moov_at > mdat_at || boxes.iter().any(|(kind, _, _)| kind == b"moof") {
+        return false;
+    }
+    let moov = &bytes[*moov_at..*moov_end];
+    mp4_contains(moov, b"avc1")
+        && !mp4_contains(moov, b"hvc1")
+        && !mp4_contains(moov, b"hev1")
+        && !mp4_contains(moov, b"av01")
+        && !mp4_contains(moov, b"vp09")
+        && (!mp4_contains(moov, b"soun") || mp4_contains(moov, b"mp4a"))
+}
+
+/// Moves `moov` ahead of `mdat` (faststart) without re-encoding, shifting
+/// the chunk offsets inside it by the metadata's own size. Only the common
+/// layout `ftyp [free] mdat moov` is rewritten; anything else is left for
+/// the transcoder / document fallback.
+fn mp4_faststart(bytes: &[u8]) -> Option<Vec<u8>> {
+    let boxes = mp4_boxes(bytes)?;
+    let moov = boxes.iter().find(|(kind, _, _)| kind == b"moov")?;
+    let mdat = boxes.iter().find(|(kind, _, _)| kind == b"mdat")?;
+    if moov.1 < mdat.1 {
+        return Some(bytes.to_vec());
+    }
+    // Everything before mdat (ftyp/free) stays, then moov, then the rest.
+    let shift = (moov.2 - moov.1) as i64;
+    let mut moved_moov = bytes[moov.1..moov.2].to_vec();
+    // Patch stco (32-bit) and co64 (64-bit) chunk offsets in place.
+    let mut at = 0usize;
+    while at + 8 <= moved_moov.len() {
+        let kind = &moved_moov[at + 4..at + 8];
+        if kind == b"stco" || kind == b"co64" {
+            let wide = kind == b"co64";
+            let count_at = at + 12;
+            let count = u32::from_be_bytes(moved_moov.get(count_at..count_at + 4)?.try_into().ok()?)
+                as usize;
+            let mut entry = count_at + 4;
+            for _ in 0..count {
+                if wide {
+                    let value =
+                        u64::from_be_bytes(moved_moov.get(entry..entry + 8)?.try_into().ok()?);
+                    let value = u64::try_from(value as i64 + shift).ok()?;
+                    moved_moov[entry..entry + 8].copy_from_slice(&value.to_be_bytes());
+                    entry += 8;
+                } else {
+                    let value =
+                        u32::from_be_bytes(moved_moov.get(entry..entry + 4)?.try_into().ok()?);
+                    let value = u32::try_from(value as i64 + shift).ok()?;
+                    moved_moov[entry..entry + 4].copy_from_slice(&value.to_be_bytes());
+                    entry += 4;
+                }
+            }
+        }
+        at += 1;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(&bytes[..mdat.1]);
+    out.extend_from_slice(&moved_moov);
+    out.extend_from_slice(&bytes[mdat.1..moov.1]);
+    out.extend_from_slice(&bytes[moov.2..]);
+    (out.len() == bytes.len()).then_some(out)
+}
+
+/// Transcodes a video to the MP4 phones play inline (H.264, yuv420p, AAC,
+/// faststart) through ffmpeg when it is installed, as other codecs already
+/// rely on it. Even dimensions, capped size and frame rate keep WhatsApp
+/// from rejecting or mangling it.
+fn transcode_video_ffmpeg(bytes: &[u8], mime: &str) -> Option<Vec<u8>> {
+    let extension = match mime {
+        "video/quicktime" => "mov",
+        "video/webm" => "webm",
+        "video/x-matroska" => "mkv",
+        "video/x-msvideo" => "avi",
+        "video/3gpp" => "3gp",
+        _ => "mp4",
+    };
+    let dir = tempfile::tempdir().ok()?;
+    let input = dir.path().join(format!("input.{extension}"));
+    let output = dir.path().join("output.mp4");
+    std::fs::write(&input, bytes).ok()?;
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-i"])
+        .arg(&input)
+        .args([
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", "scale='min(1920,iw)':'min(1080,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=fps=30",
+            "-c:v", "libx264", "-profile:v", "high", "-level", "4.1",
+            "-pix_fmt", "yuv420p", "-preset", "veryfast", "-crf", "23",
+            "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+            "-movflags", "+faststart", "-map_metadata", "-1",
+        ])
+        .arg(&output)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    let made = std::fs::read(&output).ok()?;
+    phone_ready_mp4(&made).then_some(made)
+}
+
+/// The bytes to send as a video message, or `None` when this video cannot
+/// be made phone-playable here (the caller sends the original as a
+/// document instead of a video that will not play).
+fn normalize_video(bytes: Vec<u8>, mime: &str) -> Option<Vec<u8>> {
+    if mime == "video/mp4" && phone_ready_mp4(&bytes) {
+        return Some(bytes);
+    }
+    if let Some(made) = transcode_video_ffmpeg(&bytes, mime) {
+        return Some(made);
+    }
+    if mime == "video/mp4" {
+        // No transcoder: an H.264/AAC file whose only fault is metadata
+        // behind the media data is fixed by moving it, no re-encode.
+        let moved = mp4_faststart(&bytes)?;
+        if phone_ready_mp4(&moved) {
+            return Some(moved);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod video_normalize_tests {
+    use super::*;
+
+    fn mp4_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut out = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    fn sample_mp4(codec: &[u8; 4], moov_first: bool) -> Vec<u8> {
+        let ftyp = mp4_box(b"ftyp", b"isom\x00\x00\x02\x00isomiso2");
+        // stco with one chunk offset pointing into mdat payload.
+        let mut stco_payload = vec![0, 0, 0, 0];
+        stco_payload.extend_from_slice(&1u32.to_be_bytes());
+        stco_payload.extend_from_slice(&0u32.to_be_bytes());
+        let mut moov_payload = mp4_box(codec, b"");
+        moov_payload.extend_from_slice(b"sounmp4a");
+        moov_payload.extend_from_slice(&mp4_box(b"stco", &stco_payload));
+        let moov = mp4_box(b"moov", &moov_payload);
+        let mdat = mp4_box(b"mdat", b"media-data");
+        // Chunk offset = start of mdat payload in the final layout.
+        let mdat_payload_at = if moov_first {
+            ftyp.len() + moov.len() + 8
+        } else {
+            ftyp.len() + 8
+        };
+        let mut moov = moov;
+        let stco_at = moov.windows(4).position(|w| w == b"stco").unwrap();
+        let entry_at = stco_at + 4 + 8;
+        moov[entry_at..entry_at + 4].copy_from_slice(&(mdat_payload_at as u32).to_be_bytes());
+        if moov_first {
+            [ftyp, moov, mdat].concat()
+        } else {
+            [ftyp, mdat, moov].concat()
+        }
+    }
+
+    #[test]
+    fn h264_faststart_mp4_is_phone_ready() {
+        assert!(phone_ready_mp4(&sample_mp4(b"avc1", true)));
+    }
+
+    #[test]
+    fn hevc_and_late_moov_are_not_phone_ready() {
+        assert!(!phone_ready_mp4(&sample_mp4(b"hvc1", true)));
+        assert!(!phone_ready_mp4(&sample_mp4(b"avc1", false)));
+    }
+
+    #[test]
+    fn faststart_moves_moov_and_shifts_chunk_offsets() {
+        let late = sample_mp4(b"avc1", false);
+        let moved = mp4_faststart(&late).expect("faststart");
+        assert_eq!(moved.len(), late.len());
+        assert!(phone_ready_mp4(&moved));
+        // The chunk offset now points at the media payload again.
+        let boxes = mp4_boxes(&moved).unwrap();
+        let mdat = boxes.iter().find(|(kind, _, _)| kind == b"mdat").unwrap();
+        let stco_at = moved.windows(4).position(|w| w == b"stco").unwrap();
+        let entry =
+            u32::from_be_bytes(moved[stco_at + 12..stco_at + 16].try_into().unwrap()) as usize;
+        assert_eq!(entry, mdat.1 + 8);
+        assert_eq!(&moved[entry..entry + 10], b"media-data");
+    }
 }
 
 /// Uploads a file and builds its message. Images are encoded as JPEG.
@@ -18660,9 +18889,23 @@ async fn prepare_media(
             file_name: None,
         });
     }
-    let size = bytes.len() as u64;
-    let mime_owned = mime.to_owned();
-    if whatsapp_video_mime(mime) {
+    if is_video_mime(mime) {
+        // Normalise first (codec, container, faststart metadata): a video
+        // message the phone cannot play is worse than a document. The
+        // poster/metadata below are read from the bytes actually sent.
+        let original = bytes.clone();
+        let mime_for_job = mime.to_owned();
+        let normalized =
+            tokio::task::spawn_blocking(move || normalize_video(original, &mime_for_job))
+                .await
+                .ok()
+                .flatten();
+        let Some(bytes) = normalized else {
+            return prepare_document(client, bytes, mime, file_name, uploading, newsletter).await;
+        };
+        let mime = "video/mp4";
+        let size = bytes.len() as u64;
+        let mime_owned = mime.to_owned();
         // The picture, size, and length phones show before downloading it.
         // Reading a second of frames takes a moment, so off the runtime.
         let poster = {
@@ -18721,6 +18964,7 @@ async fn prepare_media(
         });
     }
     if let Some(audio_mime) = whatsapp_audio_mime(mime) {
+        let size = bytes.len() as u64;
         let mime_owned = audio_mime.to_owned();
         let upload = upload_media(
             client,
@@ -20734,19 +20978,21 @@ mod tests {
     }
 
     #[test]
-    fn only_mp4_video_is_sent_as_a_video_message() {
+    fn every_video_container_is_recognised_for_normalisation() {
         let video = |name: &str| {
             let mime = mime_guess2::from_path(name)
                 .first_or_octet_stream()
                 .to_string();
-            whatsapp_video_mime(&mime)
+            is_video_mime(&mime)
         };
-        assert!(video("clip.mp4"));
-        // WhatsApp drops these as video messages, so the recipient got
-        // nothing (#553); they go as documents instead.
-        for document in ["clip.mov", "clip.webm", "clip.mkv", "clip.avi", "clip.wmv"] {
-            assert!(!video(document), "{document}");
+        // All of these are normalised to phone-playable MP4 before sending;
+        // what cannot be converted goes as a document, never as a video
+        // message the phone drops or refuses to play (#553).
+        for clip in ["clip.mp4", "clip.mov", "clip.webm", "clip.mkv", "clip.avi", "clip.wmv"] {
+            assert!(video(clip), "{clip}");
         }
+        assert!(!video("photo.jpg"));
+        assert!(!video("notes.pdf"));
     }
 
     #[tokio::test]
