@@ -2324,7 +2324,7 @@ fn post(
                 }
             }
             if let Some(caption) = caption {
-                caption_below(ui, &palette, inner, picture_area, caption);
+                caption_below(ui, &palette, inner, picture_area, caption, &status.id);
             }
         }
         Content::Video { caption, media, .. } => {
@@ -2423,7 +2423,7 @@ fn post(
                 }
             }
             if let Some(caption) = caption {
-                caption_below(ui, &palette, inner, picture_area, caption);
+                caption_below(ui, &palette, inner, picture_area, caption, &status.id);
             }
         }
         other => {
@@ -2475,27 +2475,54 @@ fn caption_text(ui: &egui::Ui, palette: &Palette, inner: Rect, caption: &str) ->
         caption,
         theme::regular(14.0),
         palette.text,
-        inner.width(),
+        (inner.width() - 14.0).max(0.0),
         Align::Center,
     )
 }
 
-/// The room a caption takes under a post's picture or video.
+/// The most of a card's height a caption may take under its picture or
+/// video; a longer caption scrolls in that room instead of pushing the
+/// media (and the rest of the caption) off the card.
+const CAPTION_MAX_FRACTION: f32 = 0.38;
+
+/// The room a caption takes under a post's picture or video, capped so a
+/// long caption never squeezes the media out of the card.
 fn caption_height(ui: &egui::Ui, palette: &Palette, inner: Rect, caption: &str) -> f32 {
-    GAP + caption_text(ui, palette, inner, caption).size().y
+    let text = caption_text(ui, palette, inner, caption).size().y;
+    GAP + text.min(inner.height() * CAPTION_MAX_FRACTION)
 }
 
-/// A caption under the picture or video it describes.
-fn caption_below(ui: &mut egui::Ui, palette: &Palette, inner: Rect, above: Rect, caption: &str) {
+/// A caption under the picture or video it describes. One too long for
+/// the room left on the card scrolls there, so every line stays readable
+/// and nothing runs over the card's edge or the controls below it.
+fn caption_below(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    inner: Rect,
+    above: Rect,
+    caption: &str,
+    id: &str,
+) {
+    let top = above.bottom() + GAP;
+    let room = (inner.bottom() - top).max(0.0);
+    if room <= 0.0 {
+        return;
+    }
     let mut below = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(Rect::from_min_max(
-                pos2(inner.left(), above.bottom() + GAP),
-                inner.max,
-            ))
+            .max_rect(Rect::from_min_max(pos2(inner.left(), top), inner.max))
             .layout(Layout::top_down(Align::Center)),
     );
-    caption_text(&below, palette, inner, caption).show(&mut below, palette.text);
+    let laid = caption_text(&below, palette, inner, caption);
+    egui::ScrollArea::vertical()
+        .id_salt(("status-caption", id))
+        .max_height(room)
+        .auto_shrink([false, true])
+        .show(&mut below, |ui| {
+            ui.vertical_centered(|ui| {
+                laid.show(ui, palette.text);
+            });
+        });
 }
 
 /// What a post says while its picture or video is not here.

@@ -1,13 +1,13 @@
-# We-App v0.24.63
+# We-App v0.24.64
 
 ## Yang baru
-- Video status dan chat berformat HEVC sekarang diputar langsung di dalam We-App dengan decoder bawaan aplikasi, tanpa perlu ffmpeg atau codec HEVC Windows terpasang.
+- Caption status yang panjang sekarang bisa di-scroll di dalam kartu status, jadi seluruh teksnya tetap bisa dibaca sampai habis.
 
 ## Perbaikan
-- Video status yang sebelumnya tetap dibuka di pemutar media sistem sekarang tetap main di dalam We-App, termasuk status yang sudah dihapus pengirimnya tapi salinannya masih ada.
+- Caption status foto/video yang sangat panjang tidak lagi menabrak keluar kartu dan menutupi bagian bawah viewer; gambar/videonya tetap dapat ruang dan caption-nya bergeser di area caption.
 
 ## What's new
-- HEVC status and chat videos now play directly inside We-App with a decoder bundled in the app, with no ffmpeg or Windows HEVC codec needed.
+- A long status caption can now be scrolled inside the status card, so the whole text stays readable to the end.
 
 ## Fixes
-- A status video that still opened in the system media player now stays inside We-App, including a deleted-by-sender status whose downloaded copy remains.
+- A very long photo/video status caption no longer spills out of the card over the bottom of the viewer; the picture/video keeps its room and the caption scrolls in its own area.
