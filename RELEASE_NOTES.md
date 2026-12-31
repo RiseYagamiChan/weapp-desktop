@@ -1,15 +1,13 @@
-# We-App v0.24.62
+# We-App v0.24.63
 
 ## Yang baru
-- Popup update sekarang muncul lagi untuk yang sudah terlanjur di v0.24.61 awal: versi ini membawa perbaikan lengkap video tempel dan video status, jadi tidak lagi terjebak di build v0.24.61 yang belum lengkap.
+- Video status dan chat berformat HEVC sekarang diputar langsung di dalam We-App dengan decoder bawaan aplikasi, tanpa perlu ffmpeg atau codec HEVC Windows terpasang.
 
 ## Perbaikan
-- Video yang disalin dari desktop lalu ditempel di chat dinormalisasi sebelum dikirim jadi MP4 yang bisa diputar HP (H.264 + AAC, metadata di depan); yang tidak bisa diubah dikirim sebagai dokumen.
-- Video status yang formatnya tidak bisa dibaca pemutar dalam aplikasi dicoba diputar tetap di dalam We-App lewat ffmpeg bila terpasang.
+- Video status yang sebelumnya tetap dibuka di pemutar media sistem sekarang tetap main di dalam We-App, termasuk status yang sudah dihapus pengirimnya tapi salinannya masih ada.
 
 ## What's new
-- The update popup now reaches copies already on the early v0.24.61 build: this version carries the complete pasted-video and status-video fixes.
+- HEVC status and chat videos now play directly inside We-App with a decoder bundled in the app, with no ffmpeg or Windows HEVC codec needed.
 
 ## Fixes
-- A pasted desktop video is normalised to a phone-playable MP4 before sending; one that cannot be converted goes as a document.
-- A status video the in-app player cannot read is tried inside We-App through ffmpeg when installed.
+- A status video that still opened in the system media player now stays inside We-App, including a deleted-by-sender status whose downloaded copy remains.

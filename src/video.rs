@@ -1124,6 +1124,32 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
                 decode(&path, from, side, &sender, &waker)
             }))
             .unwrap_or_else(|_| (0, Err("the decoder stopped".to_owned())));
+            // HEVC plays through the decoder bundled in the app, so a
+            // status video needs neither ffmpeg nor a Windows HEVC codec.
+            let (sent, outcome) = match outcome {
+                Err(reason) if sent == 0 => {
+                    let (hevc_sent, hevc_outcome) =
+                        decode_hevc(&path, from, side, &sender, &waker);
+                    match hevc_outcome {
+                        Ok(()) => {
+                            log::info!(
+                                "video plays in the app through bundled HEVC decoder ({hevc_sent} frame(s)): {reason}"
+                            );
+                            (hevc_sent, Ok(()))
+                        }
+                        Err(hevc_reason) if hevc_sent > 0 => {
+                            log::warn!(
+                                "bundled HEVC decoder stopped after {hevc_sent} frame(s), playing what arrived: {hevc_reason}"
+                            );
+                            (hevc_sent, Ok(()))
+                        }
+                        Err(hevc_reason) => {
+                            (0, Err(format!("{reason}; bundled HEVC: {hevc_reason}")))
+                        }
+                    }
+                }
+                other => (sent, other),
+            };
             // A codec the in-process player cannot read (HEVC, AV1, VP9,
             // another container such as WebM) still plays inside the app
             // on Windows, through Media Foundation, before the system
@@ -1238,9 +1264,14 @@ fn decode_with_ffmpeg(
     use std::process::{Command, Stdio};
     let probe = match Command::new("ffprobe")
         .args([
-            "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height:format=duration",
-            "-of", "csv=p=0",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height:format=duration",
+            "-of",
+            "csv=p=0",
         ])
         .arg(path)
         .output()
@@ -1271,13 +1302,23 @@ fn decode_with_ffmpeg(
     let (out_width, out_height) = fitted(width, height, side);
     let fps = 30u32;
     let mut child = match Command::new("ffmpeg")
-        .args(["-v", "error", "-ss", &format!("{:.3}", from.as_secs_f64()), "-i"])
+        .args([
+            "-v",
+            "error",
+            "-ss",
+            &format!("{:.3}", from.as_secs_f64()),
+            "-i",
+        ])
         .arg(path)
         .args([
             "-an",
             "-vf",
             &format!("fps={fps},scale={out_width}:{out_height}"),
-            "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "pipe:1",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1299,10 +1340,8 @@ fn decode_with_ffmpeg(
             break;
         }
         let at = from + Duration::from_millis(sent as u64 * 1000 / u64::from(fps));
-        let image = ColorImage::from_rgba_unmultiplied(
-            [out_width as usize, out_height as usize],
-            &buffer,
-        );
+        let image =
+            ColorImage::from_rgba_unmultiplied([out_width as usize, out_height as usize], &buffer);
         if frames.send(Delivery::Frame(at, image)).is_err() {
             let _ = child.kill();
             let _ = child.wait();
@@ -1317,6 +1356,280 @@ fn decode_with_ffmpeg(
     } else {
         (sent, Ok(()))
     }
+}
+
+/// Decodes an HEVC MP4 with the pure-Rust decoder bundled in the app.
+/// Handles both `hev1` (named by `mp4`) and `hvc1` (skipped by `mp4`,
+/// found by walking the boxes to its `hvcC`), which is the tag phone
+/// status videos commonly carry.
+fn decode_hevc(
+    path: &Path,
+    from: Duration,
+    side: u32,
+    frames: &SyncSender<Delivery>,
+    waker: &Waker,
+) -> (usize, Result<(), String>) {
+    let Some((length_size, parameter_sets)) = find_hvcc(path) else {
+        return (0, Err("no hvcC configuration".to_owned()));
+    };
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) => return (0, Err(error.to_string())),
+    };
+    let size = match file.metadata() {
+        Ok(metadata) => metadata.len(),
+        Err(error) => return (0, Err(error.to_string())),
+    };
+    let mut mp4 = match mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size) {
+        Ok(mp4) => mp4,
+        Err(error) => return (0, Err(format!("not a readable MP4: {error}"))),
+    };
+    let Some((track_id, count, timeline, turns)) = mp4
+        .tracks()
+        .values()
+        .filter(|track| track.track_type().ok() == Some(mp4::TrackType::Video))
+        .max_by_key(|track| track.sample_count())
+        .map(|track| {
+            let matrix = &track.trak.tkhd.matrix;
+            (
+                track.track_id(),
+                track.sample_count(),
+                Timeline::of(track),
+                quarter_turns(matrix.a, matrix.b, matrix.c, matrix.d),
+            )
+        })
+    else {
+        return (0, Err("no video track".to_owned()));
+    };
+    if frames.send(Delivery::Length(mp4.duration())).is_err() {
+        return (0, Ok(()));
+    }
+    waker.wake();
+    let mut decoder = rust_h265::Decoder::new().with_display_order();
+    let mut order = Reorder::default();
+    let mut output = Output {
+        from,
+        turns,
+        side,
+        held: None,
+        sent: 0,
+        frames,
+        waker,
+    };
+    // Parameter sets first, as Annex B.
+    let mut annex_b = Vec::new();
+    for set in &parameter_sets {
+        annex_b.extend_from_slice(&[0, 0, 0, 1]);
+        annex_b.extend_from_slice(set);
+    }
+    for nal in rust_h265::parse_annex_b(&annex_b) {
+        let _ = decoder.decode_nal(&nal);
+    }
+    let mut failure: Option<String> = None;
+    'samples: for sample_id in timeline.first_sample(from)..=count {
+        let Ok(Some(sample)) = mp4.read_sample(track_id, sample_id) else {
+            break;
+        };
+        order.push(sample.start_time as i64 + i64::from(sample.rendering_offset));
+        for nal in rust_h265::parse_hvcc(&sample.bytes, length_size) {
+            if let Err(error) = decoder.decode_nal(&nal) {
+                failure = Some(error.to_string());
+                break 'samples;
+            }
+            while let Some(frame) = decoder.next_output() {
+                let at = timeline.time(order.pop().unwrap_or_default());
+                if !output.frame_image(at, picture_hevc(&frame, turns, side)) {
+                    return (output.sent, Ok(()));
+                }
+            }
+        }
+    }
+    if failure.is_none() {
+        while let Some(frame) = decoder.flush() {
+            let at = timeline.time(order.pop().unwrap_or_default());
+            if !output.frame_image(at, picture_hevc(&frame, turns, side)) {
+                return (output.sent, Ok(()));
+            }
+        }
+    }
+    if let Some(image) = output.held.take() {
+        output.sent += 1;
+        let _ = frames.send(Delivery::Frame(from, image));
+    }
+    if output.sent == 0 {
+        return (
+            0,
+            Err(failure.unwrap_or_else(|| "no HEVC frames decoded".to_owned())),
+        );
+    }
+    (output.sent, Ok(()))
+}
+
+/// One bundled-HEVC frame as an upright picture no larger than `side`.
+fn picture_hevc(frame: &rust_h265::Frame, turns: u8, side: u32) -> Option<ColorImage> {
+    let (width, height) = (frame.width as usize, frame.height as usize);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let shift = frame.bit_depth.saturating_sub(8);
+    let plane = |data: &rust_h265::PixelData| -> Vec<u8> {
+        match data {
+            rust_h265::PixelData::U8(samples) => samples.clone(),
+            rust_h265::PixelData::U16(samples) => samples
+                .iter()
+                .map(|sample| (sample >> shift) as u8)
+                .collect(),
+        }
+    };
+    let y = plane(&frame.y);
+    if y.len() < width * height {
+        return None;
+    }
+    let (chroma_width, chroma_height) = ((width + 1) / 2, (height + 1) / 2);
+    let chroma = |data: &rust_h265::PixelData| -> Vec<u8> {
+        let samples = plane(data);
+        // 4:2:0 already has half-size chroma; 4:4:4 is sampled down to
+        // it; monochrome has none and reads as neutral.
+        let (source_width, source_height) = match frame.chroma_format_idc {
+            3 => (width, height),
+            1 => (chroma_width, chroma_height),
+            _ => return vec![128; chroma_width * chroma_height],
+        };
+        if samples.len() < source_width * source_height {
+            return vec![128; chroma_width * chroma_height];
+        }
+        let mut scaled = Vec::with_capacity(chroma_width * chroma_height);
+        for row in 0..chroma_height {
+            let source_row = row * source_height / chroma_height;
+            for column in 0..chroma_width {
+                let source_column = column * source_width / chroma_width;
+                scaled.push(samples[source_row * source_width + source_column]);
+            }
+        }
+        scaled
+    };
+    let u = chroma(&frame.u);
+    let v = chroma(&frame.v);
+    let (out_width, out_height) = fitted(width as u32, height as u32, side);
+    Some(convert(
+        &Planes {
+            y: &y,
+            u: &u,
+            v: &v,
+            strides: (width, chroma_width, chroma_width),
+            size: (width, height),
+        },
+        (out_width as usize, out_height as usize),
+        turns,
+    ))
+}
+
+/// The `hvcC` of an MP4's HEVC track: NAL length size and the VPS/SPS/PPS
+/// parameter sets, found by walking `moov` boxes so an `hvc1` sample
+/// entry (which `mp4` does not name) is read as well as `hev1`.
+fn find_hvcc(path: &Path) -> Option<(u8, Vec<Vec<u8>>)> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let total = file.metadata().ok()?.len();
+    fn read_box(file: &mut std::fs::File, start: u64, end: u64) -> Option<(u64, [u8; 4], u64)> {
+        use std::io::{Read, Seek, SeekFrom};
+        if start + 8 > end {
+            return None;
+        }
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut header = [0u8; 8];
+        file.read_exact(&mut header).ok()?;
+        let mut size = u64::from(u32::from_be_bytes(header[0..4].try_into().ok()?));
+        let kind: [u8; 4] = header[4..8].try_into().ok()?;
+        let mut header_size = 8;
+        if size == 1 {
+            let mut large = [0u8; 8];
+            file.read_exact(&mut large).ok()?;
+            size = u64::from_be_bytes(large);
+            header_size = 16;
+        } else if size == 0 {
+            size = end - start;
+        }
+        if size < header_size || start + size > end {
+            return None;
+        }
+        Some((size, kind, header_size))
+    }
+    fn walk(
+        file: &mut std::fs::File,
+        mut start: u64,
+        end: u64,
+        depth: u8,
+    ) -> Option<(u8, Vec<Vec<u8>>)> {
+        use std::io::{Read, Seek, SeekFrom};
+        if depth > 8 {
+            return None;
+        }
+        while start < end {
+            let (size, kind, header_size) = read_box(file, start, end)?;
+            let body = start + header_size;
+            let box_end = start + size;
+            match &kind {
+                b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
+                    if let Some(found) = walk(file, body, box_end, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                b"stsd" => {
+                    // Version/flags and entry count, then sample entries.
+                    if let Some(found) = walk(file, body + 8, box_end, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                b"hvc1" | b"hev1" => {
+                    // Visual sample entry fields before its child boxes.
+                    if let Some(found) = walk(file, body + 78, box_end, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                b"hvcC" => {
+                    let mut payload = vec![0u8; (box_end - body) as usize];
+                    file.seek(SeekFrom::Start(body)).ok()?;
+                    file.read_exact(&mut payload).ok()?;
+                    return parse_hvcc_config(&payload);
+                }
+                _ => {}
+            }
+            start = box_end;
+        }
+        None
+    }
+    walk(&mut file, 0, total, 0)
+}
+
+/// Parses an HEVCDecoderConfigurationRecord payload.
+fn parse_hvcc_config(payload: &[u8]) -> Option<(u8, Vec<Vec<u8>>)> {
+    if payload.len() < 23 {
+        return None;
+    }
+    let length_size = (payload[21] & 0b11) + 1;
+    let arrays = payload[22] as usize;
+    let mut at = 23;
+    let mut sets = Vec::new();
+    for _ in 0..arrays {
+        if at + 3 > payload.len() {
+            return None;
+        }
+        let count = u16::from_be_bytes(payload[at + 1..at + 3].try_into().ok()?) as usize;
+        at += 3;
+        for _ in 0..count {
+            if at + 2 > payload.len() {
+                return None;
+            }
+            let size = u16::from_be_bytes(payload[at..at + 2].try_into().ok()?) as usize;
+            at += 2;
+            if at + size > payload.len() {
+                return None;
+            }
+            sets.push(payload[at..at + size].to_vec());
+            at += size;
+        }
+    }
+    (!sets.is_empty()).then_some((length_size, sets))
 }
 
 /// A video's frames in order, decoded a few ahead on their own thread, for
@@ -1634,9 +1947,14 @@ impl Output<'_> {
     /// Sends a frame shown at `at`. Frames before the start only prime the
     /// decoder after a seek. Returns false once nobody is listening.
     fn frame(&mut self, at: Duration, yuv: &openh264::decoder::DecodedYUV<'_>) -> bool {
+        let image = picture(yuv, self.turns, self.side);
+        self.frame_image(at, image)
+    }
+
+    fn frame_image(&mut self, at: Duration, image: Option<ColorImage>) -> bool {
         if at < self.from {
             if at + FRAME >= self.from {
-                self.held = picture(yuv, self.turns, self.side);
+                self.held = image;
             }
             return true;
         }
@@ -1648,7 +1966,7 @@ impl Output<'_> {
                 return false;
             }
         }
-        let Some(image) = picture(yuv, self.turns, self.side) else {
+        let Some(image) = image else {
             return true;
         };
         self.sent += 1;
@@ -2046,20 +2364,41 @@ mod tests {
     }
 
     #[test]
-    fn a_hevc_video_plays_in_the_app_through_ffmpeg() {
+    fn a_hevc_video_plays_in_the_app_without_ffmpeg() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("status.mp4");
         let made = std::process::Command::new("ffmpeg")
             .args([
-                "-v", "error", "-f", "lavfi",
-                "-i", "testsrc=size=144x256:rate=10:duration=1",
-                "-c:v", "libx265", "-pix_fmt", "yuv420p", "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=size=144x256:rate=10:duration=1",
+                "-c:v",
+                "libx265",
+                "-pix_fmt",
+                "yuv420p",
+                "-y",
             ])
             .arg(&path)
             .status();
         if !matches!(made, Ok(status) if status.success()) {
             return; // No ffmpeg or no HEVC encoder here.
         }
+        // The bundled decoder alone reads it (ffmpeg only encoded the
+        // fixture above): frames arrive with no external player.
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1024);
+        let (sent, outcome) =
+            decode_hevc(&path, Duration::ZERO, MAX_SIDE, &sender, &Waker::default());
+        assert!(outcome.is_ok(), "bundled HEVC failed: {outcome:?}");
+        assert!(sent > 0);
+        drop(sender);
+        assert!(
+            receiver
+                .into_iter()
+                .any(|delivery| matches!(delivery, Delivery::Frame(_, _)))
+        );
         let ctx = egui::Context::default();
         let mut player = Player::new(Waker::default());
         player.silence();
