@@ -607,7 +607,27 @@ fn hold_preview(
                         });
                     });
                     ui.add_space(8.0);
-                    let media_height = size.y - 150.0;
+                    // The preview card is a fixed height: a long caption
+                    // gets a capped, scrollable room and the media gives
+                    // up the space, so caption + media + controls always
+                    // fit inside the card instead of spilling past it.
+                    let preview_caption = (!matches!(status.content, Content::Text { .. }))
+                        .then(|| status.caption().filter(|c| !c.trim().is_empty()))
+                        .flatten()
+                        .map(|caption| {
+                            widgets::paragraph(
+                                ui,
+                                caption,
+                                theme::regular(13.0),
+                                palette.text,
+                                (ui.available_width() - 14.0).max(0.0),
+                                Align::LEFT,
+                            )
+                        });
+                    let caption_room = preview_caption
+                        .as_ref()
+                        .map_or(0.0, |laid| laid.size().y.min(140.0));
+                    let media_height = (size.y - 150.0 - caption_room).max(120.0);
                     match &status.content {
                         Content::Text { text, .. } => {
                             let bg = status
@@ -821,19 +841,15 @@ fn hold_preview(
                             );
                         }
                     }
-                    if !matches!(status.content, Content::Text { .. })
-                        && let Some(caption) = status.caption().filter(|c| !c.trim().is_empty())
-                    {
+                    if let Some(laid) = preview_caption {
                         ui.add_space(6.0);
-                        let laid = widgets::paragraph(
-                            ui,
-                            caption,
-                            theme::regular(13.0),
-                            palette.text,
-                            ui.available_width(),
-                            Align::LEFT,
-                        );
-                        laid.show(ui, palette.text);
+                        egui::ScrollArea::vertical()
+                            .id_salt(("status-preview-caption", &status.id))
+                            .max_height(caption_room)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                laid.show(ui, palette.text);
+                            });
                     }
                     ui.add_space(10.0);
                     // A deleted or unavailable status has nothing to
