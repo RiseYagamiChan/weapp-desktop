@@ -3240,14 +3240,14 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         ));
                     }
                 }
-                // View-once text, beside send like the phone's
-                // long-press on the send button.
+                // View-once text, beside send. One click sends it as
+                // view-once: the old two-step popup made the button look
+                // dead when the menu did not open where expected.
                 if app.editing.is_none()
                     && app.pending.is_empty()
                     && !app.composer.trim().is_empty()
                     && !chat.is_channel()
-                {
-                    let clock = last_line(ui, line, |ui| {
+                    && last_line(ui, line, |ui| {
                         theme::circle_button(
                             ui,
                             Icon::ViewOnce,
@@ -3261,46 +3261,16 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                             )
                             .as_ref(),
                         )
+                    })
+                    .clicked()
+                {
+                    let text = std::mem::take(&mut app.composer);
+                    app.actions.push(Action::SendText {
+                        chat: chat.id.clone(),
+                        text,
+                        quoting: app.reply_to.clone(),
+                        view_once: true,
                     });
-                    let has_text = !app.composer.trim().is_empty();
-                    egui::Popup::menu(&clock)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-                        .width(230.0)
-                        .frame(widgets::menu_frame(&palette))
-                        .show(|ui| {
-                            if has_text {
-                                let label = crate::i18n::gettext(
-                                    app.locale,
-                                    "Send as view once text",
-                                );
-                                if widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::ViewOnce),
-                                    &label,
-                                ) {
-                                    let text = std::mem::take(&mut app.composer);
-                                    app.actions.push(Action::SendText {
-                                        chat: chat.id.clone(),
-                                        text,
-                                        quoting: app.reply_to.clone(),
-                                        view_once: true,
-                                    });
-                                }
-                            }
-                            if !has_text {
-                                let label = crate::i18n::gettext(
-                                    app.locale,
-                                    "Write a message first",
-                                );
-                                let _ = widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::ViewOnce),
-                                    &label,
-                                );
-                            }
-                        });
                 }
                 // Official scheduled messages for this chat: a clock
                 // button listing them, with edit and cancel.

@@ -1,13 +1,13 @@
-# We-App v0.24.65
+# We-App v0.24.66
 
 ## Yang baru
-- Caption panjang di preview status (tahan untuk mengintip) sekarang bisa di-scroll di dalam kartunya, jadi seluruh teks tetap bisa dibaca sampai habis.
+- Teks sekali lihat sekarang terkirim langsung dengan satu klik tombol sekali lihat di samping tombol kirim.
 
 ## Perbaikan
-- Caption status yang sangat panjang di preview tidak lagi menabrak keluar kartu dan menutupi tombol di bawahnya; gambar/video menyesuaikan ruang dan caption bergeser di areanya sendiri. Perbaikan yang sama di viewer status tetap berlaku.
+- Tombol teks sekali lihat tidak lagi membuka menu dua langkah yang bisa terlihat tidak berfungsi; bubble pesan terkirim juga sekarang berpenanda "Sekali lihat" seperti pesan sekali lihat yang diterima.
 
 ## What's new
-- A long caption in the status preview (press-and-hold peek) can now be scrolled inside its card, so the whole text stays readable to the end.
+- View-once text now sends directly with one click on the view-once button beside send.
 
 ## Fixes
-- A very long status caption in the preview no longer spills out of the card over the buttons below it; the picture/video gives up room and the caption scrolls in its own area. The same fix in the status viewer still applies.
+- The view-once text button no longer opens a two-step menu that could look unresponsive, and the sent bubble now carries the "View once" marker like a received view-once message.

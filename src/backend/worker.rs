@@ -12793,9 +12793,20 @@ impl Worker {
         }
         let (mut message, content, thumbnail) =
             self.compose_text(text, context, &mentions, preview);
-        if view_once {
+        let (content, thumbnail) = if view_once {
             message = view_once_text(message);
-        }
+            // Keep the marker on our own bubble too: storing the plain
+            // text made a view-once send look like an ordinary message,
+            // so the feature appeared not to work at all.
+            (
+                Content::ViewOnceKept {
+                    original: Box::new(content),
+                },
+                None,
+            )
+        } else {
+            (content, thumbnail)
+        };
         let expiration = self.apply_ephemeral(&chat, &mut message);
         let mentions = self.mentions_of(&mentions);
         let id = client.generate_message_id().into_string();
@@ -20988,7 +20999,14 @@ mod tests {
         // All of these are normalised to phone-playable MP4 before sending;
         // what cannot be converted goes as a document, never as a video
         // message the phone drops or refuses to play (#553).
-        for clip in ["clip.mp4", "clip.mov", "clip.webm", "clip.mkv", "clip.avi", "clip.wmv"] {
+        for clip in [
+            "clip.mp4",
+            "clip.mov",
+            "clip.webm",
+            "clip.mkv",
+            "clip.avi",
+            "clip.wmv",
+        ] {
             assert!(video(clip), "{clip}");
         }
         assert!(!video("photo.jpg"));
