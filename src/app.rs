@@ -508,23 +508,320 @@ pub struct UnreadRow {
     pub open: bool,
 }
 
-/// One account window's own page and overlays.
+/// One window's own UI state. Every account window (and the main
+/// window, held aside in `AccountWindowFrame`) owns one of these,
+/// swapped into `App` while that window draws, its events apply,
+/// or its queued actions run. Nothing here may leak between
+/// windows: picker, scroll, focus, selection, reply/edit,
+/// preview and search all belong to the window that opened them.
 pub(crate) struct AccountWindowUi {
-    page: Page,
-    label_filter: Option<String>,
+    /// The composer draft has been restored once; later swaps keep
+    /// the window's own composer exactly as it was left.
+    started: bool,
+    /// This window had the desktop's focus at its last draw.
+    focused: bool,
+    /// This window was shown (not minimized) at its last draw.
+    visible: bool,
+    account_menu: bool,
+    scroll_chats_to_top: bool,
+    composer: String,
+    composer_mentions: Vec<ComposerMention>,
+    composer_preview: Option<ComposerPreview>,
+    preview_typed_at: Option<f64>,
+    preview_seen: Option<(AccountId, Option<ChatId>, String)>,
+    preview_staged: bool,
+    emoji_start: Option<usize>,
+    emoji_selected: usize,
+    mention_start: Option<usize>,
+    pdf_selected: usize,
+    pdf_results: Option<(String, Vec<crate::pdf::Found>)>,
+    pdf_viewer: Option<crate::pdf::Viewer>,
+    instant_view: Option<crate::instant_view::Viewer>,
+    repost_status: Option<(String, String)>,
+    sheet_viewer: Option<crate::spreadsheet::Viewer>,
+    mention_selected: usize,
+    reply_to: Option<crate::model::ReplyTarget>,
+    editing: Option<String>,
+    composing: bool,
+    last_keystroke: Option<Instant>,
+    chat_search_open: bool,
+    chat_search: String,
+    chat_search_hits: Vec<Message>,
+    chat_search_truncated: bool,
+    chat_search_pending: bool,
+    chat_search_selected: Option<usize>,
+    chat_search_day: Option<jiff::civil::Date>,
+    chat_search_month: jiff::civil::Date,
+    chat_search_calendar: bool,
+    focus_chat_search: bool,
     info: Option<InfoPanel>,
-    dialog: Option<crate::model::Dialog>,
+    info_media: Option<ChatMedia>,
+    info_media_pending: bool,
+    info_media_stale: bool,
+    info_textures: HashSet<String>,
+    info_uris: Vec<String>,
+    info_released: Vec<String>,
+    info_media_request: u64,
+    info_media_failed: bool,
+    info_members: Option<(ChatId, Vec<(String, String)>)>,
+    info_member_search: String,
+    info_expanded: InfoExpanded,
+    info_invite: Option<(ChatId, crate::group_admin::LinkState)>,
+    info_focus: Option<InfoFocus>,
+    locked_folder: bool,
+    chat_lock_session: Option<String>,
+    chat_lock_entry: String,
+    chat_lock_confirm: String,
+    chat_lock_error: bool,
+    new_chat_search: String,
+    message_receipts: Option<crate::model::MessageReceipts>,
+    receipts_watch: Option<(ChatId, String)>,
+    invite: Option<crate::model::GroupInvite>,
+    unread_divider: Option<UnreadDivider>,
+    selection: Option<(ChatId, Vec<String>)>,
+    selection_anchor: Option<String>,
+    sweep: Option<Sweep>,
+    dropping: bool,
+    pending_paste: Option<PendingPaste>,
     picker: Option<PickerTab>,
+    picker_anchor: Option<egui::Rect>,
+    picker_search: String,
+    picker_recent: Option<Vec<String>>,
+    picker_focus: bool,
+    reaction_target: Option<(ChatId, String)>,
+    reaction_anchor: Option<egui::Rect>,
+    reaction_beside_menu: bool,
+    open_message_menu: Option<(ChatId, String)>,
+    reaction_from_list: bool,
+    emoji_jump: Option<&'static str>,
+    pending: Vec<Staged>,
+    pending_view_once: bool,
+    pending_original_quality: bool,
+    composer_tools_open: bool,
+    group_status_draft: Option<(ChatId, String)>,
+    group_status_media: Option<(ChatId, std::path::PathBuf)>,
+    status_hold_preview: Option<String>,
+    video_chat: Option<ChatId>,
+    video_status: Option<String>,
+    video_wanted: Option<(ChatId, String)>,
+    video_wanted_preview: bool,
+    voice_wanted_preview: bool,
+    voice_chat: Option<ChatId>,
+    voice_clip_chat: Option<ChatId>,
+    voice_wanted: Option<(ChatId, String, Instant)>,
+    pending_follow: Option<PendingFollow>,
+    unsent_voice: Option<(ChatId, Vec<f32>)>,
+    image_preview: Option<PreviewState>,
+    motion_playing: Option<(ChatId, String)>,
+    sticker_view: Option<crate::image_preview::StickerPreview>,
+    viewer_media: Vec<crate::model::MediaItem>,
+    viewer_media_chat: Option<ChatId>,
+    viewer_media_state: HashMap<String, MediaState>,
+    gif_query: String,
+    gif_results: Vec<Gif>,
+    gif_next_offset: Option<usize>,
+    gif_requested: HashSet<String>,
+    gif_pending: bool,
+    gif_error: Option<GifError>,
+    sticker_shelf: StickerShelf,
+    sticker_search: String,
+    sticker_emojis: std::collections::HashMap<PathBuf, Vec<String>>,
+    sticker_pack_name: String,
+    sticker_draft: Option<crate::model::StickerDraft>,
+    sticker_preview: Option<(StickerPack, String)>,
+    sticker_preview_pending: bool,
+    sticker_pack_created: Option<String>,
+    scrolling: fastframe_scroll::Scrolling,
+    scroll_route: ScrollRoute,
+    page: Page,
+    dialog: Option<Dialog>,
+    nav_history: History,
+    forward_search: String,
+    forward_recipients: Vec<ChatId>,
+    forward_reviewing: bool,
+    forward_limit: usize,
+    group_name_edit: Option<String>,
+    group_description_edit: Option<String>,
+    new_contact_to_phone: bool,
+    sidebar_visible: bool,
+    label_name: String,
+    label_color: String,
+    label_editing: Option<(String, String)>,
+    label_filter: Option<String>,
+    show_all_unread: bool,
+    composer_undo_epoch: u64,
+    prefilled: Option<(ChatId, String)>,
+    scroll_to_bottom: bool,
+    scroll_to_bottom_forced: bool,
+    scroll_page: Option<Scroll>,
+    at_bottom: bool,
+    scroll_anchor: Option<String>,
+    restore_scroll: Option<(ChatId, f32)>,
+    jump_highlight: Option<JumpHighlight>,
+    message_cursor: HashMap<ChatId, String>,
+    cursor_followed: Option<(ChatId, String)>,
+    reveal_cursor: bool,
+    messages_focused: bool,
+    focus_messages: bool,
+    list_focus_deferred: Option<ChatId>,
+    focus_composer: bool,
+    focus_search: bool,
+    settings_search: String,
+    focus_settings_search: bool,
 }
 
 impl Default for AccountWindowUi {
     fn default() -> Self {
         Self {
-            page: Page::Chats,
-            label_filter: None,
+            started: false,
+            focused: false,
+            visible: true,
+            account_menu: false,
+            scroll_chats_to_top: false,
+            composer: String::new(),
+            composer_mentions: Vec::new(),
+            composer_preview: None,
+            preview_typed_at: None,
+            preview_seen: None,
+            preview_staged: false,
+            emoji_start: None,
+            emoji_selected: 0,
+            mention_start: None,
+            pdf_selected: 0,
+            pdf_results: None,
+            pdf_viewer: None,
+            instant_view: None,
+            repost_status: None,
+            sheet_viewer: None,
+            mention_selected: 0,
+            reply_to: None,
+            editing: None,
+            composing: false,
+            last_keystroke: None,
+            chat_search_open: false,
+            chat_search: String::new(),
+            chat_search_hits: Vec::new(),
+            chat_search_truncated: false,
+            chat_search_pending: false,
+            chat_search_selected: None,
+            chat_search_day: None,
+            chat_search_month: crate::util::today(),
+            chat_search_calendar: false,
+            focus_chat_search: false,
             info: None,
-            dialog: None,
+            info_media: None,
+            info_media_pending: false,
+            info_media_stale: false,
+            info_textures: HashSet::new(),
+            info_uris: Vec::new(),
+            info_released: Vec::new(),
+            info_media_request: 0,
+            info_media_failed: false,
+            info_members: None,
+            info_member_search: String::new(),
+            info_expanded: InfoExpanded::default(),
+            info_invite: None,
+            info_focus: None,
+            locked_folder: false,
+            chat_lock_session: None,
+            chat_lock_entry: String::new(),
+            chat_lock_confirm: String::new(),
+            chat_lock_error: false,
+            new_chat_search: String::new(),
+            message_receipts: None,
+            receipts_watch: None,
+            invite: None,
+            unread_divider: None,
+            selection: None,
+            selection_anchor: None,
+            sweep: None,
+            dropping: false,
+            pending_paste: None,
             picker: None,
+            picker_anchor: None,
+            picker_search: String::new(),
+            picker_recent: None,
+            picker_focus: false,
+            reaction_target: None,
+            reaction_anchor: None,
+            reaction_beside_menu: false,
+            open_message_menu: None,
+            reaction_from_list: false,
+            emoji_jump: None,
+            pending: Vec::new(),
+            pending_view_once: false,
+            pending_original_quality: false,
+            composer_tools_open: false,
+            group_status_draft: None,
+            group_status_media: None,
+            status_hold_preview: None,
+            video_chat: None,
+            video_status: None,
+            video_wanted: None,
+            video_wanted_preview: false,
+            voice_wanted_preview: false,
+            voice_chat: None,
+            voice_clip_chat: None,
+            voice_wanted: None,
+            pending_follow: None,
+            unsent_voice: None,
+            image_preview: None,
+            motion_playing: None,
+            sticker_view: None,
+            viewer_media: Vec::new(),
+            viewer_media_chat: None,
+            viewer_media_state: HashMap::new(),
+            gif_query: String::new(),
+            gif_results: Vec::new(),
+            gif_next_offset: None,
+            gif_requested: HashSet::new(),
+            gif_pending: false,
+            gif_error: None,
+            sticker_shelf: StickerShelf::default(),
+            sticker_search: String::new(),
+            sticker_emojis: HashMap::new(),
+            sticker_pack_name: String::new(),
+            sticker_draft: None,
+            sticker_preview: None,
+            sticker_preview_pending: false,
+            sticker_pack_created: None,
+            scrolling: fastframe_scroll::Scrolling::default(),
+            scroll_route: ScrollRoute::default(),
+            page: Page::Chats,
+            dialog: None,
+            nav_history: History::default(),
+            forward_search: String::new(),
+            forward_recipients: Vec::new(),
+            forward_reviewing: false,
+            forward_limit: crate::model::FORWARD_LIMIT,
+            group_name_edit: None,
+            group_description_edit: None,
+            new_contact_to_phone: false,
+            sidebar_visible: true,
+            label_name: String::new(),
+            label_color: String::new(),
+            label_editing: None,
+            label_filter: None,
+            show_all_unread: false,
+            composer_undo_epoch: 0,
+            prefilled: None,
+            scroll_to_bottom: false,
+            scroll_to_bottom_forced: false,
+            scroll_page: None,
+            at_bottom: true,
+            scroll_anchor: None,
+            restore_scroll: None,
+            jump_highlight: None,
+            message_cursor: HashMap::new(),
+            cursor_followed: None,
+            reveal_cursor: false,
+            messages_focused: false,
+            focus_messages: false,
+            list_focus_deferred: None,
+            focus_composer: false,
+            focus_search: false,
+            settings_search: String::new(),
+            focus_settings_search: false,
         }
     }
 }
@@ -533,12 +830,11 @@ impl Default for AccountWindowUi {
 pub struct AccountWindowFrame {
     id: AccountId,
     main: usize,
-    page: Page,
-    label_filter: Option<String>,
-    info: Option<InfoPanel>,
-    dialog: Option<crate::model::Dialog>,
-    picker: Option<PickerTab>,
+    ui: AccountWindowUi,
     actions_start: usize,
+    /// False when events/search only pass through: saving the
+    /// composer then would overwrite a draft an event just filed.
+    save_draft: bool,
 }
 
 pub struct App {
@@ -779,6 +1075,14 @@ pub struct App {
     /// Each account window's own page/dialog/picker/info, swapped in
     /// while that window draws so windows never share them.
     pub(crate) account_window_ui: HashMap<AccountId, AccountWindowUi>,
+    /// Whether each account window was shown at its last draw,
+    /// for presence while that window's state is swapped in.
+    account_window_shown: HashMap<AccountId, bool>,
+    /// Whether the window whose state is swapped in is shown.
+    current_window_visible: bool,
+    /// Account whose window started the playing voice/video clip:
+    /// one player, but its chat belongs to that account alone.
+    media_account: Option<AccountId>,
     /// The popout window's own scroll state, swapped in while it draws so
     /// it never fights the main window over stick-to-bottom.
     pub popout_scroll_to_bottom: bool,
@@ -1910,6 +2214,9 @@ impl App {
             popout_chat: None,
             account_windows: Vec::new(),
             account_window_ui: HashMap::new(),
+            account_window_shown: HashMap::new(),
+            current_window_visible: true,
+            media_account: None,
             popout_scroll_to_bottom: true,
             popout_at_bottom: true,
             popout_rows: HashMap::new(),
@@ -2166,9 +2473,11 @@ impl App {
             .is_some_and(|(prefilled_chat, prefilled)| prefilled_chat == chat && prefilled == text)
     }
 
-    /// Opens `id` in its own window (or focuses the one already open).
+    /// Opens `id` in its own window. The main window's account and
+    /// an account already in a window never get a second one: two
+    /// windows on one account would share its open chat and drafts.
     pub fn open_account_window(&mut self, id: AccountId) {
-        if !self.account_windows.contains(&id) {
+        if id != self.account().id && !self.account_windows.contains(&id) {
             self.account_windows.push(id);
         }
     }
@@ -2182,60 +2491,425 @@ impl App {
     pub fn close_account_window(&mut self, id: &AccountId) {
         self.account_windows.retain(|open| open != id);
         self.account_window_ui.remove(id);
+        self.account_window_shown.remove(id);
+        self.report_presence();
+    }
+
+    /// Takes the current window's whole UI state out of `App`,
+    /// leaving defaults behind for the next window to fill.
+    fn take_window_ui(&mut self) -> AccountWindowUi {
+        AccountWindowUi {
+            started: true,
+            focused: std::mem::replace(&mut self.window_focused, false),
+            visible: self.current_window_visible,
+            account_menu: std::mem::replace(&mut self.account_menu, false),
+            scroll_chats_to_top: std::mem::replace(&mut self.scroll_chats_to_top, false),
+            composer: std::mem::replace(&mut self.composer, String::new()),
+            composer_mentions: std::mem::replace(&mut self.composer_mentions, Vec::new()),
+            composer_preview: std::mem::replace(&mut self.composer_preview, None),
+            preview_typed_at: std::mem::replace(&mut self.preview_typed_at, None),
+            preview_seen: std::mem::replace(&mut self.preview_seen, None),
+            preview_staged: std::mem::replace(&mut self.preview_staged, false),
+            emoji_start: std::mem::replace(&mut self.emoji_start, None),
+            emoji_selected: std::mem::replace(&mut self.emoji_selected, 0),
+            mention_start: std::mem::replace(&mut self.mention_start, None),
+            pdf_selected: std::mem::replace(&mut self.pdf_selected, 0),
+            pdf_results: std::mem::replace(&mut self.pdf_results, None),
+            pdf_viewer: std::mem::replace(&mut self.pdf_viewer, None),
+            instant_view: std::mem::replace(&mut self.instant_view, None),
+            repost_status: std::mem::replace(&mut self.repost_status, None),
+            sheet_viewer: std::mem::replace(&mut self.sheet_viewer, None),
+            mention_selected: std::mem::replace(&mut self.mention_selected, 0),
+            reply_to: std::mem::replace(&mut self.reply_to, None),
+            editing: std::mem::replace(&mut self.editing, None),
+            composing: std::mem::replace(&mut self.composing, false),
+            last_keystroke: std::mem::replace(&mut self.last_keystroke, None),
+            chat_search_open: std::mem::replace(&mut self.chat_search_open, false),
+            chat_search: std::mem::replace(&mut self.chat_search, String::new()),
+            chat_search_hits: std::mem::replace(&mut self.chat_search_hits, Vec::new()),
+            chat_search_truncated: std::mem::replace(&mut self.chat_search_truncated, false),
+            chat_search_pending: std::mem::replace(&mut self.chat_search_pending, false),
+            chat_search_selected: std::mem::replace(&mut self.chat_search_selected, None),
+            chat_search_day: std::mem::replace(&mut self.chat_search_day, None),
+            chat_search_month: std::mem::replace(&mut self.chat_search_month, crate::util::today()),
+            chat_search_calendar: std::mem::replace(&mut self.chat_search_calendar, false),
+            focus_chat_search: std::mem::replace(&mut self.focus_chat_search, false),
+            info: std::mem::replace(&mut self.info, None),
+            info_media: std::mem::replace(&mut self.info_media, None),
+            info_media_pending: std::mem::replace(&mut self.info_media_pending, false),
+            info_media_stale: std::mem::replace(&mut self.info_media_stale, false),
+            info_textures: std::mem::replace(&mut self.info_textures, HashSet::new()),
+            info_uris: std::mem::replace(&mut self.info_uris, Vec::new()),
+            info_released: std::mem::replace(&mut self.info_released, Vec::new()),
+            info_media_request: std::mem::replace(&mut self.info_media_request, 0),
+            info_media_failed: std::mem::replace(&mut self.info_media_failed, false),
+            info_members: std::mem::replace(&mut self.info_members, None),
+            info_member_search: std::mem::replace(&mut self.info_member_search, String::new()),
+            info_expanded: std::mem::replace(&mut self.info_expanded, InfoExpanded::default()),
+            info_invite: std::mem::replace(&mut self.info_invite, None),
+            info_focus: std::mem::replace(&mut self.info_focus, None),
+            locked_folder: std::mem::replace(&mut self.locked_folder, false),
+            chat_lock_session: std::mem::replace(&mut self.chat_lock_session, None),
+            chat_lock_entry: std::mem::replace(&mut self.chat_lock_entry, String::new()),
+            chat_lock_confirm: std::mem::replace(&mut self.chat_lock_confirm, String::new()),
+            chat_lock_error: std::mem::replace(&mut self.chat_lock_error, false),
+            new_chat_search: std::mem::replace(&mut self.new_chat_search, String::new()),
+            message_receipts: std::mem::replace(&mut self.message_receipts, None),
+            receipts_watch: std::mem::replace(&mut self.receipts_watch, None),
+            invite: std::mem::replace(&mut self.invite, None),
+            unread_divider: std::mem::replace(&mut self.unread_divider, None),
+            selection: std::mem::replace(&mut self.selection, None),
+            selection_anchor: std::mem::replace(&mut self.selection_anchor, None),
+            sweep: std::mem::replace(&mut self.sweep, None),
+            dropping: std::mem::replace(&mut self.dropping, false),
+            pending_paste: std::mem::replace(&mut self.pending_paste, None),
+            picker: std::mem::replace(&mut self.picker, None),
+            picker_anchor: std::mem::replace(&mut self.picker_anchor, None),
+            picker_search: std::mem::replace(&mut self.picker_search, String::new()),
+            picker_recent: std::mem::replace(&mut self.picker_recent, None),
+            picker_focus: std::mem::replace(&mut self.picker_focus, false),
+            reaction_target: std::mem::replace(&mut self.reaction_target, None),
+            reaction_anchor: std::mem::replace(&mut self.reaction_anchor, None),
+            reaction_beside_menu: std::mem::replace(&mut self.reaction_beside_menu, false),
+            open_message_menu: std::mem::replace(&mut self.open_message_menu, None),
+            reaction_from_list: std::mem::replace(&mut self.reaction_from_list, false),
+            emoji_jump: std::mem::replace(&mut self.emoji_jump, None),
+            pending: std::mem::replace(&mut self.pending, Vec::new()),
+            pending_view_once: std::mem::replace(&mut self.pending_view_once, false),
+            pending_original_quality: std::mem::replace(&mut self.pending_original_quality, false),
+            composer_tools_open: std::mem::replace(&mut self.composer_tools_open, false),
+            group_status_draft: std::mem::replace(&mut self.group_status_draft, None),
+            group_status_media: std::mem::replace(&mut self.group_status_media, None),
+            status_hold_preview: std::mem::replace(&mut self.status_hold_preview, None),
+            video_chat: std::mem::replace(&mut self.video_chat, None),
+            video_status: std::mem::replace(&mut self.video_status, None),
+            video_wanted: std::mem::replace(&mut self.video_wanted, None),
+            video_wanted_preview: std::mem::replace(&mut self.video_wanted_preview, false),
+            voice_wanted_preview: std::mem::replace(&mut self.voice_wanted_preview, false),
+            voice_chat: std::mem::replace(&mut self.voice_chat, None),
+            voice_clip_chat: std::mem::replace(&mut self.voice_clip_chat, None),
+            voice_wanted: std::mem::replace(&mut self.voice_wanted, None),
+            pending_follow: std::mem::replace(&mut self.pending_follow, None),
+            unsent_voice: std::mem::replace(&mut self.unsent_voice, None),
+            image_preview: std::mem::replace(&mut self.image_preview, None),
+            motion_playing: std::mem::replace(&mut self.motion_playing, None),
+            sticker_view: std::mem::replace(&mut self.sticker_view, None),
+            viewer_media: std::mem::replace(&mut self.viewer_media, Vec::new()),
+            viewer_media_chat: std::mem::replace(&mut self.viewer_media_chat, None),
+            viewer_media_state: std::mem::replace(&mut self.viewer_media_state, HashMap::new()),
+            gif_query: std::mem::replace(&mut self.gif_query, String::new()),
+            gif_results: std::mem::replace(&mut self.gif_results, Vec::new()),
+            gif_next_offset: std::mem::replace(&mut self.gif_next_offset, None),
+            gif_requested: std::mem::replace(&mut self.gif_requested, HashSet::new()),
+            gif_pending: std::mem::replace(&mut self.gif_pending, false),
+            gif_error: std::mem::replace(&mut self.gif_error, None),
+            sticker_shelf: std::mem::replace(&mut self.sticker_shelf, StickerShelf::default()),
+            sticker_search: std::mem::replace(&mut self.sticker_search, String::new()),
+            sticker_emojis: std::mem::replace(&mut self.sticker_emojis, HashMap::new()),
+            sticker_pack_name: std::mem::replace(&mut self.sticker_pack_name, String::new()),
+            sticker_draft: std::mem::replace(&mut self.sticker_draft, None),
+            sticker_preview: std::mem::replace(&mut self.sticker_preview, None),
+            sticker_preview_pending: std::mem::replace(&mut self.sticker_preview_pending, false),
+            sticker_pack_created: std::mem::replace(&mut self.sticker_pack_created, None),
+            scrolling: std::mem::replace(
+                &mut self.scrolling,
+                fastframe_scroll::Scrolling::default(),
+            ),
+            scroll_route: std::mem::replace(&mut self.scroll_route, ScrollRoute::default()),
+            page: std::mem::replace(&mut self.page, Page::Chats),
+            dialog: std::mem::replace(&mut self.dialog, None),
+            nav_history: std::mem::replace(&mut self.nav_history, History::default()),
+            forward_search: std::mem::replace(&mut self.forward_search, String::new()),
+            forward_recipients: std::mem::replace(&mut self.forward_recipients, Vec::new()),
+            forward_reviewing: std::mem::replace(&mut self.forward_reviewing, false),
+            forward_limit: std::mem::replace(&mut self.forward_limit, crate::model::FORWARD_LIMIT),
+            group_name_edit: std::mem::replace(&mut self.group_name_edit, None),
+            group_description_edit: std::mem::replace(&mut self.group_description_edit, None),
+            new_contact_to_phone: std::mem::replace(&mut self.new_contact_to_phone, false),
+            sidebar_visible: std::mem::replace(&mut self.sidebar_visible, true),
+            label_name: std::mem::replace(&mut self.label_name, String::new()),
+            label_color: std::mem::replace(&mut self.label_color, String::new()),
+            label_editing: std::mem::replace(&mut self.label_editing, None),
+            label_filter: std::mem::replace(&mut self.label_filter, None),
+            show_all_unread: std::mem::replace(&mut self.show_all_unread, false),
+            composer_undo_epoch: std::mem::replace(&mut self.composer_undo_epoch, 0),
+            prefilled: std::mem::replace(&mut self.prefilled, None),
+            scroll_to_bottom: std::mem::replace(&mut self.scroll_to_bottom, false),
+            scroll_to_bottom_forced: std::mem::replace(&mut self.scroll_to_bottom_forced, false),
+            scroll_page: std::mem::replace(&mut self.scroll_page, None),
+            at_bottom: std::mem::replace(&mut self.at_bottom, true),
+            scroll_anchor: std::mem::replace(&mut self.scroll_anchor, None),
+            restore_scroll: std::mem::replace(&mut self.restore_scroll, None),
+            jump_highlight: std::mem::replace(&mut self.jump_highlight, None),
+            message_cursor: std::mem::replace(&mut self.message_cursor, HashMap::new()),
+            cursor_followed: std::mem::replace(&mut self.cursor_followed, None),
+            reveal_cursor: std::mem::replace(&mut self.reveal_cursor, false),
+            messages_focused: std::mem::replace(&mut self.messages_focused, false),
+            focus_messages: std::mem::replace(&mut self.focus_messages, false),
+            list_focus_deferred: std::mem::replace(&mut self.list_focus_deferred, None),
+            focus_composer: std::mem::replace(&mut self.focus_composer, false),
+            focus_search: std::mem::replace(&mut self.focus_search, false),
+            settings_search: std::mem::replace(&mut self.settings_search, String::new()),
+            focus_settings_search: std::mem::replace(&mut self.focus_settings_search, false),
+        }
+    }
+
+    /// Puts a window's UI state back into `App` for its draw, its
+    /// events, or its queued actions.
+    fn install_window_ui(&mut self, ui: AccountWindowUi) {
+        self.window_focused = ui.focused;
+        self.current_window_visible = ui.visible;
+        self.account_menu = ui.account_menu;
+        self.scroll_chats_to_top = ui.scroll_chats_to_top;
+        self.composer = ui.composer;
+        self.composer_mentions = ui.composer_mentions;
+        self.composer_preview = ui.composer_preview;
+        self.preview_typed_at = ui.preview_typed_at;
+        self.preview_seen = ui.preview_seen;
+        self.preview_staged = ui.preview_staged;
+        self.emoji_start = ui.emoji_start;
+        self.emoji_selected = ui.emoji_selected;
+        self.mention_start = ui.mention_start;
+        self.pdf_selected = ui.pdf_selected;
+        self.pdf_results = ui.pdf_results;
+        self.pdf_viewer = ui.pdf_viewer;
+        self.instant_view = ui.instant_view;
+        self.repost_status = ui.repost_status;
+        self.sheet_viewer = ui.sheet_viewer;
+        self.mention_selected = ui.mention_selected;
+        self.reply_to = ui.reply_to;
+        self.editing = ui.editing;
+        self.composing = ui.composing;
+        self.last_keystroke = ui.last_keystroke;
+        self.chat_search_open = ui.chat_search_open;
+        self.chat_search = ui.chat_search;
+        self.chat_search_hits = ui.chat_search_hits;
+        self.chat_search_truncated = ui.chat_search_truncated;
+        self.chat_search_pending = ui.chat_search_pending;
+        self.chat_search_selected = ui.chat_search_selected;
+        self.chat_search_day = ui.chat_search_day;
+        self.chat_search_month = ui.chat_search_month;
+        self.chat_search_calendar = ui.chat_search_calendar;
+        self.focus_chat_search = ui.focus_chat_search;
+        self.info = ui.info;
+        self.info_media = ui.info_media;
+        self.info_media_pending = ui.info_media_pending;
+        self.info_media_stale = ui.info_media_stale;
+        self.info_textures = ui.info_textures;
+        self.info_uris = ui.info_uris;
+        self.info_released = ui.info_released;
+        self.info_media_request = ui.info_media_request;
+        self.info_media_failed = ui.info_media_failed;
+        self.info_members = ui.info_members;
+        self.info_member_search = ui.info_member_search;
+        self.info_expanded = ui.info_expanded;
+        self.info_invite = ui.info_invite;
+        self.info_focus = ui.info_focus;
+        self.locked_folder = ui.locked_folder;
+        self.chat_lock_session = ui.chat_lock_session;
+        self.chat_lock_entry = ui.chat_lock_entry;
+        self.chat_lock_confirm = ui.chat_lock_confirm;
+        self.chat_lock_error = ui.chat_lock_error;
+        self.new_chat_search = ui.new_chat_search;
+        self.message_receipts = ui.message_receipts;
+        self.receipts_watch = ui.receipts_watch;
+        self.invite = ui.invite;
+        self.unread_divider = ui.unread_divider;
+        self.selection = ui.selection;
+        self.selection_anchor = ui.selection_anchor;
+        self.sweep = ui.sweep;
+        self.dropping = ui.dropping;
+        self.pending_paste = ui.pending_paste;
+        self.picker = ui.picker;
+        self.picker_anchor = ui.picker_anchor;
+        self.picker_search = ui.picker_search;
+        self.picker_recent = ui.picker_recent;
+        self.picker_focus = ui.picker_focus;
+        self.reaction_target = ui.reaction_target;
+        self.reaction_anchor = ui.reaction_anchor;
+        self.reaction_beside_menu = ui.reaction_beside_menu;
+        self.open_message_menu = ui.open_message_menu;
+        self.reaction_from_list = ui.reaction_from_list;
+        self.emoji_jump = ui.emoji_jump;
+        self.pending = ui.pending;
+        self.pending_view_once = ui.pending_view_once;
+        self.pending_original_quality = ui.pending_original_quality;
+        self.composer_tools_open = ui.composer_tools_open;
+        self.group_status_draft = ui.group_status_draft;
+        self.group_status_media = ui.group_status_media;
+        self.status_hold_preview = ui.status_hold_preview;
+        self.video_chat = ui.video_chat;
+        self.video_status = ui.video_status;
+        self.video_wanted = ui.video_wanted;
+        self.video_wanted_preview = ui.video_wanted_preview;
+        self.voice_wanted_preview = ui.voice_wanted_preview;
+        self.voice_chat = ui.voice_chat;
+        self.voice_clip_chat = ui.voice_clip_chat;
+        self.voice_wanted = ui.voice_wanted;
+        self.pending_follow = ui.pending_follow;
+        self.unsent_voice = ui.unsent_voice;
+        self.image_preview = ui.image_preview;
+        self.motion_playing = ui.motion_playing;
+        self.sticker_view = ui.sticker_view;
+        self.viewer_media = ui.viewer_media;
+        self.viewer_media_chat = ui.viewer_media_chat;
+        self.viewer_media_state = ui.viewer_media_state;
+        self.gif_query = ui.gif_query;
+        self.gif_results = ui.gif_results;
+        self.gif_next_offset = ui.gif_next_offset;
+        self.gif_requested = ui.gif_requested;
+        self.gif_pending = ui.gif_pending;
+        self.gif_error = ui.gif_error;
+        self.sticker_shelf = ui.sticker_shelf;
+        self.sticker_search = ui.sticker_search;
+        self.sticker_emojis = ui.sticker_emojis;
+        self.sticker_pack_name = ui.sticker_pack_name;
+        self.sticker_draft = ui.sticker_draft;
+        self.sticker_preview = ui.sticker_preview;
+        self.sticker_preview_pending = ui.sticker_preview_pending;
+        self.sticker_pack_created = ui.sticker_pack_created;
+        self.scrolling = ui.scrolling;
+        self.scroll_route = ui.scroll_route;
+        self.page = ui.page;
+        self.dialog = ui.dialog;
+        self.nav_history = ui.nav_history;
+        self.forward_search = ui.forward_search;
+        self.forward_recipients = ui.forward_recipients;
+        self.forward_reviewing = ui.forward_reviewing;
+        self.forward_limit = ui.forward_limit;
+        self.group_name_edit = ui.group_name_edit;
+        self.group_description_edit = ui.group_description_edit;
+        self.new_contact_to_phone = ui.new_contact_to_phone;
+        self.sidebar_visible = ui.sidebar_visible;
+        self.label_name = ui.label_name;
+        self.label_color = ui.label_color;
+        self.label_editing = ui.label_editing;
+        self.label_filter = ui.label_filter;
+        self.show_all_unread = ui.show_all_unread;
+        self.composer_undo_epoch = ui.composer_undo_epoch;
+        self.prefilled = ui.prefilled;
+        self.scroll_to_bottom = ui.scroll_to_bottom;
+        self.scroll_to_bottom_forced = ui.scroll_to_bottom_forced;
+        self.scroll_page = ui.scroll_page;
+        self.at_bottom = ui.at_bottom;
+        self.scroll_anchor = ui.scroll_anchor;
+        self.restore_scroll = ui.restore_scroll;
+        self.jump_highlight = ui.jump_highlight;
+        self.message_cursor = ui.message_cursor;
+        self.cursor_followed = ui.cursor_followed;
+        self.reveal_cursor = ui.reveal_cursor;
+        self.messages_focused = ui.messages_focused;
+        self.focus_messages = ui.focus_messages;
+        self.list_focus_deferred = ui.list_focus_deferred;
+        self.focus_composer = ui.focus_composer;
+        self.focus_search = ui.focus_search;
+        self.settings_search = ui.settings_search;
+        self.focus_settings_search = ui.focus_settings_search;
+    }
+
+    /// Saves the open chat's draft and staged attachments without
+    /// clearing anything: a window swap keeps its own composer, but
+    /// the draft still belongs on disk if the app closes first.
+    fn save_composer_draft(&mut self) {
+        if let Some(previous) = self.open_chat.clone() {
+            self.save_attachment_draft(&previous);
+            if self.editing.is_none() && !self.is_untouched_prefill(&previous, &self.composer) {
+                if self.composer.trim().is_empty() {
+                    self.drafts.remove(&previous);
+                    self.draft_mentions.remove(&previous);
+                } else {
+                    let draft = self.composer.clone();
+                    let mentions = self.composer_mentions.clone();
+                    self.drafts.insert(previous.clone(), draft);
+                    self.draft_mentions.insert(previous.clone(), mentions);
+                }
+            }
+            let text = self.drafts.get(&previous).map_or("", String::as_str);
+            self.store_draft(&previous, text);
+        }
+    }
+
+    /// Records an account window's focus and visibility at its
+    /// draw, so presence and read state follow that window.
+    pub fn note_account_window_shown(&mut self, id: &AccountId, focused: bool, visible: bool) {
+        self.window_focused = focused;
+        self.current_window_visible = visible;
+        self.account_window_shown.insert(id.clone(), visible);
     }
 
     /// Swaps the window state to account `id`'s own, for drawing its
     /// window; `end_account_window` swaps the main window's back and
-    /// routes the actions that window queued to that account.
+    /// routes the actions that window queued to that account. Works
+    /// for any number of account windows: each swap is whole, so
+    /// windows never see each other's picker, scroll, selection,
+    /// reply/edit, preview, or focus.
     pub fn begin_account_window(&mut self, id: &AccountId) -> Option<AccountWindowFrame> {
         let index = self.accounts.iter().position(|account| &account.id == id)?;
-        self.park_composer();
+        self.save_composer_draft();
         let stored = self.account_window_ui.remove(id).unwrap_or_default();
+        let started = stored.started;
         let frame = AccountWindowFrame {
             id: id.clone(),
             main: self.active,
-            page: std::mem::replace(&mut self.page, stored.page),
-            label_filter: std::mem::replace(&mut self.label_filter, stored.label_filter),
-            info: std::mem::replace(&mut self.info, stored.info),
-            dialog: std::mem::replace(&mut self.dialog, stored.dialog),
-            picker: std::mem::replace(&mut self.picker, stored.picker),
+            ui: self.take_window_ui(),
             actions_start: self.actions.len(),
+            save_draft: true,
         };
         self.active = index;
+        self.install_window_ui(stored);
         if self.label_filter.is_none() {
             self.label_filter = self.remembered_label();
         }
-        self.restore_composer();
+        if !started {
+            self.restore_composer();
+        }
         Some(frame)
     }
 
     pub fn end_account_window(&mut self, frame: AccountWindowFrame) {
         let queued: Vec<Action> = self.actions.drain(frame.actions_start..).collect();
-        self.park_composer();
-        let stored = AccountWindowUi {
-            page: std::mem::replace(&mut self.page, frame.page),
-            label_filter: std::mem::replace(&mut self.label_filter, frame.label_filter),
-            info: std::mem::replace(&mut self.info, frame.info),
-            dialog: std::mem::replace(&mut self.dialog, frame.dialog),
-            picker: std::mem::replace(&mut self.picker, frame.picker),
-        };
+        if frame.save_draft {
+            self.save_composer_draft();
+        }
+        if self.composing
+            && self
+                .last_keystroke
+                .is_some_and(|at| at.elapsed() > COMPOSING_TIMEOUT)
+        {
+            if let Some(chat) = self.open_chat.clone() {
+                self.stop_composing(&chat);
+            }
+        }
+        let stored = self.take_window_ui();
+        self.account_window_shown
+            .insert(frame.id.clone(), stored.visible);
         self.account_window_ui.insert(frame.id.clone(), stored);
         self.active = frame.main;
-        self.restore_composer();
+        self.install_window_ui(frame.ui);
         for action in queued {
             match action {
                 // Switching inside an account window switches that
                 // window's account, not the main window's. Switching
-                // to the main window's account closes this window:
-                // that account is already on screen there.
+                // to the main window's account, or to an account
+                // already in another window, closes this window:
+                // that account is already on screen there, and two
+                // windows on one account would share its state.
                 Action::SwitchAccount(next) => {
-                    if next == self.account().id {
+                    if next == self.account().id
+                        || self
+                            .account_windows
+                            .iter()
+                            .any(|open| *open == next && *open != frame.id)
+                    {
                         self.close_account_window(&frame.id);
                     } else if let Some(slot) = self
                         .account_windows
                         .iter_mut()
                         .find(|open| **open == frame.id)
                     {
+                        // The window keeps its place; its stored UI
+                        // belonged to the old account's chats.
+                        self.account_window_ui.remove(&frame.id);
                         *slot = next;
                     }
                 }
@@ -4669,11 +5343,23 @@ impl App {
     }
 
     fn handle_events(&mut self) {
+        // One frame applies a bounded slice of each account's
+        // queue, round-robin by account, and wakes again while any
+        // queue still holds events: a big catch-up sync in one
+        // account spreads over frames instead of freezing every
+        // window, and no account starves the others.
+        const EVENTS_PER_ACCOUNT_FRAME: usize = 128;
         let mut removed = Vec::new();
         let mut deferred = Vec::new();
         let real_active = self.active;
+        let mut more = false;
         for index in 0..self.accounts.len() {
-            let events = self.accounts[index].backend.poll();
+            let events = self.accounts[index]
+                .backend
+                .poll_limited(EVENTS_PER_ACCOUNT_FRAME);
+            if events.len() == EVENTS_PER_ACCOUNT_FRAME {
+                more = true;
+            }
             if events.is_empty() {
                 continue;
             }
@@ -4681,7 +5367,17 @@ impl App {
             let live = index == real_active || self.account_windows.contains(&origin);
             self.all_unread_stale = true;
             let pending_before = self.actions.len();
-            self.active = index;
+            // Events land in their own window's UI state: a live
+            // account window's stored state, or a scratch state for
+            // a hidden account, never the main window's.
+            let frame = if index != real_active {
+                self.begin_account_window(&origin)
+            } else {
+                None
+            };
+            if frame.is_none() {
+                self.active = index;
+            }
             for event in events {
                 if matches!(event, Event::AccountRemoved) {
                     removed.push(index);
@@ -4693,7 +5389,18 @@ impl App {
             }
             let queued: Vec<_> = self.actions.drain(pending_before..).collect();
             deferred.extend(queued.into_iter().map(|action| (origin.clone(), action)));
+            if let Some(frame) = frame {
+                // Queued actions were already taken above; end with
+                // none left to route again.
+                let mut frame = frame;
+                frame.actions_start = self.actions.len();
+                frame.save_draft = false;
+                self.end_account_window(frame);
+            }
             self.active = real_active;
+        }
+        if more {
+            self.waker.wake();
         }
         self.deferred_account_actions.extend(deferred);
         for index in removed.into_iter().rev() {
@@ -8456,10 +9163,12 @@ impl App {
         {
             self.stop_composing(&chat);
         }
-        for typers in self.typing.values_mut() {
-            typers.retain(|(_, _, since)| now.duration_since(*since) < TYPING_TIMEOUT);
+        for account in &mut self.accounts {
+            for typers in account.typing.values_mut() {
+                typers.retain(|(_, _, since)| now.duration_since(*since) < TYPING_TIMEOUT);
+            }
+            account.typing.retain(|_, typers| !typers.is_empty());
         }
-        self.typing.retain(|_, typers| !typers.is_empty());
         self.toasts.retain(|toast| {
             toast.kind == ToastKind::Error || toast.created.elapsed() < INFO_TOAST_LIFETIME
         });
@@ -8499,6 +9208,28 @@ impl App {
                 self.request_search();
             } else {
                 ctx.request_repaint_after(left);
+            }
+        }
+        // Account windows search their own archives too.
+        for id in self.account_windows.clone() {
+            let due = self
+                .accounts
+                .iter()
+                .find(|account| account.id == id)
+                .and_then(|account| account.search_due);
+            if let Some(due) = due {
+                let left = due.saturating_duration_since(now);
+                if left.is_zero() {
+                    if let Some(frame) = self.begin_account_window(&id) {
+                        self.request_search();
+                        let mut frame = frame;
+                        frame.actions_start = self.actions.len();
+                        frame.save_draft = false;
+                        self.end_account_window(frame);
+                    }
+                } else {
+                    ctx.request_repaint_after(left);
+                }
             }
         }
         for account in &mut self.accounts {
@@ -8845,21 +9576,38 @@ impl App {
                 continue;
             };
             let previous = self.active;
-            if index != previous {
-                self.park_composer();
+            if index == previous {
+                self.apply(action, ctx);
+                continue;
             }
-            self.active = index;
-            if index != previous {
-                self.restore_composer();
+            // The action runs inside its own window's UI state, so
+            // opening the picker, a dialog, or a chat in an account
+            // window changes that window, never the main one. The
+            // old park/restore landed those changes on the main
+            // window's fields, which is why the second window's
+            // emoji/sticker picker never opened.
+            let Some(frame) = self.begin_account_window(&id) else {
+                continue;
+            };
+            let mut queue = vec![action];
+            let mut special = Vec::new();
+            while !queue.is_empty() {
+                for action in queue.drain(..) {
+                    match action {
+                        Action::SwitchAccount(_)
+                        | Action::AddAccount
+                        | Action::ShowDialog(crate::model::Dialog::ConfirmUnlink) => {
+                            special.push(action)
+                        }
+                        action => self.apply(action, ctx),
+                    }
+                }
+                queue = self.actions.drain(frame.actions_start..).collect();
             }
-            self.apply(action, ctx);
-            if index != previous {
-                self.park_composer();
-            }
-            self.active = previous;
-            if index != previous {
-                self.restore_composer();
-            }
+            // Hand the main-window flows to `end_account_window`'s
+            // routing, exactly as a drawn window queues them.
+            self.actions.extend(special);
+            self.end_account_window(frame);
         }
         let mut actions = std::mem::take(&mut self.actions);
         while !actions.is_empty() {
@@ -12981,11 +13729,22 @@ impl App {
     /// Tells the backend whether the person is looking at the app, so the
     /// phone keeps its notifications while they are not.
     fn report_presence(&mut self) {
-        let looking =
-            self.window_focused && !self.window_hidden && !self.power.conditions().display_off;
+        // Every account with a shown window is online: the main
+        // window's account while it is shown, and each account
+        // window's account while that window is shown. Focus alone
+        // would leave the other windows' accounts offline while
+        // the reader looks at them side by side.
+        let display_on = !self.power.conditions().display_off && !self.app_lock.is_locked();
+        let main_shown = display_on && !self.window_hidden && !self.window_minimized;
         let active = self.active;
+        let shown: Vec<AccountId> = self
+            .account_windows
+            .iter()
+            .filter(|id| display_on && self.account_window_shown.get(*id).copied().unwrap_or(true))
+            .cloned()
+            .collect();
         for (index, account) in self.accounts.iter_mut().enumerate() {
-            let online = looking && index == active;
+            let online = (main_shown && index == active) || shown.contains(&account.id);
             if account.reported_online != Some(online) {
                 account.reported_online = Some(online);
                 account.backend.send(Command::SetOnline(online));
@@ -13002,6 +13761,7 @@ impl App {
         }
         if let Some(minimized) = ctx.input(|input| input.viewport().minimized) {
             self.window_minimized = minimized && !self.window_hidden;
+            self.current_window_visible = !self.window_hidden && !self.window_minimized;
         }
         self.tick_app_lock(ctx);
         // Nobody sees a viewfinder without a window, and its photo is for
@@ -13363,7 +14123,15 @@ impl App {
             self.toast_error(error);
         }
         if let Some(finished) = self.player.take_finished() {
-            self.continue_voice(&finished);
+            match self.media_account.clone() {
+                Some(owner) if owner != self.account().id => {
+                    if let Some(frame) = self.begin_account_window(&owner) {
+                        self.continue_voice(&finished);
+                        self.end_account_window(frame);
+                    }
+                }
+                _ => self.continue_voice(&finished),
+            }
         }
         if let Some(error) = self.recording.as_ref().and_then(Recorder::failure) {
             self.recording = None;
@@ -13406,7 +14174,24 @@ impl App {
         }
         let status_video =
             self.video_status.is_some() && self.video.message() == self.video_status.as_deref();
-        if self.video.message().is_some() && !status_video && self.video_chat != self.open_chat {
+        // A clip started in an account window is judged by that
+        // window's open chat, not the main window's.
+        let owner_open = match &self.media_account {
+            Some(owner) if *owner != self.account().id => self
+                .accounts
+                .iter()
+                .find(|account| &account.id == owner)
+                .and_then(|account| account.open_chat.clone()),
+            _ => self.open_chat.clone(),
+        };
+        let owner_video_chat = match &self.media_account {
+            Some(owner) if *owner != self.account().id => self
+                .account_window_ui
+                .get(owner)
+                .and_then(|ui| ui.video_chat.clone()),
+            _ => self.video_chat.clone(),
+        };
+        if self.video.message().is_some() && !status_video && owner_video_chat != owner_open {
             self.video.stop();
         }
         // The viewer shows the open chat's media, and leaves with it. A
@@ -13446,6 +14231,7 @@ impl App {
     /// Plays or pauses a video in its message. A video message, the round
     /// kind, sends its played receipt like a voice message.
     fn play_video(&mut self, message: String, path: PathBuf) {
+        self.media_account = Some(self.account().id.clone());
         // A status's video plays in the Updates viewer, which no chat owns.
         if self.showing_status(&message) {
             self.player.stop();
@@ -13573,6 +14359,7 @@ impl App {
 
     /// Plays or pauses audio and sends the first played receipt when needed.
     fn play_voice(&mut self, message: String, path: PathBuf) {
+        self.media_account = Some(self.account().id.clone());
         // Clips play from the open chat. One queued for a chat that closed
         // since, locked for one, stays silent.
         if !self
@@ -13603,6 +14390,7 @@ impl App {
     /// never marks anything read, so this sends no played receipt and
     /// starts no run into the next voice message, whatever chat is open.
     fn preview_play_voice(&mut self, chat: ChatId, message: String, path: PathBuf) {
+        self.media_account = Some(self.account().id.clone());
         self.video.stop();
         self.voice_wanted = None;
         self.voice_wanted_preview = false;
@@ -13618,6 +14406,7 @@ impl App {
     /// Plays or pauses a video from the chat preview, as silently: a
     /// round video message sends no played receipt from here.
     fn preview_play_video(&mut self, chat: ChatId, message: String, path: PathBuf) {
+        self.media_account = Some(self.account().id.clone());
         self.player.stop();
         self.voice_chat = None;
         self.voice_wanted = None;
@@ -19003,6 +19792,79 @@ mod tests {
                 .get("1@s.whatsapp.net")
                 .map(String::as_str),
             Some("from work")
+        );
+    }
+
+    #[test]
+    fn account_windows_keep_their_own_ui_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let dirs = AppDirs::under(directory.path());
+        let mut app = App::headless(dirs.clone(), Settings::default()).0;
+        for id in ["2", "3"] {
+            let account = Account::detached(
+                &dirs,
+                AccountId::parse(id).unwrap(),
+                crate::settings::AccountSettings::default(),
+            )
+            .unwrap()
+            .0;
+            app.accounts.push(account);
+        }
+        let main_id = app.account().id.clone();
+        let second_id = AccountId::parse("2").unwrap();
+        let third_id = AccountId::parse("3").unwrap();
+        // Three windows: main plus two account windows. Duplicates
+        // and the main account never get another window.
+        app.open_account_window(second_id.clone());
+        app.open_account_window(third_id.clone());
+        app.open_account_window(second_id.clone());
+        app.open_account_window(main_id);
+        assert_eq!(app.account_windows.len(), 2);
+
+        // Main window state.
+        app.picker = Some(PickerTab::Emoji);
+        app.composer = "main draft".into();
+        app.selection = Some(("a@s.whatsapp.net".into(), vec!["m1".into()]));
+        app.scroll_to_bottom = true;
+
+        // Second window opens its sticker picker and types; the
+        // queued picker action must land in that window.
+        let frame = app.begin_account_window(&second_id).unwrap();
+        assert_eq!(app.picker, None);
+        assert_eq!(app.composer, "");
+        assert_eq!(app.selection, None);
+        app.actions.push(Action::TogglePicker(PickerTab::Stickers));
+        app.composer = "second draft".into();
+        app.editing = Some("m9".into());
+        app.end_account_window(frame);
+        assert_eq!(app.picker, Some(PickerTab::Emoji));
+        assert_eq!(app.composer, "main draft");
+        let ctx = egui::Context::default();
+        app.apply_actions(&ctx);
+        assert_eq!(app.picker, Some(PickerTab::Emoji), "main picker untouched");
+
+        // Third window is independent of both.
+        let frame = app.begin_account_window(&third_id).unwrap();
+        assert_eq!(app.picker, None);
+        app.picker = Some(PickerTab::Gifs);
+        app.end_account_window(frame);
+
+        // Back in the second window: sticker picker open, draft
+        // and edit intact.
+        let frame = app.begin_account_window(&second_id).unwrap();
+        assert_eq!(app.picker, Some(PickerTab::Stickers));
+        assert_eq!(app.composer, "second draft");
+        assert_eq!(app.editing.as_deref(), Some("m9"));
+        app.end_account_window(frame);
+        assert_eq!(app.composer, "main draft");
+
+        // Presence: every shown window's account is online.
+        let (backend, mut commands) = Backend::recording();
+        app.accounts[1].backend = backend;
+        app.report_presence();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::SetOnline(true)))
         );
     }
 

@@ -1,13 +1,15 @@
-# We-App v0.24.66
+# We-App v0.24.67
 
 ## Yang baru
-- Teks sekali lihat sekarang terkirim langsung dengan satu klik tombol sekali lihat di samping tombol kirim.
+- Multi-window sekarang stabil untuk dua akun atau lebih: tiap jendela akun punya state sendiri, jadi membuka emoji/stiker, scroll, seleksi, balas/edit, preview, dan pencarian di satu jendela tidak lagi mengganggu jendela lain.
 
 ## Perbaikan
-- Tombol teks sekali lihat tidak lagi membuka menu dua langkah yang bisa terlihat tidak berfungsi; bubble pesan terkirim juga sekarang berpenanda "Sekali lihat" seperti pesan sekali lihat yang diterima.
+- Picker emoji/stiker di jendela akun kedua sekarang bisa dibuka; sebelumnya aksinya mendarat di jendela utama sehingga picker tidak pernah muncul.
+- Presence tiap akun mengikuti jendelanya sendiri, sinkronisasi besar satu akun tidak lagi membekukan semua jendela, dan akun yang sama tidak bisa dibuka dobel di dua jendela.
 
 ## What's new
-- View-once text now sends directly with one click on the view-once button beside send.
+- Multi-window is now stable for two or more accounts: each account window keeps its own state, so emoji/sticker picker, scroll, selection, reply/edit, preview, and search in one window no longer disturb another.
 
 ## Fixes
-- The view-once text button no longer opens a two-step menu that could look unresponsive, and the sent bubble now carries the "View once" marker like a received view-once message.
+- The emoji/sticker picker in a second account window now opens; its action previously landed on the main window, so the picker never appeared.
+- Each account's presence follows its own window, one account's large sync no longer freezes every window, and the same account cannot be opened twice in two windows.

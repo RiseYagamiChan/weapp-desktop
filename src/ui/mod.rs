@@ -279,14 +279,27 @@ fn account_windows(app: &mut App, ctx: &egui::Context) {
                     close = true;
                     return;
                 };
+                // This window's own focus and visibility, for its
+                // presence, read receipts, and animation.
+                app.window_focused = ctx.input(|input| input.viewport().focused.unwrap_or(true))
+                    && !app.app_lock.is_locked();
+                app.note_account_window_shown(
+                    &id,
+                    app.window_focused,
+                    !ctx.input(|input| input.viewport().minimized.unwrap_or(false)),
+                );
                 // This window has its own keyboard: Escape closing
                 // the chat (and every other shortcut) must work
                 // here, not only in the main window.
                 keys::handle(app, ctx);
+                if !app.app_lock.is_locked() && app.camera.is_none() {
+                    app.take_drops_and_pastes(ctx);
+                }
                 if !app.is_linked() {
                     egui::CentralPanel::default()
                         .frame(Frame::new().fill(app.palette.window))
                         .show(ctx, |ui| login::show(app, ui));
+                    dialogs::show(app, ctx);
                 } else {
                     egui::CentralPanel::default()
                         .frame(Frame::new().fill(app.palette.window))
@@ -295,11 +308,20 @@ fn account_windows(app: &mut App, ctx: &egui::Context) {
                                 main_view(app, ui, false);
                             });
                         });
+                    // The same overlays the main window draws, in
+                    // this window's own state.
                     picker::show(app, ctx);
                     dialogs::show(app, ctx);
+                    crate::instant_view::show(app, ctx);
+                    crate::instant_view::repost_show(app, ctx);
                     image_preview::show(app, ctx);
                     pdf_viewer::show(app, ctx);
                     sheet_viewer::show(app, ctx);
+                    image_preview::show_sticker(app, ctx);
+                    image_editor::show(app, ctx);
+                    viewfinder::show(app, ctx);
+                    overlay::finish(ctx);
+                    drop_target(app, ctx);
                 }
                 app.end_account_window(frame);
             },

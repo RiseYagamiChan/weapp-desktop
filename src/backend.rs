@@ -2407,6 +2407,13 @@ impl Backend {
         self.events.try_iter().collect()
     }
 
+    /// At most `limit` queued events; the rest stay queued for the
+    /// next frame, so one account's catch-up sync cannot stall
+    /// every window in a single frame.
+    pub fn poll_limited(&self, limit: usize) -> Vec<Event> {
+        self.events.try_iter().take(limit).collect()
+    }
+
     /// Start database migrations only after the first window frame has been
     /// acknowledged by the update helper. Dropping this permit cancels startup.
     pub fn take_startup(&mut self) -> Option<tokio::sync::oneshot::Sender<()>> {
